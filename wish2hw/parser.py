@@ -16,6 +16,7 @@ FUNCTION_WORDS: dict[str, list[str]] = {
     "breathing_led": ["呼吸灯", "呼吸"],
     "boost": ["升压", "boost"],
     "buck": ["降压", "稳压", "ldo", "buck", "step-down"],
+    "usb_uart": ["usb转串口", "串口", "uart", "ch340", "ch341", "txd", "rxd"],
     "display_oled": ["oled", "显示屏", "屏幕"],
     "bus_i2c": ["i2c", "i²c"],
     "sensor_temp_humidity": ["温湿度", "传感器", "sensor"],
@@ -48,6 +49,8 @@ _GENERIC_WORDS: tuple[str, ...] = (
     # 虚词与量词：只表达语气/数量，不携带电气信息
     "一块", "一块板", "一个", "两个", "要能", "能", "可以", "显示和", "和",
     "以及", "还有", "带个", "带一个", "加上", "外加", "另外",
+    "引出", "引脚", "脚", "接口", "pin",
+    "小", "的", "大", "点",
 )
 
 # 已知词（含所有词表条目 + 电源/接口常见说法）。用于判断"这句话里哪些片段没被认出来"。
@@ -216,12 +219,22 @@ def parse_wish(text: str) -> DesignSpec:
         board_type = "buck"
     elif "sensor_temp_humidity" in functions or "display_oled" in functions:
         board_type = "sensor_node"
+    elif "usb_uart" in functions:
+        board_type = "usb_uart"
     elif v_in is not None and v_out is not None and v_in != v_out:
         # 没写"降压/升压"这类词，但电压关系本身已经说明了拓扑：
         # "12V转3.3V" 就是降压，"5V转12V" 就是升压。
         # 此前这里漏判，板型停在 generic，导致这类需求拿不到降压选型。
         board_type = "buck" if v_out < v_in else "boost"
         functions.append(board_type)
+
+    # USB 转串口：USB 供电是唯一实际场景（CH340 直挂 5V VBUS），
+    # 输入电压与来源直接给默认值，用户不必写"5V供电"
+    if board_type == "usb_uart":
+        if power.source == "unknown":
+            power.source = "usb_c"
+        if power.input_voltage_v is None:
+            power.input_voltage_v = 5.0
 
     # 隐含依赖：显示屏 / I2C 外设 需要主控
     if ("display_oled" in functions or "bus_i2c" in functions) and "mcu" not in functions:

@@ -1349,6 +1349,33 @@ class LcedaBackend:
             if "C4" in refs:
                 rules += [("C4", "1", VBUS), ("C4", "2", GND)]
 
+        # ---- USB 转串口（CH340C）----
+        # 引脚名实测（--export-facts C84681）：1=GND 2=TXD 3=RXD 4=V3 5=D+ 6=D-
+        # 7=NC. 8=OUT# 9~14=CTS#/DSR#/RI#/DCD#/DTR#/RTS# 15=R232 16=VCC。
+        # 调制解调器信号脚与 NC./OUT#/R232 按设计不接线（悬空在 DRC 报 review 级，
+        # 与其他板的"设计允许悬空脚"同一口径，不是错误）。
+        if "CH340" in parts:
+            for b in bom:
+                ref = str(b.get("ref") or "")
+                if "CH340" in str(b.get("part") or "").upper():
+                    rules += [
+                        (ref, "VCC", VBUS), (ref, "GND", GND),
+                        (ref, "D+", "UDP"), (ref, "D-", "UDN"),
+                        (ref, "TXD", "TXD"), (ref, "RXD", "RXD"),
+                        (ref, "V3", "V3"),
+                    ]
+            # Type-C 数据脚实测为 DP1/DN1/DP2/DN2（--export-facts C165948），
+            # 与 CH340 的 D+/D- 名字不同——这正是"引脚名必须实测"的原因。
+            # UFP 两侧数据脚都要接：只接一侧，线缆反过来插就没有数据。
+            rules += [
+                ("J1", "DP1", "UDP"), ("J1", "DP2", "UDP"),
+                ("J1", "DN1", "UDN"), ("J1", "DN2", "UDN"),
+                ("C_VCC", "1", VBUS), ("C_VCC", "2", GND),
+                ("C_V3", "1", "V3"), ("C_V3", "2", GND),
+                ("J2", "#1", VBUS), ("J2", "#2", "TXD"),
+                ("J2", "#3", "RXD"), ("J2", "#4", GND),
+            ]
+
         # ---- 升压（MT3608）----
         # 拓扑：VIN -> L1 -> SW，SW 经 D1 整流到 VOUT，FB 分压取自 VOUT，EN 拉高到 VIN
         if "MT3608" in parts:
@@ -1422,6 +1449,7 @@ class LcedaBackend:
         return [
             ("NE555 / LM555", "定时（呼吸灯）"),
             ("TP4056", "锂电充电 + Type-C 受电"),
+            ("CH340C", "USB 转串口"),
             ("MT3608", "升压"),
             ("MP1584", "非同步降压"),
             ("AMS1117", "LDO 线性稳压"),

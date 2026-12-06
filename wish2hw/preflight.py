@@ -37,6 +37,7 @@ BOARD_TYPES: dict[str, str] = {
     "buck": "开关降压",
     "boost": "开关升压",
     "sensor_node": "传感器节点（主控 + OLED/I2C 外设）",
+    "usb_uart": "USB 转串口（CH340）",
     "generic": "通用电源板",
 }
 
@@ -109,8 +110,13 @@ def _missing_params(spec: DesignSpec) -> list[dict[str, str]]:
 def _unsupported(spec: DesignSpec) -> list[dict[str, str]]:
     """从 unknown_terms 里筛出"工具做不了"的项。"""
     out: list[dict[str, str]] = []
+    # USB 转串口板本来就要接 USB 数据线：这个场景下 "usb" 是预期词，
+    # 不是能力缺口（做不了的是 HUB/扩展坞，不是串口桥）
+    exempt = {"usb"} if "usb_uart" in spec.functions else set()
     for term in spec.unknown_terms:
         low = term.lower()
+        if low in exempt:
+            continue
         for key, reason in UNSUPPORTED_HINTS.items():
             if key in low:
                 out.append({"term": term, "reason": reason})

@@ -108,8 +108,9 @@ def run_checks(spec: DesignSpec, bom: list[dict[str, Any]]) -> dict[str, Any]:
             f"LED 电流 {i_ma:.2f}mA（限流电阻 {led_r[0]['value']}）" + ("" if ok else "，超出 1–20mA 安全区"),
             {"i_ma": round(i_ma, 3), "r": rv})
 
-    # R05 Type-C CC 下拉
-    if "typec" in spec.interfaces or spec.power.charging:
+    # R05 Type-C CC 下拉（凡 USB-C 供电的板都算：接口写了 typec、要充电、
+    # 或 parser 判定 source=usb_c——CH340 串口板没写"Type-C"三个字也是受电端）
+    if "typec" in spec.interfaces or spec.power.charging or spec.power.source == "usb_c":
         cc = [b for b in bom if b.get("purpose", "").startswith("Type-C CC")]
         ok = len(cc) >= 2
         add("R05_TypeC_CC", "error", ok,

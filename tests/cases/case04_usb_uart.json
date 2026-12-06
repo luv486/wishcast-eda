@@ -1,0 +1,13 @@
+{
+  "id": "case04_usb_uart",
+  "name": "USB 转串口小板（CH340C + Type-C）",
+  "wish": "做一个USB转串口的小板，引出TXD和RXD",
+  "expect": {
+    "board_type": "usb_uart",
+    "input_voltage_v": 5.0,
+    "verdict": "PASS",
+    "min_bom_items": 7,
+    "functions_contains": ["usb_uart"],
+    "bom_values_contains": ["CH340C", "TYPE-C-16P", "HDR-4P", "5.1k"]
+  }
+}

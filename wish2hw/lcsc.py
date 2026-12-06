@@ -154,6 +154,10 @@ PART_LCSC: list[tuple[str, str, str]] = [
     ("TYPE-C",      "C165948", "TYPE-C-31-M-12 16P"),
     ("JST",         "C20504437", "B2B-PH-K-S 2P P=2mm"),
     ("22uH",        "C2879700", "CYN5040-22UH"),
+    # 2026-12-06 器件库实测（--export-facts 取件验证）：
+    # CH340C 引脚名为 GND/TXD/RXD/V3/D+/D-…VCC；排针引脚名为 1/2/3/4
+    ("CH340C",      "C84681",  "CH340C SOP-16"),
+    ("HDR-4P",      "C2887121", "单排直插排针 1*4P 2.54mm"),
 ]
 
 LED_LCSC = {

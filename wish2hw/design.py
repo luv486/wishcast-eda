@@ -29,6 +29,8 @@ PRICE = {
     "L-22uH": 0.35,
     "L-10uH": 0.30,
     "JST-2P": 0.25,
+    "CH340C": 1.10,
+    "HDR-4P": 0.08,
 }
 
 E24 = [1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0,
@@ -120,6 +122,21 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
         # 10uF 在 0402 里耐压普遍只有 6.3~10V，5V 轨要 16V 降额就得升到 0805（基础库有 25V）
         bom.append(_cap("10uF", 16.0, "C3", 5.0, package="0805"))
         bom[-1]["reason"] = "电源去耦"
+
+    # ---- USB 转串口（CH340C）----
+    # 引脚/编号均为器件库实测：CH340C=C84681（SOP-16，引脚名 GND/TXD/RXD/V3/
+    # D+/D-/NC./OUT#/CTS#…RTS#/R232/VCC），排针=C2887121（1*4P 2.54mm）。
+    if "usb_uart" in fns:
+        bom.append({"ref": "U1", "value": "CH340C", "part": "CH340C USB 转串口",
+                    "package": "SOP-16", "qty": 1, "unit_price": PRICE["CH340C"],
+                    "kind": "ic", "reason": "USB 转 UART，内置时钟无需外部晶振"})
+        bom.append(_cap("100nF", 16.0, "C_VCC", 5.0))
+        bom[-1]["reason"] = "VCC 电源去耦"
+        bom.append(_cap("100nF", 16.0, "C_V3", 3.3))
+        bom[-1]["reason"] = "V3 内部 3.3V LDO 输出稳压（5V 供电时必接）"
+        bom.append({"ref": "J2", "value": "HDR-4P", "part": "单排直插排针 1*4P 2.54mm",
+                    "package": "THT", "qty": 1, "unit_price": PRICE["HDR-4P"],
+                    "kind": "connector", "reason": "串口引出：5V/TXD/RXD/GND"})
 
     # ---- 锂电池充电 ----
     if spec.power.battery and spec.power.charging:
