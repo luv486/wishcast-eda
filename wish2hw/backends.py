@@ -37,6 +37,7 @@ _INFER_JS = (Path(__file__).with_name("rules_infer.js")).read_text(encoding="utf
 _REPAIR_JS = (_JS_DIR / "repair.js").read_text(encoding="utf-8")
 _REPAIR_ONLY_JS = (_JS_DIR / "repair_only.js").read_text(encoding="utf-8")
 _REVISE_STEP0_JS = (_JS_DIR / "revise_step0.js").read_text(encoding="utf-8")
+_PCB_STAGE_JS = (_JS_DIR / "pcb_stage.js").read_text(encoding="utf-8")
 
 
 def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str = "pc.items") -> str:
@@ -57,6 +58,18 @@ def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str =
     if leftover:
         raise BackendError(
             f"JS 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")
+    return out
+
+
+def _render_pcb_js(template: str, subs: dict[str, str]) -> str:
+    """PCB 阶段模板渲染。与 _render_js 同一铁律：占位符残留即报错，不静默。"""
+    out = template
+    for key, val in subs.items():
+        out = out.replace(key, val)
+    leftover = sorted(set(re.findall(r"%[A-Z][A-Z0-9_]*%?", out)))
+    if leftover:
+        raise BackendError(
+            f"PCB 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")
     return out
 
 # ---------------------------------------------------------------------------
@@ -135,6 +148,11 @@ class MockBackend:
             "gerber_dir": str(mfg),
             "gerber_layers": layers,
             "board_preview": str(out_dir / "board_preview.svg"),
+            # PCB 阶段契约对齐：mock 不真跑布局/布线/覆铜，只声明结构与真实链路一致
+            "pcb": {
+                "verdict": "SIMULATED",
+                "note": "mock 后端不做真实 PCB 布局/布线/覆铜；真实链路见 lceda 后端 pcb 字段",
+            },
             "note": "mock 后端产物仅用于验证数据链路，不可直接投产。",
         }
 
@@ -1656,11 +1674,15 @@ class LcedaBackend:
     def generate(self, spec: DesignSpec, bom: list[dict[str, Any]], out_dir: Path,
                  route_mode: str = "own", stub: int = 20,
                  repair: bool = True, fault: dict[str, Any] | None = None,
-                 infer: bool = True, topology: str | None = None) -> dict[str, Any]:
+                 infer: bool = True, topology: str | None = None,
+                 pcb: bool = True) -> dict[str, Any]:
         """route_mode: 'own' 走自研网格对齐布线；'auto' 退回 EDA autoRouting（仅对照实验用）。
 
         infer/topology: 模板认不出主芯片时，按「引脚功能签名 + 库拓扑字段」推断接线。
         证据不足时不会猜——在 EDA 侧放置元件之前就停下并说明缺什么。
+        pcb: 原理图成功后继续推进 PCB 阶段（布局/布线/覆铜/丝印/制造三件套），
+        让「许愿 → 可下单文件」成为默认输出。失败不吞：pcb.verdict=FAILED + pcb_error，
+        但不回滚已交付的原理图。
         """
         ok, msg = self.available()
         if not ok:
@@ -1744,6 +1766,13 @@ class LcedaBackend:
             # 无界面会话打开后需要一小段初始化时间（渲染进程与用户上下文）
             time.sleep(3)
             result = self.invoke(sid, code, timeout=180)
+            # PCB 阶段：原理图链路成功后，同一会话内继续推进到制造文件。
+            # 不吞错误——失败如实写进 pcb 字段，但不回滚已交付的原理图。
+            if (pcb and not result.get("error")
+                    and result.get("projectUuid") and result.get("schematicUuid")):
+                result["pcb"] = self._run_pcb_stage(
+                    sid, result["projectUuid"], result["schematicUuid"],
+                    out_dir, friendly)
         finally:
             self.close_session(sid)
 
@@ -1864,8 +1893,49 @@ class LcedaBackend:
                    f"EDA 自动布线生成 {result.get('wireCount') or 0} 条导线")
             ) if result.get("autoRouted") else
             "网表注入或布线未生效，详见 netlist_error / auto_route_error / route_add_err",
+            # PCB 阶段（pcb=True 且原理图链路成功时才有）：布局/布线/覆铜/丝印/DRC/制造文件
+            "pcb": result.get("pcb"),
             "note": "工程、原理图、元件均为 EDA 真实对象；bom.csv 由本工具选型结果生成。",
         }
+
+    def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
+                       out_dir: Path, title: str) -> dict[str, Any]:
+        """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
+
+        实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
+        与探针唯一的区别是 PCB/板子保留为交付物，不做清理。
+        """
+        mfg_dir = Path(out_dir) / "manufacturing"
+        mfg_dir.mkdir(parents=True, exist_ok=True)
+        code = _render_pcb_js(_PCB_STAGE_JS, {
+            "%PROJECT%": json.dumps(project_uuid),
+            "%SCH%": json.dumps(sch_uuid),
+            "%OUTDIR%": json.dumps(mfg_dir.as_posix()),
+            "%TITLE%": json.dumps(title),
+        })
+        try:
+            # 布局作业最长 ~3 分钟 + 布线 900s 内部上限，给足超时
+            res = self.invoke(sid, code, timeout=900)
+        except Exception as exc:  # PCB 失败不回滚原理图，如实上报
+            return {"verdict": "FAILED", "error": f"PCB 阶段执行异常：{exc}"}
+
+        drc = res.get("drc")
+        drc_clean = isinstance(drc, list) and all(not g.get("count") for g in drc)
+        mfg = res.get("mfg") or {}
+        files_ok = all(mfg.get(k, {}).get("saved") for k in ("gerber", "bom", "pnp"))
+        if res.get("error"):
+            res["verdict"] = "FAILED"
+        elif drc_clean and files_ok:
+            res["verdict"] = "PASS"
+        else:
+            res["verdict"] = "FAILED"
+            if not drc_clean:
+                res["error"] = f"覆铜后 DRC 未清零（避让失败/短路风险）：{json.dumps(drc, ensure_ascii=False)}"
+            elif not files_ok:
+                missing = [k for k in ("gerber", "bom", "pnp") if not mfg.get(k, {}).get("saved")]
+                res["error"] = f"制造文件导出失败：{missing}"
+        res["manufacturing_dir"] = str(mfg_dir)
+        return res
 
     @staticmethod
     def _bom_csv(bom: list[dict[str, Any]]) -> str:

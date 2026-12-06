@@ -81,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="模板认不出主芯片时，直接指定电源拓扑（降压/升压/线性），覆盖证据不足的情形")
     ap.add_argument("--no-infer", action="store_true",
                     help="关闭规则推断：模板里没有的型号直接拒绝，不再按引脚签名推断")
+    ap.add_argument("--no-pcb", action="store_true",
+                    help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
     ap.add_argument("--fault", metavar="REF.PIN=NET",
                     help="自测用：在某引脚上注入一个别的网络的符号，制造错接，用来自证自愈有效")
     ap.add_argument("--project", metavar="UUID",
@@ -262,7 +264,8 @@ def main(argv: list[str] | None = None) -> int:
                                          repair=not args.no_repair,
                                          fault=_parse_fault(args.fault),
                                          infer=not args.no_infer,
-                                         topology=args.topology)
+                                         topology=args.topology,
+                                         pcb=not args.no_pcb)
     except BackendError as exc:
         backend_note = str(exc)
 
@@ -295,6 +298,13 @@ def main(argv: list[str] | None = None) -> int:
                 rec = {}
         rec["project_uuid"] = artifacts["project_uuid"]
         rec["schematic_uuid"] = artifacts.get("schematic_uuid")
+        pcb = artifacts.get("pcb")
+        if isinstance(pcb, dict):
+            rec["pcb_uuid"] = pcb.get("pcbUuid")
+            rec["pcb_verdict"] = pcb.get("verdict")
+            rec["pcb_routing"] = pcb.get("routing")
+            rec["pcb_drc"] = pcb.get("drc")
+            rec["pcb_manufacturing_dir"] = pcb.get("manufacturing_dir")
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "wire_ids"):
@@ -562,6 +572,30 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"  自动改图：未执行（{d.get('auto_fix_reason')}）")
                     else:
                         print(f"原理图 DRC 返回：{d}")
+                # PCB 阶段摘要（pcb=True 的 lceda 生成才有）：布局/布线/覆铜/丝印/DRC/制造文件
+                pcb = artifacts.get("pcb") if isinstance(artifacts.get("pcb"), dict) else None
+                if pcb:
+                    lay = pcb.get("layout") or {}
+                    rt = pcb.get("routing") or {}
+                    pour = pcb.get("pour") or {}
+                    silk_items = (pcb.get("silk") or {}).get("items") or []
+                    mfg = pcb.get("mfg") or {}
+                    drc_p = pcb.get("drc")
+                    if pcb.get("verdict") == "SIMULATED":
+                        print(f"PCB 阶段：模拟（mock 不做真实布局/布线）")
+                    elif pcb.get("verdict") == "PASS":
+                        drc_ok = isinstance(drc_p, list) and all(not g.get("count") for g in drc_p)
+                        mfg_ok = sum(1 for k in ("gerber", "bom", "pnp") if (mfg.get(k) or {}).get("saved"))
+                        print(f"PCB 阶段：通过 —— 布局 {lay.get('state')}/{lay.get('progress')}%"
+                              f" · 布线 {rt.get('done')}/{rt.get('total')} 网络"
+                              f" · GND 覆铜 {pour.get('pouredCount')} 面（顶层+底层）"
+                              f" · 丝印 {sum(1 for i in silk_items if i.get('ok'))}/{len(silk_items)}"
+                              f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
+                              f" · 制造文件 {mfg_ok}/3")
+                        print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")
+                    else:
+                        print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")
+                        print("  原理图已正常交付；PCB 可重跑（不回滚原理图）")
         if artifacts and artifacts.get("unwired_refs"):
             print(f"  ! 有 {len(artifacts['unwired_refs'])} 颗器件没有任何网络规则，"
                   f"会悬空在原理图上：{', '.join(artifacts['unwired_refs'])}")

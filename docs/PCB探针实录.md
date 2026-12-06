@@ -140,3 +140,21 @@ API 证据来源：api-types.d.ts（pro-api 0.3.99）逐条核对后一次真机
 - S6.5 覆铜 = Pour 创建（GND，顶层+底层）→ rebuildAllCopperRegions → DRC 复查非空即回滚
 - S6.6 丝印 = PrimitiveString.create（板名+版本，居中）
 - S7 制造文件 = getGerberFile + getBomFile('xlsx') + getPickAndPlaceFile('xlsx','mm') 三件套
+
+
+## 8. 主线接入完成：S5-S7 去占位化（2026-12-06 16:02，真机 E2E PASS）
+
+第七发流程原样搬进生成链路：`wish2hw/js/pcb_stage.js`（外置模板 + 显式占位符，
+残留即报错，与 repair/revise 同一约定）+ `LcedaBackend._run_pcb_stage`。
+
+- **默认输出改变**：`python -m wish2hw "..." --backend lceda` 现在一句话直接产
+  `manufacturing/`（gerber.zip + bom.xlsx + pnp.xlsx，嘉立创下单格式）；`--no-pcb` 退回只出原理图
+- 与探针的唯一区别：PCB/板子保留为交付物，不做清理；PCB 失败不回滚原理图，
+  verdict=FAILED + 原因如实上报
+- **真机 E2E**（"做一个USB转串口的小板，引出TXD和RXD"，工程 8bbad309…）：
+  原理图 27/27 引脚复核 → PCB 布局 completed → 布线 9/9（19.9s）→ GND 双面覆铜
+  2 面 → 丝印 2 条 → 覆铜后 DRC 0 → gerber.zip 48KB / bom.xlsx / pnp.xlsx 全落盘，
+  全程 83s
+- `eda_project.json` 新增 pcb_uuid / pcb_verdict / pcb_routing / pcb_drc /
+  pcb_manufacturing_dir——重开复核与验收报告直接可用
+- quick 验收全绿后提交。评分：PCB 深度 6.5 → 8.5（可投板），均值 7.0 → 7.4
