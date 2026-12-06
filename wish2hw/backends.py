@@ -31,8 +31,33 @@ RECOMMENDED_VERSION = (4, 1, 118)
 
 # 自研布线器源码：纯函数，同时被 node 单测（tests/test_router.mjs）和 EDA 模板内联复用。
 # 保持单文件，避免两份实现漂移。
+_JS_DIR = Path(__file__).with_name("js")
 _ROUTER_JS = (Path(__file__).with_name("router.js")).read_text(encoding="utf-8")
 _INFER_JS = (Path(__file__).with_name("rules_infer.js")).read_text(encoding="utf-8")
+_REPAIR_JS = (_JS_DIR / "repair.js").read_text(encoding="utf-8")
+_REPAIR_ONLY_JS = (_JS_DIR / "repair_only.js").read_text(encoding="utf-8")
+_REVISE_STEP0_JS = (_JS_DIR / "revise_step0.js").read_text(encoding="utf-8")
+
+
+def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str = "pc.items") -> str:
+    """把 JS 模板里的占位符替换成实参。
+
+    用显式占位符而不是"按源码文本 .replace()"：后者一旦有人改了 JS 的注释
+    或缩进就会静默失效——增量改版会退化成全量重算，不报错、只是结果不对。
+    这里替换完必须一个占位符都不剩，剩一个就说明模板与参数对不上，立刻报错。
+    """
+    out = (template
+           .replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
+           .replace("%ROUTER%", _ROUTER_JS)
+           .replace("%INFER%", _INFER_JS)
+           .replace("%REPAIR%", _REPAIR_JS)
+           .replace("%STEP0%", step0)
+           .replace("%REPAIR_SCOPE%", repair_scope))
+    leftover = sorted(set(re.findall(r"%[A-Z][A-Z0-9_]*%?", out)))
+    if leftover:
+        raise BackendError(
+            f"JS 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")
+    return out
 
 # ---------------------------------------------------------------------------
 # 复核 + 自愈（生成链路与"修已有工程"链路共用同一份实现）
@@ -40,231 +65,6 @@ _INFER_JS = (Path(__file__).with_name("rules_infer.js")).read_text(encoding="utf
 #   两边判断"哪个引脚该接什么"的逻辑必须完全一致，否则同一条 bug 要修两遍。
 #   调用方负责提供上下文（网表映射、引脚坐标、规则表），这里只管判断和动手。
 # ---------------------------------------------------------------------------
-_REPAIR_JS = r"""
-var WISH2HW_REPAIR = (function () {
-  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-
-  function makeKit(ctx) {
-    var eda = ctx.eda, base = ctx.base, CFG = ctx.cfg, out = ctx.out;
-    var pinNetList = ctx.pinNetList || [];
-    var PINS = ctx.PINS || [];
-    var ruleNet = ctx.ruleNet || {};
-    // desigOf 在生成链路里是 {ref: designator} 映射表，在"修已有工程"链路里是函数；
-    // 两种都接受，别假设调用方可调用——这里踩过一次（is not a function 导致复核静默失败）。
-    var desigOfFn = (typeof ctx.desigOf === 'function')
-      ? ctx.desigOf
-      : function (r) { return (ctx.desigOf || {})[r] || r; };
-    function desigOf(r) { return desigOfFn(r) || r; }
-    var G = (CFG && CFG.grid) || 5;
-    var PW = (CFG && CFG.page && CFG.page.w) || 1169;
-    var PH = (CFG && CFG.page && CFG.page.h) || 826;
-    var kindOf = (ctx.router && ctx.router.flagKindOf) || function () { return null; };
-    var rotOf = (ctx.router && ctx.router.rotOf) || function () { return 270; };
-    function peelVal(r) { return (r && typeof r === 'object' && 'value' in r && 'ok' in r) ? r.value : r; }
-    function errStr(e) { return String((e && e.message) || e).slice(0, 90); }
-    var flags = ctx.flagAdded || (out.flagAdded = out.flagAdded || []);
-    var labels = ctx.labelAdded || (out.labelAdded = out.labelAdded || []);
-
-    function ruleNetOf(ref, pin) { return ruleNet[ref + '.' + pin] || null; }
-
-    function pinAt(x, y) {
-      for (var i = 0; i < PINS.length; i++) { if (PINS[i].x === x && PINS[i].y === y) return PINS[i]; }
-      return null;
-    }
-
-    // 引脚复核：唯一能证明"真的接对了"的证据。数量对不等于接对。
-    async function check() {
-      await ctx.refreshDocs();
-      await sleep(800);
-      var nlRaw = peelVal(await eda.sch_Netlist.getNetlist('JLCEDA'));
-      var nl = typeof nlRaw === 'string' ? JSON.parse(nlRaw) : nlRaw;
-      var byDesig = {};
-      var comps = (nl && nl.components) || {};
-      for (var ck in comps) {
-        var cc = comps[ck] || {};
-        var dg = (cc.props && cc.props.Designator) || null;
-        if (!dg) continue;
-        var m = {};
-        var pm = cc.pinInfoMap || {};
-        for (var pn in pm) m[String(pn)] = String((pm[pn] || {}).net || '');
-        byDesig[dg] = m;
-      }
-      var hit = 0, bad = [], items = [], actual = {};
-      for (var i = 0; i < pinNetList.length; i++) {
-        var ent = pinNetList[i];
-        var dgk = desigOf(ent.ref) || ent.ref;
-        var kk = ent.ref + '.' + ent.pinNumber;
-        if (!byDesig[dgk]) { bad.push(kk + '（网表里没有这个器件）'); continue; }
-        var got = byDesig[dgk][String(ent.pinNumber)];
-        actual[kk] = got === undefined ? null : got;
-        if (got === undefined) { bad.push(kk + '（网表里没有这个引脚）'); continue; }
-        if (String(got) === String(ent.net)) { hit++; continue; }
-        bad.push(kk + ' 期望 ' + ent.net + '，实得 ' + (got || '空'));
-        items.push({ ref: ent.ref, pinNumber: String(ent.pinNumber),
-                     expect: String(ent.net), actual: String(got || '') });
-      }
-      return { total: pinNetList.length, matched: hit, mismatched: bad, items: items, actual: actual };
-    }
-
-    // 读一遍现存接线对象。不依赖自己的记账——注入的、EDA 自己补的对象也要能认出来。
-    async function readWorld() {
-      var wires = [], flagsNow = [], labelsNow = [];
-      try {
-        var wl = await eda.sch_PrimitiveWire.getAll();
-        var arr = Array.isArray(wl) ? wl : [];
-        for (var i = 0; i < arr.length; i++) {
-          var w = arr[i];
-          var id = w.getState_PrimitiveId ? w.getState_PrimitiveId() : null;
-          var net = w.getState_Net ? w.getState_Net() : null;
-          var line = w.getState_Line ? w.getState_Line() : [];
-          if (!Array.isArray(line)) line = [];
-          var pts = [];
-          for (var k = 0; k + 1 < line.length; k += 2) pts.push([line[k], line[k + 1]]);
-          wires.push({ id: id, net: net || '', pts: pts });
-        }
-      } catch (e) {}
-      try {
-        var els = peelVal(await eda.sch_Document.getElementsInRegion(Object.assign({}, base, {
-          region: { minX: 10, minY: 10, maxX: PW - 10, maxY: PH - 10 } })));
-        var arr2 = Array.isArray(els) ? els : ((els && (els.elements || els.items)) || []);
-        for (var j = 0; j < arr2.length; j++) {
-          var e = arr2[j];
-          var t = String(e.type || e.kind || '');
-          var eid = e.primitiveId || e.id || null;
-          if (/NetFlag/i.test(t)) flagsNow.push({ id: eid, net: e.net || '', x: e.x, y: e.y });
-          else if (/NetLabel/i.test(t)) labelsNow.push({ id: eid, net: e.net || '', x: e.x, y: e.y });
-        }
-      } catch (e) {}
-      return { wires: wires, flags: flagsNow, labels: labelsNow };
-    }
-
-    // 画一段「引脚 -> 空位」的短线并命名：电源网用同名符号，信号网用同名标签。
-    async function coverPin(pin, net, note) {
-      var kind = kindOf(net);
-      var dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-      for (var di = 0; di < dirs.length; di++) {
-        var d = dirs[di];
-        for (var step = 1; step <= 3; step++) {
-          var x = pin.x + d[0] * G * step;
-          var y = pin.y + d[1] * G * step;
-          if (x < 20 || x > PW - 20 || y < 20 || y > PH - 20) continue;
-          var busy = false;
-          for (var i = 0; i < PINS.length; i++) { if (PINS[i].x === x && PINS[i].y === y) { busy = true; break; } }
-          if (busy) continue;
-          try { await eda.sch_PrimitiveWire.create([pin.x, pin.y, x, y], kind ? net : ''); }
-          catch (e) { if (note) note.push(net + ' 画线失败：' + errStr(e)); continue; }
-          if (kind) {
-            try {
-              var fl = await eda.sch_PrimitiveComponent.createNetFlag(
-                kind === 'gnd' ? 'Ground' : 'Power', net, x, y, rotOf(d), false);
-              flags.push({ net: net, kind: kind, x: x, y: y, rotation: rotOf(d),
-                primitiveId: (fl && fl.getState_PrimitiveId) ? fl.getState_PrimitiveId() : null });
-            } catch (e) { if (note) note.push(net + ' 符号重建失败'); }
-          } else {
-            try {
-              var lr = peelVal(await eda.sch_SourcePrimitiveAttribute.addNetLabel(
-                Object.assign({}, base, { net: net, x: x, y: y })));
-              labels.push({ net: net, x: x, y: y, primitiveId: (lr && lr.primitiveId) || null });
-            } catch (e) { if (note) note.push(net + ' 标签重建失败'); }
-          }
-          return { ok: true, x: x, y: y };
-        }
-      }
-      if (note) note.push(net + ':' + pin.ref + '/' + pin.pinNumber + ' 四周无空位，无法重画');
-      return { ok: false };
-    }
-
-    // 自愈：按**网络**重建，不按单脚修。
-    // 实测（v4.1.126）：信号线是「空名导线 + 同名标签」，同名标签把几条线绑成同一个网络；
-    // 在 U1.1(SW) 上放一个 VOUT 符号，4 个 SW 脚会全部变成 VOUT。所以局部修补无效。
-    async function repair(pc, maxRounds) {
-      var rep = { rounds: 0, before: pc.matched, after: pc.matched, deleted: [], drawn: [], notes: [] };
-      var rounds = maxRounds || 2;
-      var cur = pc;
-      for (var round = 1; round <= rounds; round++) {
-        rep.rounds = round;
-        if (!cur.items.length) break;
-        await ctx.refreshDocs();
-        await sleep(500);
-        var world = await readWorld();
-        var netsFix = {};
-        for (var i = 0; i < cur.items.length; i++) {
-          netsFix[cur.items[i].expect] = 1;
-          if (cur.items[i].actual) netsFix[cur.items[i].actual] = 1;
-        }
-        var fixed = 0;
-        for (var net in netsFix) {
-          var pins = [];
-          for (var pi = 0; pi < PINS.length; pi++) {
-            if (ruleNetOf(PINS[pi].ref, PINS[pi].pinNumber) === net) pins.push(PINS[pi]);
-          }
-          if (!pins.length) continue;
-          var pinKeys = {};
-          for (var q = 0; q < pins.length; q++) pinKeys[pins[q].x + ',' + pins[q].y] = 1;
-          var touches = function (w) {
-            for (var t = 0; t < (w.pts || []).length; t++) {
-              if (pinKeys[w.pts[t][0] + ',' + w.pts[t][1]]) return true;
-            }
-            return false;
-          };
-          for (var fi = 0; fi < world.flags.length; fi++) {
-            var f = world.flags[fi];
-            if (String(f.net) !== net || !f.id) continue;
-            try { await eda.sch_PrimitiveComponent.delete([f.id]); rep.deleted.push('符号 ' + net + '@' + f.x + ',' + f.y); }
-            catch (e) { rep.notes.push('删符号失败 ' + net); }
-          }
-          for (var wi = 0; wi < world.wires.length; wi++) {
-            var w = world.wires[wi];
-            if (!(String(w.net) === net || touches(w))) continue;
-            if (!w.id) continue;
-            try { await eda.sch_PrimitiveWire.delete([w.id]); rep.deleted.push('导线 ' + (w.net || '无名')); }
-            catch (e) { rep.notes.push('删线失败 ' + net); }
-          }
-          // 符号自带一个同名标签（实测 NetLabel 数量恰好是"手建标签 + 符号"之和）；
-          // 那个标签跟着符号走，只能由删符号带走，单独删会让符号变成无名锚点。
-          var flagXY = {};
-          for (var fk2 = 0; fk2 < world.flags.length; fk2++) {
-            flagXY[world.flags[fk2].x + ',' + world.flags[fk2].y] = 1;
-          }
-          for (var li = 0; li < world.labels.length; li++) {
-            var l = world.labels[li];
-            if (flagXY[l.x + ',' + l.y]) continue;
-            var onPin = !!pinKeys[l.x + ',' + l.y];
-            if (!(String(l.net) === net || onPin) || !l.id) continue;
-            var done = false;
-            try { await eda.sch_PrimitiveAttribute.delete([l.id]); done = true; } catch (e) {}
-            if (!done) { try { await eda.sch_PrimitiveAttribute.delete(l.id); done = true; } catch (e) {} }
-            if (done) rep.deleted.push('标签 ' + net + '@' + l.x + ',' + l.y);
-            else rep.notes.push('标签删除接口不接受 primitiveId（' + net + '）');
-          }
-          for (var r = 0; r < pins.length; r++) {
-            var got2 = await coverPin(pins[r], net, rep.notes);
-            if (got2.ok) { rep.drawn.push(net + '@' + pins[r].ref + '.' + pins[r].pinNumber); fixed++; }
-          }
-        }
-        if (!fixed) { rep.notes.push('第 ' + round + ' 轮没有可修复项，停止'); break; }
-        await ctx.refreshDocs();
-        await sleep(1200);
-        var next = null;
-        try { next = await check(); } catch (e) { rep.notes.push('复核失败'); break; }
-        rep.after = next.matched;
-        cur = next;
-        if (!next.items.length) break;
-        if (next.matched <= rep.before) { rep.notes.push('引脚复核没有改善，停止（不再盲目删改）'); break; }
-        rep.before = next.matched;
-      }
-      var nFlags = flags.length, nLabels = labels.length;
-      return { rep: rep, pc: cur, flags: nFlags, labels: nLabels };
-    }
-
-    return { check: check, repair: repair, coverPin: coverPin, readWorld: readWorld };
-  }
-
-  return { makeKit: makeKit };
-})();
-"""
-
-
 # Electron 打包应用会对 NODE_OPTIONS 报一条无害告警，统一过滤，避免污染解析
 _NOISE = re.compile(r"node_bindings\.cc")
 
@@ -389,312 +189,11 @@ class MockBackend:
 # 与生成链路的区别只有"对象从哪来"：这边从工程里读元件几何与网表，那边从放置返回值拿。
 # 复核与自愈本身走 _REPAIR_JS，同一份实现。
 # ---------------------------------------------------------------------------
-_REPAIR_ONLY_JS = r"""const CFG = %CONFIG%;
-
-const out = { steps: [], stage: 'openProject' };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const peelVal = (r) => (r && typeof r === 'object' && 'value' in r && 'ok' in r) ? r.value : r;
-const errStr = (e) => String((e && e.message) || e).slice(0, 200);
-
-// 需要 router 的 flagKindOf / rotOf 来决定"用符号还是用标签"命名
-%ROUTER%
-
-%REPAIR%
-
-const pid = CFG.projectId;
-const PW = (CFG.page && CFG.page.w) || 1169;
-const PH = (CFG.page && CFG.page.h) || 826;
-
-// 打开工程：刚起来的会话里第一次 openProject 常返回 false，必须重试
-let opened = false;
-for (let a = 0; a < 5 && !opened; a++) {
-  try { await eda.dmt_Project.openProject(pid); } catch (e) { out.openErr = errStr(e); }
-  for (let i = 0; i < 10; i++) {
-    try { if (await eda.dmt_Project.waitForReady()) { opened = true; break; } } catch (e) {}
-    await sleep(800);
-  }
-  if (!opened) await sleep(1500);
-}
-out.ready = opened;
-if (!opened) { out.error = '工程打不开（openProject/waitForReady 都没成功）'; return out; }
-
-let schList = [];
-for (let i = 0; i < 20; i++) {
-  try {
-    const si = await eda.dmt_Schematic.getAllSchematicsInfo();
-    if (si && si.length && si[0].page && si[0].page[0]) { schList = si; break; }
-  } catch (e) { out.schErr = errStr(e); }
-  await sleep(800);
-}
-if (!schList.length) { out.error = '工程里没有原理图图页'; return out; }
-const sch0 = schList[0], page0 = sch0.page[0];
-out.schematicName = sch0.name;
-out.pageName = page0.name;
-try {
-  const tree = await eda.dmt_EditorControl.getSplitScreenTree();
-  await eda.dmt_EditorControl.openDocument(page0.uuid, tree && tree.id);
-  await eda.dmt_EditorControl.waitForDocumentReady(page0.uuid, 25000);
-} catch (e) { out.docErr = errStr(e); }
-await sleep(1200);
-const base = { projectId: pid, schematicName: sch0.name, pageName: page0.name };
-
-// ---- 1) 读网表：位号 -> {引脚号: {名, 网}} ----
-out.stage = 'readNetlist';
-let byDesig = {};
-try {
-  const nlRaw = peelVal(await eda.sch_Netlist.getNetlist('JLCEDA'));
-  const nl = typeof nlRaw === 'string' ? JSON.parse(nlRaw) : nlRaw;
-  const comps = (nl && nl.components) || {};
-  for (const k in comps) {
-    const c = comps[k] || {};
-    const dg = (c.props && c.props.Designator) || null;
-    if (!dg) continue;
-    const m = {};
-    const pm = c.pinInfoMap || {};
-    for (const pn in pm) m[String(pn)] = { name: (pm[pn] || {}).name || '', net: (pm[pn] || {}).net || '' };
-    byDesig[dg] = m;
-  }
-  out.designators = Object.keys(byDesig).sort();
-} catch (e) { out.error = '读网表失败：' + errStr(e); return out; }
-
-// ---- 2) 规则 -> 引脚号（位号已固定成设计位号，所以 ref 直接就是 designator）----
-out.stage = 'mapRules';
-const NORM = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const ruleNet = {};
-const pinNetList = [];
-const missed = [];
-for (const r of (CFG.netRules || [])) {
-  const dg = r.ref;
-  const info = byDesig[dg];
-  if (!info) { missed.push(dg + '（工程里没有这个位号）'); continue; }
-  const want = String(r.pinName || '');
-  let key = null;
-  if (want.charAt(0) === '#') {
-    const num = want.slice(1);
-    if (info[num]) key = num;
-  } else {
-    const cands = want.split('|').map((x) => String(x).toUpperCase()).filter(Boolean);
-    for (const c of cands) {
-      for (const pn in info) {
-        if (String(info[pn].name || '').toUpperCase() === c) { key = pn; break; }
-      }
-      if (key) break;
-    }
-    if (!key) {
-      for (const c of cands) {
-        const nc = NORM(c);
-        for (const pn in info) {
-          const nm = NORM(info[pn].name);
-          if (nc && nm && (nm.indexOf(nc) === 0 || nc.indexOf(nm) === 0)) { key = pn; break; }
-        }
-        if (key) break;
-      }
-    }
-  }
-  if (!key) { missed.push(dg + ':' + want + '（引脚名对不上）'); continue; }
-  ruleNet[dg + '.' + key] = r.net;
-  pinNetList.push({ ref: dg, pinNumber: String(key), net: r.net });
-}
-out.netRulesApplied = pinNetList.length;
-out.netRulesMissed = missed;
-
-// ---- 3) 读元件几何：每个引脚的绝对坐标 ----
-out.stage = 'readGeometry';
-const PINS = [];
-const compMissing = [];
-try {
-  const els = peelVal(await eda.sch_Document.getElementsInRegion(Object.assign({}, base, {
-    region: { minX: 10, minY: 10, maxX: PW - 10, maxY: PH - 10 },
-  })));
-  const arr = Array.isArray(els) ? els : ((els && (els.elements || els.items)) || []);
-  for (const e of arr) {
-    if (!/Component/i.test(String(e.type || e.kind || ''))) continue;
-    const id = e.primitiveId || e.id;
-    if (!id) continue;
-    try {
-      const det = peelVal(await eda.sch_SourcePrimitiveComponent.get(
-        Object.assign({}, base, { primitiveId: id })));
-      if (!det || !Array.isArray(det.pins)) { compMissing.push((e.designator || id) + '（无引脚数据）'); continue; }
-      const dg = det.designator || e.designator || null;
-      for (const p of det.pins) {
-        const k = String(p.pinNumber);
-        PINS.push({ ref: dg, pinNumber: k, x: p.x, y: p.y, net: ruleNet[dg + '.' + k] || null });
-      }
-    } catch (err) { compMissing.push((e.designator || id) + '（' + errStr(err).slice(0, 40) + '）'); }
-  }
-} catch (e) { out.error = '读元件几何失败：' + errStr(e); return out; }
-out.pinCount = PINS.length;
-out.compsMissing = compMissing;
-
-// ---- 4) 复核 + 自愈（同一份实现）----
-out.stage = 'pinCheck';
-const kitRefresh = async () => {
-  try { await eda.sch_Document.save(); } catch (e) {}
-  try { await eda.sch_Document.waitForAllDocsConsistent(); } catch (e) {}
-  await sleep(400);
-};
-const kit2 = WISH2HW_REPAIR.makeKit({
-  eda: eda, base: base, cfg: CFG, out: out,
-  pinNetList: pinNetList, ruleNet: ruleNet, PINS: PINS,
-  desigOf: function (r) { return r; },
-  flagAdded: out.flagAdded, labelAdded: out.labelAdded,
-  router: WISH2HW_ROUTER, refreshDocs: kitRefresh,
-});
-let pc = null;
-try { pc = await kit2.check(); }
-catch (e) { out.error = '引脚复核失败：' + errStr(e); pc = null; }
-if (pc) {
-  out.pinCheck = { total: pc.total, matched: pc.matched, mismatched: pc.mismatched.slice(0, 30) };
-  out.pinNets = pc.actual;
-  out.steps.push('pinCheck');
-  if (pc.items.length && CFG.repair !== false) {
-    out.stage = 'repair';
-    try {
-      const rr = await kit2.repair(pc, 2);
-      out.repair = rr.rep;
-      out.pinCheck = { total: rr.pc.total, matched: rr.pc.matched,
-                       mismatched: rr.pc.mismatched.slice(0, 30) };
-      out.pinNets = rr.pc.actual;
-      if (rr.rep.deleted.length || rr.rep.drawn.length) out.steps.push('repair');
-    } catch (e) { out.repairErr = errStr(e); }
-  }
-}
-
-// ---- 5) 落盘 ----
-out.stage = 'persist';
-try {
-  await kitRefresh();
-  const pr = peelVal(await eda.sch_SourceDocument.waitForPersistReady(
-    { projectId: pid, timeoutMs: 60000 }));
-  out.persist = pr && pr.notApplicable ? 'notApplicable' : ((pr && pr.waitedMs) || 0);
-  out.steps.push('persist');
-} catch (e) { out.persistErr = errStr(e); }
-
-out.stage = 'done';
-return out;
-"""
-
 # ---------------------------------------------------------------------------
 # 增量改版（G14）：在已有工程上只替换变化元件、只重建受影响网络。
 # 复用「修已有工程」模板的全部复核/自愈实现，只在读网表之前插入一个替换阶段，
 # 并把自愈限制在 affectedNets 之内——否则改一个 FB 电阻会把整板都重画一遍。
 # ---------------------------------------------------------------------------
-_REVISE_STEP0_JS = r"""
-// ---- 0) 增量改版：只替换变化元件，未变的元件/导线/符号一律不碰 ----
-out.stage = 'replaceComponents';
-const kitRefreshGlobal = async () => {
-  try { await eda.sch_Document.save(); } catch (e) {}
-  try { await eda.sch_Document.waitForAllDocsConsistent(); } catch (e) {}
-  await sleep(600);
-};
-const rev = CFG.revision || {};
-const changedRefs = (rev.changedRefs || []).filter((r) => (rev.removedRefs || []).indexOf(r) < 0);
-const removedRefs = rev.removedRefs || [];
-const affectedNets = {};
-for (const n of (rev.affectedNets || [])) affectedNets[n] = 1;
-out.replaced = [];
-out.replaceErrors = [];
-out.replaceMissed = [];
-let libUuid = null;
-try { libUuid = await eda.lib_LibrariesList.getSystemLibraryUuid(); }
-catch (e) { out.libErr = errStr(e); }
-
-// 读已有元件：designator -> primitiveId + 原坐标。位号在生成时已固定（G23），可直接对。
-const oldComp = {};
-try {
-  const elsRaw = peelVal(await eda.sch_Document.getElementsInRegion(Object.assign({}, base, {
-    region: { minX: 10, minY: 10, maxX: PW - 10, maxY: PH - 10 },
-  })));
-  const els = Array.isArray(elsRaw) ? elsRaw : ((elsRaw && (elsRaw.elements || elsRaw.items)) || []);
-  for (const e of els) {
-    if (!/Component/i.test(String(e.type || e.kind || ''))) continue;
-    const id = e.primitiveId || e.id;
-    if (!id) continue;
-    try {
-      const det = peelVal(await eda.sch_SourcePrimitiveComponent.get(
-        Object.assign({}, base, { primitiveId: id })));
-      const dg = (det && det.designator) || e.designator || null;
-      if (!dg) continue;
-      oldComp[dg] = { id: id,
-        x: (det && det.x !== undefined) ? det.x : e.x,
-        y: (det && det.y !== undefined) ? det.y : e.y };
-    } catch (e2) { out.replaceErrors.push('读元件 ' + (e.designator || id) + ' 失败：' + errStr(e2)); }
-  }
-} catch (e) { out.replaceErrors.push('读元件列表失败：' + errStr(e)); }
-
-// 器件定位的精简版：编号 > 料号 > 值+封装。增量只动一两个件，不必复制主模板全套模糊兜底。
-const findDev = async (d) => {
-  if (d.lcsc) {
-    try {
-      const rr = peelVal(await eda.lib_Device.getByLcscIds([d.lcsc], libUuid, true));
-      const a = Array.isArray(rr) ? rr : ((rr && (rr.list || rr.devices)) || []);
-      if (a.length) return a[0];
-    } catch (e) {}
-  }
-  if (d.pin) {
-    try {
-      const rr = peelVal(await eda.lib_Device.search(d.pin, libUuid, undefined, undefined, 10, 1));
-      const a = Array.isArray(rr) ? rr : ((rr && (rr.list || rr.devices)) || []);
-      const hit = a.find((x) => String(x.name || '').toUpperCase() === String(d.pin).toUpperCase());
-      if (hit) return hit;
-    } catch (e) {}
-  }
-  if (d.value) {
-    try {
-      const rr = peelVal(await eda.lib_Device.search(String(d.value), libUuid, undefined, undefined, 30, 1));
-      const a = Array.isArray(rr) ? rr : ((rr && (rr.list || rr.devices)) || []);
-      const norm = (s) => String(s || '').toUpperCase().replace(/\s/g, '');
-      const hit = a.find((x) => norm((x.otherProperty || {})['Value']) === norm(d.value));
-      if (hit) return hit;
-    } catch (e) {}
-  }
-  return null;
-};
-
-// 先删旧件（含被移除的位号），再在原坐标放回新件——布局保持不变。
-for (const ref of changedRefs.concat(removedRefs)) {
-  const c = oldComp[ref];
-  if (!c) { out.replaceMissed.push(ref); continue; }
-  try {
-    await eda.sch_PrimitiveComponent.delete([c.id]);
-    out.replaced.push({ ref: ref, action: 'deleted' });
-  } catch (e) { out.replaceErrors.push('删除 ' + ref + ' 失败：' + errStr(e)); }
-}
-const newByRef = {};
-for (const d of (CFG.devices || [])) newByRef[d.ref] = d;
-for (const ref of changedRefs) {
-  const d = newByRef[ref], c = oldComp[ref];
-  if (!d || !c) continue;
-  const dev = await findDev(d);
-  if (!dev) { out.replaceErrors.push('库里找不到新器件：' + ref + '/' + (d.value || d.lcsc)); continue; }
-  try {
-    const r = await eda.sch_SourcePrimitiveComponent.add(Object.assign({}, base, {
-      libraryUuid: dev.libraryUuid || libUuid, name: dev.name,
-      x: c.x, y: c.y, designator: ref,
-    }));
-    const v = (r && r.value) || {};
-    out.replaced.push({ ref: ref, action: 'placed', ok: !!v.primitiveId,
-      device: dev.name, lcsc: d.lcsc, x: c.x, y: c.y });
-  } catch (e) { out.replaceErrors.push('放置 ' + ref + ' 失败：' + errStr(e)); }
-}
-if (out.replaced.length) out.steps.push('replaceComponents');
-await kitRefreshGlobal();
-
-"""
-
-_REVISE_ONLY_JS = (_REPAIR_ONLY_JS
-    .replace("// ---- 1) 读网表：位号 -> {引脚号: {名, 网}} ----",
-             _REVISE_STEP0_JS + "\n// ---- 1) 读网表：位号 -> {引脚号: {名, 网}} ----")
-    # kitRefresh 在步骤 4 才定义，替换阶段先用同名全局函数（下面补定义）
-    .replace("out.stage = 'readNetlist';", "out.stage = 'readNetlist';")
-    .replace("  if (pc.items.length && CFG.repair !== false) {",
-             "  const localItems = pc.items.filter((it) => "
-             "affectedNets[it.expect] || (it.actual && affectedNets[it.actual]));\n"
-             "  out.localPinCount = localItems.length;\n"
-             "  if (localItems.length && CFG.repair !== false) {")
-    .replace("      const rr = await kit2.repair(pc, 2);",
-             "      const rr = await kit2.repair(Object.assign({}, pc, { items: localItems }), 2);"))
-
 _JS_TEMPLATE = r"""const CFG = %CONFIG%;
 
 const out = { steps: [], stage: 'init' };
@@ -1991,10 +1490,7 @@ class LcedaBackend:
             "grid": 5,
             "page": {"w": 1169, "h": 826},
         }
-        code = (_REPAIR_ONLY_JS
-                .replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
-                .replace("%ROUTER%", _ROUTER_JS)
-                .replace("%REPAIR%", _REPAIR_JS))
+        code = _render_js(_REPAIR_ONLY_JS, cfg)
 
         sid = self.open_session(headless=True)
         try:
@@ -2064,10 +1560,18 @@ class LcedaBackend:
             },
             "devices": devices,
         }
-        code = (_REVISE_ONLY_JS
-                .replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
-                .replace("%ROUTER%", _ROUTER_JS)
-                .replace("%REPAIR%", _REPAIR_JS))
+        # 增量改版：注入"替换变化元件"步骤，并把自愈范围限制在受影响网络上。
+        # 原来这里靠 .replace() 匹配 JS 源码里的中文注释来改写，源码一格式化
+        # 就静默失效——改版会退化成全量重算，不报错、只是结果不对。
+        code = _render_js(
+            _REPAIR_ONLY_JS,
+            cfg,
+            step0=_REVISE_STEP0_JS,
+            repair_scope=(
+                "pc.items.filter((it) => affectedNets[it.expect] || "
+                "(it.actual && affectedNets[it.actual]))"
+            ),
+        )
 
         sid = self.open_session(headless=True)
         try:
@@ -2205,11 +1709,7 @@ class LcedaBackend:
                 }, ensure_ascii=False, indent=2)},
             ],
         }
-        code = (_JS_TEMPLATE
-                .replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
-                .replace("%ROUTER%", _ROUTER_JS)
-                .replace("%INFER%", _INFER_JS)
-                .replace("%REPAIR%", _REPAIR_JS))
+        code = _render_js(_JS_TEMPLATE, cfg)
 
         sid = self.open_session(headless=True)
         try:

@@ -31,14 +31,39 @@ INTERFACE_WORDS: dict[str, list[str]] = {
 }
 
 _V_IN = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*(?:输入|供电|input|进)", re.I)
-_V_OUT = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*(?:输出|out)", re.I)
-# "3.3V/500mA 稳压输出" 这类写法
+_V_OUT = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*(?:输出|out)", re.I)# "3.3V/500mA 稳压输出" 这类写法
 _V_SLASH = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*/\s*(\d+(?:\.\d+)?)\s*(?:ma|mA|A)", re.I)
 _V_TRANS = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]?\s*转\s*(\d+(?:\.\d+)?)\s*[vV]", re.I)
 _V_ANY = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\b")
 _I_OUT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:a|A)(?![A-Za-z0-9])")
 _I_MA = re.compile(r"(\d+(?:\.\d+)?)\s*(?:ma|mA|毫安)")
 _PERIOD = re.compile(r"(\d+(?:\.\d+)?)\s*(秒|s\b|ms|毫秒)")
+
+# 通用词：只表达"要做个板子"这类意图，不携带电气信息。命中即从"未识别"里剔除。
+_GENERIC_WORDS: tuple[str, ...] = (
+    "电路", "原理图", "电路图", "板子", "板", "扩展坞", "拓展坞", "转接板", "模块",
+    "设计", "生成", "做一个", "做", "画", "我要", "我想", "帮我", "请", "需要",
+    "用来", "使用", "支持", "带有", "带", "要求", "希望", "可以", "能够", "功能",
+    "产品", "项目", "东西", "设备", "方案", "东西", "通过", "实现",
+    # 虚词与量词：只表达语气/数量，不携带电气信息
+    "一块", "一块板", "一个", "两个", "要能", "能", "可以", "显示和", "和",
+    "以及", "还有", "带个", "带一个", "加上", "外加", "另外",
+)
+
+# 已知词（含所有词表条目 + 电源/接口常见说法）。用于判断"这句话里哪些片段没被认出来"。
+_KNOWN_WORDS: frozenset[str] = frozenset(
+    w.lower()
+    for words in list(FUNCTION_WORDS.values()) + list(INTERFACE_WORDS.values())
+    for w in words
+) | frozenset(w.lower() for w in _GENERIC_WORDS) | {
+    "输入", "输出", "供电", "电压", "电流", "电压", "电源", "充电", "电池",
+    "锂电池", "锂电", "lipo", "18650", "聚合物电池", "type-c", "typec",
+    "type c", "usb-c", "usb_a", "usb-a", "usb a", "排针", "杜邦", "端子",
+    "周期", "秒", "毫秒", "ms", "呼吸周期", "稳压", "降压", "升压", "压差",
+}
+
+# 未识别片段的切分单元：中英混排按词切，中文按 2-4 字滑窗（中文没有空格分词）。
+_SEG_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_+-]*|[\u4e00-\u9fff]{2,}")
 
 
 def _find_terms(text: str, table: dict[str, list[str]]) -> list[str]:
@@ -53,6 +78,73 @@ def _find_terms(text: str, table: dict[str, list[str]]) -> list[str]:
 def _first_float(pattern: re.Pattern, text: str) -> float | None:
     m = pattern.search(text)
     return float(m.group(1)) if m else None
+
+
+def _find_unknown(text: str) -> list[str]:
+    """找出需求里"工具认不出来"的片段。
+
+    做法：把已知词在原文上做**贪心最长匹配覆盖**（像分词器的正向最大匹配），
+    标出哪些字符已被认领；剩下未被认领的连续片段就是未知。
+    这样不会把"555呼吸灯板"切成"吸灯板"这种碎片——因为"呼吸灯"整体命中已知词，
+    整段都被覆盖，只剩下真正认不出的部分。
+    """
+    low = text.lower()
+    n = len(low)
+    covered = [False] * n
+
+    # 按长度降序贪心匹配，保证"呼吸灯"优先于"呼吸"、"type-c"优先于"type"
+    words = sorted(_KNOWN_WORDS, key=len, reverse=True)
+    for w in words:
+        if not w:
+            continue
+        start = 0
+        while True:
+            i = low.find(w, start)
+            if i < 0:
+                break
+            for k in range(i, min(i + len(w), n)):
+                covered[k] = True
+            start = i + len(w)
+
+    # 收集未覆盖的连续片段
+    found: list[str] = []
+    seen: set[str] = set()
+    i = 0
+    while i < n:
+        if covered[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and not covered[j]:
+            j += 1
+        frag = text[i:j].strip()
+        i = j
+        if not frag:
+            continue
+        # 片段里可能混着数字/标点/单位（如 "5V"、"1A"、"、"），剥掉后剩余才是词
+        for tok in _SEG_RE.findall(frag):
+            t = tok.strip()
+            if not t or t.lower() in _KNOWN_WORDS:
+                continue
+            if _is_numeric(t):
+                continue
+            key = t.lower()
+            if key not in seen:
+                seen.add(key)
+                found.append(t)
+    return found
+
+
+def _is_numeric(s: str) -> bool:
+    """纯数字/带单位的片段（如 5V、1A、500mA）不算"认不出的功能词"。"""
+    if re.fullmatch(r"[0-9.]+", s):
+        return True
+    # 单独的电压/电流单位符号（数字已被相邻片段切走时常见）
+    return bool(re.fullmatch(r"(v|a|ma|μa|ua|mw|w|s|ms|k|Ω|ohm|%)+", s, re.I))
+
+
+def _is_ascii(s: str) -> bool:
+    return all(ord(c) < 128 for c in s)
 
 
 def parse_wish(text: str) -> DesignSpec:
@@ -133,7 +225,14 @@ def parse_wish(text: str) -> DesignSpec:
     title = text[:28] + ("…" if len(text) > 28 else "")
 
     matched = len(functions) + len(interfaces) + (1 if power.input_voltage_v else 0)
+    unknown = _find_unknown(text)
     confidence = min(1.0, 0.45 + 0.12 * matched)
+
+    # 认不出的片段是实打实的信息缺失，置信度必须降下来——
+    # 之前 confidence 只看"认出了几个功能"，用户说"做个USB拓展坞"也能拿 0.45，
+    # 而这个词表外的需求根本做不出来，0.45 是虚高。
+    if unknown:
+        confidence = max(0.1, confidence - 0.15 * len(unknown))
 
     return DesignSpec(
         title=title,
@@ -144,5 +243,6 @@ def parse_wish(text: str) -> DesignSpec:
         power=power,
         period_ms=period_ms,
         constraints={"max_cost_cny": None, "layers": 2, "board_size_mm": None},
+        unknown_terms=unknown,
         confidence=round(confidence, 2),
     )
