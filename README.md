@@ -307,12 +307,17 @@ python -m wish2hw --verify-lcsc
 17. **两层 API 的签名完全不同，混用会静默失败**：`sch_PrimitiveWire.getAll()` / `get(id)` 是业务层，只看当前活动图页，参数只有 `net` / `primitiveId`；传 `{projectId, schematicName, pageName}` 会被当成网络名或 id 字符串，**稳定返回空数组**。这正是"导线明明写入成功、网络覆盖却显示 0/N"的原因——当时误以为是布线失败。要 `projectId` 的是源数据层 `sch_SourcePrimitiveComponent.get(options)`。
 18. **官方 API 类型定义就在安装目录，别猜参数**：`resources/app/assets/pro-api/<版本>/api-types.d.ts`，21 万行，含签名、参数说明和可运行示例。`createNetFlag(type, net, x, y)` 是**位置参数**，传对象字面量会抛"数据不符合规范"——这种错误光看返回值根本查不出来。
 19. **`sch_SourcePrimitiveWire.add` 的 `line` 只认两种写法**：点对 `[[x,y],[x,y],…]` 或分段坐标串 `[[x1,y1,x2,y2,…],…]`。扁平 `[x1,y1,x2,y2]` 是过渡别名（首次使用内部告警）。且**相邻两点必须水平或垂直**，斜线直接返回 `WIRE_GEOMETRY_INVALID`。
+20. **PCB 侧 `pcb_PrimitiveLine.create` 在非铜层全部崩溃**（API 0.3.99 实测）：板框层 11、多层 12、机械层 14 统一抛 `Cannot read properties of undefined (reading 'primitiveId')`；铜层 1/2 与线宽/坐标/锁定参数均无关。**板框必须走 `pcb_PrimitivePolyline`** + `pcb_MathPolygon.createPolygon`（实测可用，GKO 逐值吻合）。
+21. **PCB 画布坐标单位是 mil**：探针画 X0=1080，GKO 里导出 `X2743200`（0.00001mm 口径）= 27.432mm = 1080mil，逐值实证。布局换算全按 mil。
+22. **PCB 最小闭环已实测全通**：`dmt_Pcb.createPcb` → `dmt_Board.createBoard(schUuid, pcbUuid)` → `openDocument` → `pcb_Document.importChanges(undefined, true)`（force 跳弹窗，44 焊盘带真实网络）→ Polyline 板框 → `pcb_ManufactureData.getGerberFile` → `sys_FileSystem.saveFileToFileSystem`，产出 33KB 嘉立创下单格式完整制版包（GTL/GBL/GTO/GBO/GTS/GBS/GTP/GKO/GDL/GDD/DRL×2/飞针）。实录见 `docs/PCB探针实录.md`。
+23. **`pcb_PrimitiveComponent.getAllPins` 不是静态方法**；数焊盘用 `pcb_PrimitivePad.getAll()`。`pcb_Document.save()` 存在，导 Gerber 前先 save 一次稳妥。
 
 ## 已知限制
 
 - 解析器为规则实现，覆盖常见电源/定时/传感器场景；未覆盖的表述会进入 `unknown_terms`（真实实现，贪心最长匹配覆盖，3 个标准案例零误报），不臆造。`--preflight` 据此判断能力边界。
 - 目前做"直流电源 + 定时 + 数字外设 + USB 转串口"类板卡，**不含**射频/无线、高速差分信号（USB HUB、以太网、RS485）、电机与恒流驱动、音频、模数/数模转换、多接口扩展坞。遇到这类需求会明确报 `unsupported` 或 `partial` 并说清做不了什么，**不做残板**。
 - **USB 转串口（CH340C）能力线全程真机验证**（2026-12-06）：引脚名取自 `--export-facts` 实测（CH340C=C84681，Type-C 数据脚 DP1/DN1/DP2/DN2 两侧全接），真机 7/7 放置、**引脚复核 27/27**、DRC 0 error；重开工程复核 27/27，回读确认 `U1.5(D+)→UDP`、`J1.A6/B6→UDP`、`V3→C_V3`。
+- **PCB 最小闭环已真机打通**（2026-12-06 探针）：建板关联原理图 → 强制导入（焊盘带网络）→ Polyline 板框 → Gerber 制版包，全部实测通过；布局/布线尚未做（官方 autoLayout/autoRouting 待探），详见 `docs/PCB探针实录.md`。
 - **工程、原理图、元件均为 EDA 真实对象**：15/15 元件按立创编号精确取件，EDA 侧可导出真实 BOM。
 - **自动接线是自研网格对齐布线器**（`wish2hw/router.js`），不是 EDA 的 `autoRouting`。原因：`autoRouting` 自选通道坐标（实测 `105.83` / `286.36` / `280.61` 恰好是两排引脚的中点），5 的倍数取中点必然产生 2.5 偏移，每条走线的端点都落在网格外，DRC 报 `NETOBJECTONGRID`。既然算通道是它自己的事，就不让它算：读回引脚绝对坐标 → 自己生成短线写回 → 自己命名网络。
   - 画法不是"引脚到引脚连线"，而是**人手绘原理图的两件套**：电源网络用**网络符号**（GND/VIN/VOUT，符号落在线端），信号网络用**短线 + 同名标签**（SW/FB/BST/COMP…）。上一版把每个网络连成跨板折线，结果 5 条线在同一个 y 通道互相压线，被 EDA 并成一个 WIRE 组、整板 26 个脚有 20 个被改成 `COMP`。
