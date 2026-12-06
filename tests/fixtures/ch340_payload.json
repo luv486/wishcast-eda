@@ -1,0 +1,564 @@
+{
+ "components": [
+  {
+   "ref": "J1",
+   "x": 180,
+   "y": 360,
+   "bbox": {
+    "x1": 155,
+    "y1": 295,
+    "x2": 205,
+    "y2": 425
+   },
+   "pins": [
+    {
+     "pinNumber": "A1B12",
+     "pinName": "GND",
+     "x": 215,
+     "y": 305,
+     "side": "right"
+    },
+    {
+     "pinNumber": "A4B9",
+     "pinName": "VBUS",
+     "x": 215,
+     "y": 315,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B8",
+     "pinName": "SBU2",
+     "x": 215,
+     "y": 325,
+     "side": "right"
+    },
+    {
+     "pinNumber": "A5",
+     "pinName": "CC1",
+     "x": 215,
+     "y": 335,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B7",
+     "pinName": "DN2",
+     "x": 215,
+     "y": 345,
+     "side": "right"
+    },
+    {
+     "pinNumber": "A6",
+     "pinName": "DP1",
+     "x": 215,
+     "y": 355,
+     "side": "right"
+    },
+    {
+     "pinNumber": "A7",
+     "pinName": "DN1",
+     "x": 215,
+     "y": 365,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B6",
+     "pinName": "DP2",
+     "x": 215,
+     "y": 375,
+     "side": "right"
+    },
+    {
+     "pinNumber": "A8",
+     "pinName": "SBU1",
+     "x": 215,
+     "y": 385,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B5",
+     "pinName": "CC2",
+     "x": 215,
+     "y": 395,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B4A9",
+     "pinName": "VBUS",
+     "x": 215,
+     "y": 405,
+     "side": "right"
+    },
+    {
+     "pinNumber": "B1A12",
+     "pinName": "GND",
+     "x": 215,
+     "y": 415,
+     "side": "right"
+    },
+    {
+     "pinNumber": "4",
+     "pinName": "EH",
+     "x": 145,
+     "y": 385,
+     "side": "left"
+    },
+    {
+     "pinNumber": "3",
+     "pinName": "EH",
+     "x": 145,
+     "y": 395,
+     "side": "left"
+    },
+    {
+     "pinNumber": "2",
+     "pinName": "EH",
+     "x": 145,
+     "y": 405,
+     "side": "left"
+    },
+    {
+     "pinNumber": "1",
+     "pinName": "EH",
+     "x": 145,
+     "y": 415,
+     "side": "left"
+    }
+   ]
+  },
+  {
+   "ref": "R_CC1",
+   "x": 385,
+   "y": 360,
+   "bbox": {
+    "x1": 375,
+    "y1": 356,
+    "x2": 395,
+    "y2": 364
+   },
+   "pins": [
+    {
+     "pinNumber": "2",
+     "pinName": "2",
+     "x": 405,
+     "y": 360,
+     "side": "right"
+    },
+    {
+     "pinNumber": "1",
+     "pinName": "1",
+     "x": 365,
+     "y": 360,
+     "side": "left"
+    }
+   ]
+  },
+  {
+   "ref": "R_CC2",
+   "x": 575,
+   "y": 360,
+   "bbox": {
+    "x1": 565,
+    "y1": 356,
+    "x2": 585,
+    "y2": 364
+   },
+   "pins": [
+    {
+     "pinNumber": "2",
+     "pinName": "2",
+     "x": 595,
+     "y": 360,
+     "side": "right"
+    },
+    {
+     "pinNumber": "1",
+     "pinName": "1",
+     "x": 555,
+     "y": 360,
+     "side": "left"
+    }
+   ]
+  },
+  {
+   "ref": "U1",
+   "x": 980,
+   "y": 360,
+   "bbox": {
+    "x1": 945,
+    "y1": 315,
+    "x2": 1015,
+    "y2": 405
+   },
+   "pins": [
+    {
+     "pinNumber": "1",
+     "pinName": "GND",
+     "x": 935,
+     "y": 395,
+     "side": "left"
+    },
+    {
+     "pinNumber": "2",
+     "pinName": "TXD",
+     "x": 935,
+     "y": 385,
+     "side": "left"
+    },
+    {
+     "pinNumber": "3",
+     "pinName": "RXD",
+     "x": 935,
+     "y": 375,
+     "side": "left"
+    },
+    {
+     "pinNumber": "4",
+     "pinName": "V3",
+     "x": 935,
+     "y": 365,
+     "side": "left"
+    },
+    {
+     "pinNumber": "5",
+     "pinName": "D+",
+     "x": 935,
+     "y": 355,
+     "side": "left"
+    },
+    {
+     "pinNumber": "6",
+     "pinName": "D-",
+     "x": 935,
+     "y": 345,
+     "side": "left"
+    },
+    {
+     "pinNumber": "7",
+     "pinName": "NC.",
+     "x": 935,
+     "y": 335,
+     "side": "left"
+    },
+    {
+     "pinNumber": "8",
+     "pinName": "OUT#",
+     "x": 935,
+     "y": 325,
+     "side": "left"
+    },
+    {
+     "pinNumber": "9",
+     "pinName": "CTS#",
+     "x": 1025,
+     "y": 325,
+     "side": "right"
+    },
+    {
+     "pinNumber": "10",
+     "pinName": "DSR#",
+     "x": 1025,
+     "y": 335,
+     "side": "right"
+    },
+    {
+     "pinNumber": "11",
+     "pinName": "RI#",
+     "x": 1025,
+     "y": 345,
+     "side": "right"
+    },
+    {
+     "pinNumber": "12",
+     "pinName": "DCD#",
+     "x": 1025,
+     "y": 355,
+     "side": "right"
+    },
+    {
+     "pinNumber": "13",
+     "pinName": "DTR#",
+     "x": 1025,
+     "y": 365,
+     "side": "right"
+    },
+    {
+     "pinNumber": "14",
+     "pinName": "RTS#",
+     "x": 1025,
+     "y": 375,
+     "side": "right"
+    },
+    {
+     "pinNumber": "15",
+     "pinName": "R232",
+     "x": 1025,
+     "y": 385,
+     "side": "right"
+    },
+    {
+     "pinNumber": "16",
+     "pinName": "VCC",
+     "x": 1025,
+     "y": 395,
+     "side": "right"
+    }
+   ]
+  },
+  {
+   "ref": "C_VCC",
+   "x": 165,
+   "y": 495,
+   "bbox": {
+    "x1": 154.5,
+    "y1": 486.5,
+    "x2": 175.5,
+    "y2": 503.5
+   },
+   "pins": [
+    {
+     "pinNumber": "2",
+     "pinName": "2",
+     "x": 185,
+     "y": 495,
+     "side": "right"
+    },
+    {
+     "pinNumber": "1",
+     "pinName": "1",
+     "x": 145,
+     "y": 495,
+     "side": "left"
+    }
+   ]
+  },
+  {
+   "ref": "C_V3",
+   "x": 355,
+   "y": 495,
+   "bbox": {
+    "x1": 344.5,
+    "y1": 486.5,
+    "x2": 365.5,
+    "y2": 503.5
+   },
+   "pins": [
+    {
+     "pinNumber": "2",
+     "pinName": "2",
+     "x": 375,
+     "y": 495,
+     "side": "right"
+    },
+    {
+     "pinNumber": "1",
+     "pinName": "1",
+     "x": 335,
+     "y": 495,
+     "side": "left"
+    }
+   ]
+  },
+  {
+   "ref": "J2",
+   "x": 735,
+   "y": 510,
+   "bbox": {
+    "x1": 725,
+    "y1": 485,
+    "x2": 745,
+    "y2": 535
+   },
+   "pins": [
+    {
+     "pinNumber": "1",
+     "pinName": "1",
+     "x": 715,
+     "y": 525,
+     "side": "left"
+    },
+    {
+     "pinNumber": "2",
+     "pinName": "2",
+     "x": 715,
+     "y": 515,
+     "side": "left"
+    },
+    {
+     "pinNumber": "3",
+     "pinName": "3",
+     "x": 715,
+     "y": 505,
+     "side": "left"
+    },
+    {
+     "pinNumber": "4",
+     "pinName": "4",
+     "x": 715,
+     "y": 495,
+     "side": "left"
+    }
+   ]
+  }
+ ],
+ "nets": [
+  {
+   "net": "CC_1",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "A5"
+    },
+    {
+     "ref": "R_CC1",
+     "pinNumber": "1"
+    }
+   ]
+  },
+  {
+   "net": "CC_2",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "B5"
+    },
+    {
+     "ref": "R_CC2",
+     "pinNumber": "1"
+    }
+   ]
+  },
+  {
+   "net": "GND",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "A1B12"
+    },
+    {
+     "ref": "R_CC1",
+     "pinNumber": "2"
+    },
+    {
+     "ref": "R_CC2",
+     "pinNumber": "2"
+    },
+    {
+     "ref": "U1",
+     "pinNumber": "1"
+    },
+    {
+     "ref": "C_VCC",
+     "pinNumber": "2"
+    },
+    {
+     "ref": "C_V3",
+     "pinNumber": "2"
+    },
+    {
+     "ref": "J2",
+     "pinNumber": "4"
+    }
+   ]
+  },
+  {
+   "net": "RXD",
+   "pins": [
+    {
+     "ref": "U1",
+     "pinNumber": "3"
+    },
+    {
+     "ref": "J2",
+     "pinNumber": "3"
+    }
+   ]
+  },
+  {
+   "net": "TXD",
+   "pins": [
+    {
+     "ref": "U1",
+     "pinNumber": "2"
+    },
+    {
+     "ref": "J2",
+     "pinNumber": "2"
+    }
+   ]
+  },
+  {
+   "net": "UDN",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "B7"
+    },
+    {
+     "ref": "J1",
+     "pinNumber": "A7"
+    },
+    {
+     "ref": "U1",
+     "pinNumber": "6"
+    }
+   ]
+  },
+  {
+   "net": "UDP",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "A6"
+    },
+    {
+     "ref": "J1",
+     "pinNumber": "B6"
+    },
+    {
+     "ref": "U1",
+     "pinNumber": "5"
+    }
+   ]
+  },
+  {
+   "net": "V3",
+   "pins": [
+    {
+     "ref": "U1",
+     "pinNumber": "4"
+    },
+    {
+     "ref": "C_V3",
+     "pinNumber": "1"
+    }
+   ]
+  },
+  {
+   "net": "VBUS",
+   "pins": [
+    {
+     "ref": "J1",
+     "pinNumber": "A4B9"
+    },
+    {
+     "ref": "U1",
+     "pinNumber": "16"
+    },
+    {
+     "ref": "C_VCC",
+     "pinNumber": "1"
+    },
+    {
+     "ref": "J2",
+     "pinNumber": "1"
+    }
+   ]
+  }
+ ],
+ "grid": 5,
+ "stub": 20,
+ "page": {
+  "w": 1169,
+  "h": 826
+ }
+}

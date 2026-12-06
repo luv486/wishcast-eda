@@ -158,28 +158,74 @@ for (const f of res.flags) {
   check(anchored, `[${f.net}] 符号 (${f.x},${f.y}) 既不在折线末端也不在引脚上`);
 }
 
-// ---- 4. 符号朝向朝外，且不压元件本体 ----
-// 用本体框（bbox）判定，不能用"引脚范围+2"——引脚本身在体外，符号贴在引脚上必然与之相交
+// ---- 4. 符号朝向朝外，且占位（含网络名文字）不压元件本体 ----
+// 方向与占位用实测几何（probe_flag / probe_flag3，v4.1.126）：
+//   Ground：rot 0=向 -y、90=向 -x、180=向 +y、270=向 +x
+//   Power ：与 Ground 正好差 180°
+//   符号本体 Ground 20×20 / Power 10×10，网络名文字在符号远端之外（far=29 / 18）
 const boxOfComp = (c) => c.bbox || (() => {
   const xs = c.pins.map((p) => p.x), ys = c.pins.map((p) => p.y);
   return { x1: Math.min(...xs) - 2, y1: Math.min(...ys) - 2, x2: Math.max(...xs) + 2, y2: Math.max(...ys) + 2 };
 })();
 const compBoxes = components.map((c) => ({ ref: c.ref, ...boxOfComp(c) }));
+const hitBox = (a, b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+const MIN_PIN_DIST = 40;
+const allPins = components.flatMap((c) => c.pins.map((p) => [p.x, p.y]));
 for (const f of res.flags) {
-  const size = f.kind === 'pwr' ? { len: 12, hw: 6 } : { len: 20, hw: 10 };
-  let b;
-  if (f.rotation === 0) b = { x1: f.x - size.hw, y1: f.y - size.len, x2: f.x + size.hw, y2: f.y };
-  else if (f.rotation === 180) b = { x1: f.x - size.hw, y1: f.y, x2: f.x + size.hw, y2: f.y + size.len };
-  else if (f.rotation === 90) b = { x1: f.x - size.len, y1: f.y - size.hw, x2: f.x, y2: f.y + size.hw };
-  else b = { x1: f.x, y1: f.y - size.hw, x2: f.x + size.len, y2: f.y + size.hw };
-
+  const d = WISH2HW_ROUTER.flagDirOf(f.rotation, f.kind);
+  const owner = res.routes.find((r) => r.net === f.net &&
+    r.points[r.points.length - 1][0] === f.x && r.points[r.points.length - 1][1] === f.y);
+  if (owner && owner.points.length >= 2) {
+    const prev = owner.points[owner.points.length - 2];
+    const vx = f.x - prev[0], vy = f.y - prev[1];
+    check(vx * d[0] + vy * d[1] >= 0,
+      `[${f.net}] 符号 (${f.x},${f.y}) 朝向反了：伸出方向 ${d}，出线方向 (${vx},${vy})`);
+  }
+  const b = WISH2HW_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
   for (const cb of compBoxes) {
-    const hit = b.x1 < cb.x2 && cb.x1 < b.x2 && b.y1 < cb.y2 && cb.y1 < b.y2;
-    check(!hit, `[${f.net}] 符号矩形压到了 ${cb.ref} 本体`);
+    check(!hitBox(b, cb), `[${f.net}] 符号占位（含文字）压到了 ${cb.ref} 本体`);
   }
   check(b.x1 >= 0 && b.x2 <= 1169 && b.y1 >= 0 && b.y2 <= 826,
-    `[${f.net}] 符号矩形越出图纸 (${b.x1},${b.y1})-(${b.x2},${b.y2})`);
+    `[${f.net}] 符号占位越出图纸 (${b.x1},${b.y1})-(${b.x2},${b.y2})`);
+  for (const [px, py] of allPins) {
+    check((px - f.x) ** 2 + (py - f.y) ** 2 >= MIN_PIN_DIST ** 2,
+      `[${f.net}] 符号锚点 (${f.x},${f.y}) 离引脚 (${px},${py}) 不足 ${MIN_PIN_DIST}（会压引脚名）`);
+  }
 }
+
+// ---- 4b. 标签文字盒：不压元件、不压符号、互不重叠、锚点离引脚够远 ----
+const segVerticalAt = (r, xy) => {
+  for (let i = 0; i + 1 < r.points.length; i++) {
+    const [x1, y1] = r.points[i], [x2, y2] = r.points[i + 1];
+    if (x1 === x2 && xy[0] === x1 && xy[1] >= Math.min(y1, y2) && xy[1] <= Math.max(y1, y2)) return true;
+  }
+  return false;
+};
+const labelRecs = [];
+for (const r of res.routes) {
+  if (!r.label) continue;
+  const vert = segVerticalAt(r, r.label);
+  labelRecs.push({ net: r.net, xy: r.label, vert,
+                   box: WISH2HW_ROUTER.labelBox(r.label[0], r.label[1], r.net.length, vert) });
+}
+for (const L of labelRecs) {
+  for (const cb of compBoxes) check(!hitBox(L.box, cb), `[${L.net}] 标签文字压到 ${cb.ref} 本体`);
+  for (const f of res.flags) {
+    const fb = WISH2HW_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
+    check(!hitBox(L.box, fb), `[${L.net}] 标签文字压到 [${f.net}] 的网络符号`);
+  }
+  for (const [px, py] of allPins) {
+    check((px - L.xy[0]) ** 2 + (py - L.xy[1]) ** 2 >= MIN_PIN_DIST ** 2,
+      `[${L.net}] 标签锚点 (${L.xy}) 离引脚 (${px},${py}) 不足 ${MIN_PIN_DIST}`);
+  }
+}
+for (let i = 0; i < labelRecs.length; i++) {
+  for (let j = i + 1; j < labelRecs.length; j++) {
+    check(!hitBox(labelRecs[i].box, labelRecs[j].box),
+      `[${labelRecs[i].net}] 与 [${labelRecs[j].net}] 的标签文字重叠`);
+  }
+}
+console.log(`标签文字盒：${labelRecs.length} 个，重叠 0 处`);
 
 // ---- 5. 相邻三脚同网络只收一个符号 ----
 const u2gnd = res.routes.filter((r) => r.net === 'GND' && r.points.some(([x]) => x === 860));

@@ -51,11 +51,15 @@ var WISH2HW_ROUTER = (function () {
     };
   }
 
-  // 引脚朝外方向。用"引脚相对本体框的越界量"判定，而不是相对中心的方向：
+  // 引脚朝外方向。优先用 EDA 给的真实出脚边（sch_SourcePin.getGeometry 的 side，
+  // 已含旋转与镜像）；拿不到时用"引脚相对本体框的越界量"判定：
   // STM32F103C8T6 的 1 号脚在 (-85, 115)，本体框是 (-75..75, -125..125)，
   // 相对中心算出来 |dx|<|dy| 会误判成"朝下"，实际它是左侧水平伸出的。
   // 越界量判据：横向超出 10、纵向超出 0 -> 水平，这个判断对四边出脚的符号也成立。
+  var SIDE_DIR = { left: [-1, 0], right: [1, 0], top: [0, 1], bottom: [0, -1] };
   function dirOf(pin, comp) {
+    var sd = SIDE_DIR[String(pin.side || '').toLowerCase()];
+    if (sd) return sd;
     var b = comp._box;
     var outX = Math.max(b.x1 - pin.x, pin.x - b.x2, 0);
     var outY = Math.max(b.y1 - pin.y, pin.y - b.y2, 0);
@@ -121,7 +125,11 @@ var WISH2HW_ROUTER = (function () {
                 STUB * 4, -STUB * 4, STUB * 5, -STUB * 5];
     if (bDir[0]) {
       // b 水平朝外：末段水平 -> midX 取 b 外侧
-      for (var s1 = 1; s1 <= 2; s1++) {
+      // 竖直段允许落在 b 外侧 1~4 个 stub：1~2 个常常正好撞上该引脚旁边的电源短线
+      // 或电源符号锚点（CH340 板 RXD/TXD：695 穿过 GND 短线、675 压在符号锚点上），
+      // 直连因此被迫退回"短线+标签"。候选按由近到远排，命中第一个代价 0 的就停，
+      // 所以放远只会多一条出路，不会把本来干净的近路改远。
+      for (var s1 = 1; s1 <= 4; s1++) {
         var mx = snap(bPin.x + bDir[0] * STUB * s1);
         cands.push([[mx, a[1]], [mx, bPin.y]]);
         // 绕行：先垂直挪开，再水平过去，最后竖直到 b 的高度
@@ -175,7 +183,24 @@ var WISH2HW_ROUTER = (function () {
     return true;
   }
 
-  // 代价：穿元件重罚，压到别的网络的引脚/符号锚点重罚，异网共线重叠重罚，越界中罚
+  // 两条异网线段是否"十字交叉"（交点严格落在两条线段内部）。
+  // 电气上交叉不短接，但观感差、也容易被误读成连接，尽量让布线器绕开。
+  function segCross(a, b, c, d) {
+    if (a[1] === b[1] && c[0] === d[0]) {          // a-b 水平，c-d 垂直
+      var hx1 = Math.min(a[0], b[0]), hx2 = Math.max(a[0], b[0]);
+      var vy1 = Math.min(c[1], d[1]), vy2 = Math.max(c[1], d[1]);
+      return c[0] > hx1 && c[0] < hx2 && a[1] > vy1 && a[1] < vy2;
+    }
+    if (a[0] === b[0] && c[1] === d[1]) {          // a-b 垂直，c-d 水平
+      var vx1 = Math.min(a[1], b[1]), vx2 = Math.max(a[1], b[1]);
+      var hy1 = Math.min(c[0], d[0]), hy2 = Math.max(c[0], d[0]);
+      return a[0] > hy1 && a[0] < hy2 && c[1] > vx1 && c[1] < vx2;
+    }
+    return false;
+  }
+
+  // 代价：穿元件重罚，压到别的网络的引脚/符号锚点重罚，异网共线重叠重罚，
+  //       异网十字交叉中罚，越界中罚
   function pathCost(pts, ctx, ownerRef) {
     var cost = 0;
     for (var i = 0; i < pts.length - 1; i++) {
@@ -191,6 +216,16 @@ var WISH2HW_ROUTER = (function () {
         var t = ctx.taken[m];
         if (t.net === ctx.net) continue;
         cost += segOverlap(a, b, t.a, t.b) * 50;
+        if (segCross(a, b, t.a, t.b)) cost += 300;
+      }
+      // 网络符号（含它自己的网络名文字）的占位盒：导线从符号或文字上穿过去，
+      // 读图时会以为那条线被这个符号命名了。实测 CH340 板 B4A9 的 VBUS 文字是**竖排**的，
+      // 会向下伸到相邻引脚那一行，CC_2 的长线正好从文字底下穿过——
+      // 早先 pathCost 只避让元件框、不避让符号框，所以这条线完全没被拦住。
+      for (var fb = 0; fb < (ctx.flagBoxes || []).length; fb++) {
+        var fbx = ctx.flagBoxes[fb];
+        if (fbx.net === ctx.net) continue;
+        if (segHitsBox(a, b, fbx)) cost += 300;
       }
       // 别的网络的引脚 / 网络符号锚点：压上就是短路或并网
       for (var pz = 0; pz < (ctx.obstacles || []).length; pz++) {
@@ -254,24 +289,66 @@ var WISH2HW_ROUTER = (function () {
     return 'Ground';
   }
 
-  // 实测 createNetFlag 的 rotation：0=朝上 90=朝左 180=朝下 270=朝右
+  // 实测 createNetFlag 的 rotation（probe_flag / probe_flag3，v4.1.126）：
+  //   Ground：0=符号向 -y 伸、90=向 -x、180=向 +y、270=向 +x
+  //   Power ：0=符号向 +y 伸、90=向 +x、180=向 -y、270=向 -x
+  // 也就是说 Power 与 Ground 的方向约定正好差 180°，同一套 rotOf 不能两头用。
+  // 符号尺寸：Ground 长 20 半宽 10；Power 长 10 半宽 5。
+  // 网络名文字固定在符号远端之外：Ground 中心距锚点 25，Power 距 14，文字半宽约 2.3/字。
   function rotOf(dir) {
     if (dir[1] < 0) return 0;
     if (dir[0] < 0) return 90;
     if (dir[1] > 0) return 180;
     return 270;
   }
-
-  // 符号图形范围：实测 GND 长 19、半宽 10；电源符号长 10、半宽 5。留一点余量。
-  var FLAG_SIZE = { gnd: { len: 20, hw: 10 }, pwr: { len: 12, hw: 6 } };
-
-  function flagBox(x, y, rot, kind) {
-    var f = FLAG_SIZE[kind] || FLAG_SIZE.gnd;
-    if (rot === 0) return { x1: x - f.hw, y1: y - f.len, x2: x + f.hw, y2: y };
-    if (rot === 180) return { x1: x - f.hw, y1: y, x2: x + f.hw, y2: y + f.len };
-    if (rot === 90) return { x1: x - f.len, y1: y - f.hw, x2: x, y2: y + f.hw };
-    return { x1: x, y1: y - f.hw, x2: x + f.len, y2: y + f.hw };
+  // 让符号"伸出方向"等于出线方向（远离元件）的 rotation
+  function flagRotOf(dir, kind) {
+    var r = rotOf(dir);
+    return kind === 'pwr' ? (r + 180) % 360 : r;
   }
+  function flagDirOf(rot, kind) {
+    var r = (kind === 'pwr') ? (rot + 180) % 360 : rot;   // 归一到 Ground 约定
+    if (r === 0) return [0, -1];
+    if (r === 90) return [-1, 0];
+    if (r === 180) return [0, 1];
+    return [1, 0];
+  }
+
+  var FLAG_GEO = {
+    gnd: { len: 20, hw: 10, far: 29 },
+    pwr: { len: 10, hw: 5, far: 18 },
+  };
+
+  // 符号 + 网络名文字的完整占位盒（避让用）。far 已含文字外沿。
+  function flagBox(x, y, rot, kind, net) {
+    var g = FLAG_GEO[kind] || FLAG_GEO.gnd;
+    var d = flagDirOf(rot, kind);
+    // 网络名文字的横向/纵向半宽：probe_flag_text 实测（v4.1.126，8 个方向 × 2/8 字名字）
+    //   横排文字宽 4.83/字、竖排文字高 5.0/字 —— 符号水平朝外时文字是**竖排**的，
+    //   会伸到相邻引脚那一行；早先按 2.3n+1 估，4 字名给出 10.2，
+    //   正好把脚距 10 的相邻引脚行吞进框内，导致那条线的标签无处可放。
+    var cross = Math.max(g.hw, 2.5 * String(net || '').length);
+    if (d[0] > 0) return { x1: x, y1: y - cross, x2: x + g.far, y2: y + cross };
+    if (d[0] < 0) return { x1: x - g.far, y1: y - cross, x2: x, y2: y + cross };
+    if (d[1] > 0) return { x1: x - cross, y1: y, x2: x + cross, y2: y + g.far };
+    return { x1: x - cross, y1: y - g.far, x2: x + cross, y2: y };
+  }
+
+  // 网络标签文字占位盒（实测 probe_flag3，v4.1.126）：
+  //   文字方向由锚点所在导线走向决定，与出线方向无关——
+  //   横向导线：文字从锚点向 +x 伸、骑在导线上方（dy +1..+7）；
+  //   纵向导线：文字从锚点向 +y 伸、贴在导线左侧（dx -7..-1）。
+  //   文字宽约 3.4/字、高约 7。
+  function labelBox(x, y, netLen, vertical) {
+    var w = 4 + 3.4 * netLen;
+    if (vertical) return { x1: x - 9, y1: y - 1, x2: x + 1, y2: y + w };
+    return { x1: x - 1, y1: y - 2, x2: x + w, y2: y + 9 };
+  }
+
+  // 标签/符号锚点与任意引脚的最小距离：贴太近会压住引脚名与位号文字
+  // （J1 这类 16 脚连接器的引脚名在引脚外侧 30 多单位，实测必须留够 40）。
+  var MIN_PIN_DIST = 40;
+
 
   function boxHit(a, b) {
     return a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
@@ -285,6 +362,10 @@ var WISH2HW_ROUTER = (function () {
     GRID = input.grid || 5;
     STUB = (input.stub || 20) - ((input.stub || 20) % GRID) || 20;
     if (input.page) PAGE = input.page;
+
+    // 调试钩子：input.debugNet 指定网络名时，把每个候选锚点的拒绝原因记进 stats.debug
+    var DEBUG_NET = input.debugNet || null;
+    var debugLog = [];
 
     var byRef = {};
     var boxes = [];
@@ -406,30 +487,40 @@ var WISH2HW_ROUTER = (function () {
       }
 
       var wired = {};
+      // 锚点离任意引脚至少 MIN_PIN_DIST，否则符号/文字会压住引脚名
+      function pinFar(x, y) {
+        for (var pi0 = 0; pi0 < tips.length; pi0++) {
+          var dx0 = tips[pi0].x - x, dy0 = tips[pi0].y - y;
+          if (dx0 * dx0 + dy0 * dy0 < MIN_PIN_DIST * MIN_PIN_DIST) return false;
+        }
+        return true;
+      }
       if (best) {
         var last = best.run[best.run.length - 1];
-        // 符号放多远：标准逃逸长度起步，被元件挡住就往外挪
-        var escX = 0, escY = 0, box = null, rot = rotOf(best.dir), chosen = null;
-        for (var step = 1; step <= 3; step++) {
+        // 符号放多远：标准逃逸长度起步，被元件/引脚/已有符号挡住就往外挪
+        var escX = 0, escY = 0, box = null, rot = flagRotOf(best.dir, kind), chosen = null;
+        for (var step = 2; step <= 6; step++) {
           var st = STUB * step;
           escX = last.pin.x + best.dir[0] * st;
           escY = last.pin.y + best.dir[1] * st;
-          box = flagBox(escX, escY, rot, kind);
-          var bad = false;
-          for (var bi = 0; bi < boxes.length; bi++) { if (boxHit(box, boxes[bi])) { bad = true; break; } }
+          box = flagBox(escX, escY, rot, kind, net.net);
+          var bad = !pinFar(escX, escY);
+          if (!bad) {
+            for (var bi = 0; bi < boxes.length; bi++) { if (boxHit(box, boxes[bi])) { bad = true; break; } }
+          }
           if (!bad) {
             for (var fi = 0; fi < flagBoxes.length; fi++) { if (boxHit(box, flagBoxes[fi])) { bad = true; break; } }
           }
           if (!bad) { chosen = st; break; }
         }
         if (chosen === null) {
-          chosen = STUB;
-          escX = last.pin.x + best.dir[0] * STUB;
-          escY = last.pin.y + best.dir[1] * STUB;
-          box = flagBox(escX, escY, rot, kind);
+          chosen = STUB * 2;
+          escX = last.pin.x + best.dir[0] * chosen;
+          escY = last.pin.y + best.dir[1] * chosen;
+          box = flagBox(escX, escY, rot, kind, net.net);
           stats.flagWarns++;
           skipped.push(net.net + ':' + last.ref + '/' + String(last.pin.pinNumber) +
-            '（符号可能压到别的元件）');
+            '（符号可能压到别的元件或引脚名）');
         }
 
         var pts = [];
@@ -445,7 +536,7 @@ var WISH2HW_ROUTER = (function () {
         stats.routed++;
         stats.points += pts.length;
         routes.push({ net: net.net, points: pts, pinCount: best.run.length, kind: kind });
-        flagBoxes.push(box);
+        flagBoxes.push(Object.assign({ net: net.net }, box));
         flags.push({ net: net.net, type: type, x: escX, y: escY, rotation: rot, kind: kind });
         stats.flags++;
         for (var wi = 0; wi < best.run.length; wi++) {
@@ -461,29 +552,41 @@ var WISH2HW_ROUTER = (function () {
       for (var oi = 0; oi < items.length; oi++) {
         var oit = items[oi];
         if (wired[oit.ref + '.' + String(oit.pin.pinNumber)]) continue;
-        var orot = rotOf(oit.dir);
+        var orot = flagRotOf(oit.dir, kind);
         var oesc = null, obox = null, ost = 0;
-        for (var ostep = 1; ostep <= 3; ostep++) {
+        for (var ostep = 2; ostep <= 6; ostep++) {
           var ox = snap(oit.pin.x + oit.dir[0] * STUB * ostep);
           var oy = snap(oit.pin.y + oit.dir[1] * STUB * ostep);
           if (ox < 20 || ox > PAGE.w - 20 || oy < 20 || oy > PAGE.h - 20) continue;
-          var ob = flagBox(ox, oy, orot, kind);
+          if (!pinFar(ox, oy)) continue;
+          var ob = flagBox(ox, oy, orot, kind, net.net);
           var oc = false;
           for (var cbi2 = 0; cbi2 < boxes.length; cbi2++) { if (boxHit(ob, boxes[cbi2])) { oc = true; break; } }
           if (!oc) { for (var cfi2 = 0; cfi2 < flagBoxes.length; cfi2++) { if (boxHit(ob, flagBoxes[cfi2])) { oc = true; break; } } }
+          // 短线本身也不能从别的网络的符号/文字上穿过去
+          if (!oc) {
+            for (var cfi3 = 0; cfi3 < flagBoxes.length; cfi3++) {
+              if (flagBoxes[cfi3].net === net.net) continue;
+              if (segHitsBox([oit.pin.x, oit.pin.y], [ox, oy], flagBoxes[cfi3])) { oc = true; break; }
+            }
+          }
           if (oc) continue;
           oesc = [ox, oy]; obox = ob; ost = ostep; break;
         }
         if (oesc) {
           routes.push({ net: net.net, kind: kind,
                         points: [[oit.pin.x, oit.pin.y], oesc], pinCount: 1 });
+          // 这条短线必须登记进 taken：早先漏了，信号线看不见它，
+          // 于是 TXD/RXD 直接从电源短线上穿过去（CH340 板实测 3 处十字交叉，
+          // 全部是"信号线穿过电源符号短线"）。登记后 linkTo 的 +300 交叉惩罚才生效。
+          taken.push({ net: net.net, a: [oit.pin.x, oit.pin.y], b: oesc });
           stats.routed++;
           stats.points += 2;
-          flagBoxes.push(obox);
+          flagBoxes.push(Object.assign({ net: net.net }, obox));
           flags.push({ net: net.net, type: type, x: oesc[0], y: oesc[1], rotation: orot, kind: kind });
         } else {
           // 实在没有空位：退回"符号贴在引脚上"。电气上没问题，只是会压到本体文字。
-          obox = flagBox(oit.pin.x, oit.pin.y, orot, kind);
+          obox = flagBox(oit.pin.x, oit.pin.y, orot, kind, net.net);
           var clash = false;
           for (var cbi = 0; cbi < boxes.length; cbi++) { if (boxHit(obox, boxes[cbi])) { clash = true; break; } }
           for (var cfi = 0; cfi < flagBoxes.length; cfi++) { if (boxHit(obox, flagBoxes[cfi])) { clash = true; break; } }
@@ -496,7 +599,7 @@ var WISH2HW_ROUTER = (function () {
             stats.flagWarns++;
             skipped.push(net.net + ':' + oit.ref + '（符号在图纸边界外）');
           }
-          flagBoxes.push(obox);
+          flagBoxes.push(Object.assign({ net: net.net }, obox));
           flags.push({ net: net.net, type: type, x: oit.pin.x, y: oit.pin.y, rotation: orot, kind: kind });
         }
         stats.flags++;
@@ -520,6 +623,23 @@ var WISH2HW_ROUTER = (function () {
       obstacles.push({ x: flags[ob2].x, y: flags[ob2].y, net: flags[ob2].net });
     }
     var labelPts = [];
+    // 别的引脚的逃逸点（引脚 + 朝向 × STUB）：信号直连线不该正好踩在上面。
+    // 踩上去不会短路，但那个引脚的短线就没地方伸了，只能退化成"一格短线 + 标签压引脚"
+    // （CH340 板实测：TXD 直连改道后占了 V3 的逃逸点，V3 标签被挤到引脚列上）。
+    // 只用于直连路径的代价计算，不参与标签锚点判定（锚点判定仍只看引脚与符号锚点）。
+    var escPts = [];
+    for (var ei = 0; ei < comps.length; ei++) {
+      var ec = comps[ei];
+      if (!ec.pins || !ec.pins.length) continue;
+      for (var ej = 0; ej < ec.pins.length; ej++) {
+        var epin = ec.pins[ej];
+        if (!onGrid(epin.x) || !onGrid(epin.y)) continue;
+        var edir = dirOf(epin, ec);
+        var eesc = escapeOf(epin, edir);
+        escPts.push({ x: eesc[0], y: eesc[1],
+                      net: netOfPin[ec.ref + '.' + String(epin.pinNumber)] || null });
+      }
+    }
     // 已放置标签的文字占位盒：标签压标签是"叠罗汉"观感的直接来源
     // （Type-C 这类 16 脚一列、脚距 10，而标签文字高约 16，竖排必叠）。
     var labelBoxes = [];
@@ -527,33 +647,57 @@ var WISH2HW_ROUTER = (function () {
     // 让同边相邻引脚的标签横向错开，不再挤在同一竖列里。
     var labelRun = {};
     // 标签锚点压到别的网络的引脚/符号上 = 把两个网络接在一起，必须避开
-    // labelBox：按伸出方向估标签占位。实测（buck7 版）这样估的放置结果 26/26 引脚全对；
-    //   改成"一律往右估 + 拉长引出线"反而出现网络串位，所以保留按方向估。
-    function labelBox(x, y, w, dir) {
-      if (dir && dir[0] < 0) return { x1: x - w, y1: y - 8, x2: x + 2, y2: y + 8 };
-      if (dir && dir[0] > 0) return { x1: x - 2, y1: y - 8, x2: x + w, y2: y + 8 };
-      return { x1: x - 2, y1: y - 8, x2: x + w, y2: y + 8 };
-    }
-    function pointFree(x, y, selfNet, dir, w) {
-      for (var i3 = 0; i3 < obstacles.length; i3++) {
+    // labelBox：按**实测**建模（probe_flag3 + 真机回读，v4.1.126）：
+    //   标签文字的方向由锚点所在导线的走向决定，与我们出线方向无关——
+    //   横向导线：文字从锚点向 +x 伸、骑在导线上方（dy +1..+7）；
+    //   纵向导线：文字从锚点向 +y 伸、贴在导线左侧（dx -7..-1）。
+    //   文字宽约 3.4/字、高约 7。
+    // 旧版按"出线方向"估占位，左/下出线的标签实际文字是往回伸的，
+    // 于是估算盒与真实文字错位，出现标签压引脚名、标签互相叠。
+    function pointFree(x, y, selfNet, vertical, netLen, fromXY) {
+      var why = null;
+      for (var i3 = 0; i3 < obstacles.length && !why; i3++) {
         var o = obstacles[i3];
         if (o.net === selfNet) continue;
-        if (Math.abs(o.x - x) < GRID && Math.abs(o.y - y) < GRID) return false;
+        if (Math.abs(o.x - x) < GRID && Math.abs(o.y - y) < GRID) why = 'anchor-on-foreign-pin/flag';
       }
-      for (var i4 = 0; i4 < labelPts.length; i4++) {
-        if (labelPts[i4][0] === x && labelPts[i4][1] === y) return false;
+      for (var i4 = 0; i4 < labelPts.length && !why; i4++) {
+        if (labelPts[i4][0] === x && labelPts[i4][1] === y) why = 'anchor-duplicate';
       }
-      var probe = labelBox(x, y, w, dir);
-      for (var i5 = 0; i5 < boxes.length; i5++) {
-        if (boxHit(probe, { x1: boxes[i5].x1, y1: boxes[i5].y1, x2: boxes[i5].x2, y2: boxes[i5].y2 })) return false;
+      // 锚点离引脚太近：文字会压住引脚名/位号
+      for (var i8 = 0; i8 < tips.length && !why; i8++) {
+        var ddx = tips[i8].x - x, ddy = tips[i8].y - y;
+        if (ddx * ddx + ddy * ddy < MIN_PIN_DIST * MIN_PIN_DIST) why = 'too-close-to-pin';
       }
-      for (var i6 = 0; i6 < flagBoxes.length; i6++) {
-        if (boxHit(probe, flagBoxes[i6])) return false;
+      // 短线本身不能从别的网络的符号/文字上穿过去：早先只查标签文字盒，
+      // 实测 4 处是"导线贴着地符号最宽那根线的端点走"（贴边也算压到）。
+      if (fromXY) {
+        for (var iw = 0; iw < flagBoxes.length && !why; iw++) {
+          var fbx2 = flagBoxes[iw];
+          if (fbx2.net === selfNet) continue;
+          if (segHitsBox(fromXY, [x, y], fbx2)) why = 'stub-over-flag';
+        }
       }
-      for (var i7 = 0; i7 < labelBoxes.length; i7++) {
-        if (boxHit(probe, labelBoxes[i7])) return false;
+      var probe = labelBox(x, y, netLen, vertical);
+      for (var i5 = 0; i5 < boxes.length && !why; i5++) {
+        if (boxHit(probe, { x1: boxes[i5].x1, y1: boxes[i5].y1, x2: boxes[i5].x2, y2: boxes[i5].y2 })) why = 'text-over-component';
       }
-      return true;
+      for (var i6 = 0; i6 < flagBoxes.length && !why; i6++) {
+        if (boxHit(probe, flagBoxes[i6])) why = 'text-over-flag';
+      }
+      for (var i7 = 0; i7 < labelBoxes.length && !why; i7++) {
+        if (boxHit(probe, labelBoxes[i7])) why = 'text-over-label';
+      }
+      // 文字压在别的网络的导线上：读图时会误以为那条线被这个网络命名了
+      for (var i9 = 0; i9 < taken.length && !why; i9++) {
+        var tk = taken[i9];
+        if (tk.net === selfNet) continue;
+        if (segHitsBox(tk.a, tk.b, probe)) why = 'text-over-foreign-wire';
+      }
+      if (DEBUG_NET && selfNet === DEBUG_NET) {
+        debugLog.push({ x: x, y: y, vertical: vertical, ok: !why, why: why });
+      }
+      return !why;
     }
 
     for (var n2 = 0; n2 < nets.length; n2++) {
@@ -572,7 +716,8 @@ var WISH2HW_ROUTER = (function () {
        * probe_label2 实测语义），锚点选在导线内部顶点/段中点，不贴引脚。 */
       if (items2.length === 2) {
         var paD = items2[0], pbD = items2[1];
-        var ctxD = { boxes: boxes, taken: taken, net: net2.net, obstacles: obstacles };
+        var ctxD = { boxes: boxes, taken: taken, net: net2.net,
+                     obstacles: obstacles.concat(escPts), flagBoxes: flagBoxes };
         var linkAB = linkTo(paD.esc, pbD.pin, pbD.dir, ctxD);
         var linkBA = linkTo(pbD.esc, paD.pin, paD.dir, ctxD);
         var pickD = null, headD = null;
@@ -591,7 +736,7 @@ var WISH2HW_ROUTER = (function () {
           // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）。
           // 引脚 35 单位内的锚点会让文字压到引脚名/位号（实测观感），先试远离两端的候选。
           var anchorD = null;
-          var lwD = 14 + 7 * String(net2.net || '').length;
+          var lenD = String(net2.net || '').length;
           var candD = [];
           for (var cvi = 1; cvi < ptsD.length - 1; cvi++) candD.push(ptsD[cvi]);
           for (var csi = 0; csi + 1 < ptsD.length; csi++) {
@@ -604,6 +749,15 @@ var WISH2HW_ROUTER = (function () {
                    (Math.abs(p[0] - pbXY[0]) + Math.abs(p[1] - pbXY[1]) >= 35);
           };
           var candTry = candD.filter(farFromPins).concat(candD);
+          // 锚点所在线段是横是竖，决定标签文字往 +x 还是 +y 伸
+          var vertAt = function (px, py) {
+            for (var vvi = 0; vvi + 1 < ptsD.length; vvi++) {
+              var vA = ptsD[vvi], vB = ptsD[vvi + 1];
+              if (vA[0] === vB[0] && px === vA[0]
+                  && py >= Math.min(vA[1], vB[1]) && py <= Math.max(vA[1], vB[1])) return true;
+            }
+            return false;
+          };
           for (var ai2 = 0; ai2 < candTry.length; ai2++) {
             var axD = candTry[ai2][0], ayD = candTry[ai2][1];
             var onWire = false;
@@ -615,7 +769,7 @@ var WISH2HW_ROUTER = (function () {
                   && ayD >= Math.min(sA[1], sB[1]) && ayD <= Math.max(sA[1], sB[1])) { onWire = true; break; }
             }
             if (!onWire) continue;
-            if (!pointFree(axD, ayD, net2.net, [1, 0], lwD)) continue;
+            if (!pointFree(axD, ayD, net2.net, vertAt(axD, ayD), lenD)) continue;
             anchorD = [axD, ayD];
             break;
           }
@@ -624,7 +778,7 @@ var WISH2HW_ROUTER = (function () {
               taken.push({ net: net2.net, a: ptsD[sdi], b: ptsD[sdi + 1] });
             }
             labelPts.push(anchorD);
-            labelBoxes.push(labelBox(anchorD[0], anchorD[1], lwD, [1, 0]));
+            labelBoxes.push(labelBox(anchorD[0], anchorD[1], lenD, vertAt(anchorD[0], anchorD[1])));
             stats.routed++;
             stats.points += ptsD.length;
             stats.directWired = (stats.directWired || 0) + 1;
@@ -663,20 +817,24 @@ var WISH2HW_ROUTER = (function () {
         for (var ri2 = 0; ri2 < runs2.length; ri2++) {
           var run2 = runs2[ri2];
           var last2 = run2[run2.length - 1];
-          var lw = 14 + 7 * String(net2.net || '').length;   // 标签文字估算宽度
+          var len2 = String(net2.net || '').length;
+          var vert2 = !horiz2;      // 出线是竖的 -> 标签文字竖排向 +y 伸
           var lx = 0, ly = 0, found = false;
-          // 交错逃逸：同元件同方向第偶数个标签从 40 起、奇数个从 100 起，
-          // 相邻引脚（脚距常只有 10，而文字高 16）的标签横向错开约 60，
-          // 不再竖排叠罗汉。labelBoxes 碰撞检查兜底：交错仍叠就继续往外试。
+          // 候选顺序：先按"交错逃逸"偏好（奇数段从 100 起、相邻引脚横向错开约 60），
+          // 扫不到再回落到近处空位。
+          // 早先只从 stStart 起扫、扫不到就整段放弃：UDP 在 J1/B6 上 255/275 明明有空位，
+          // 却因为 stStart=5 从没试过，直接退化成"一格短线 + 标签压在引脚列上"（实测 7 处贴引脚）。
+          // labelBoxes 的碰撞检查已经能挡住竖排叠罗汉，交错只该是偏好，不该是硬门槛。
           var runKey = last2.ref + '|' + g2.dir[0] + ',' + g2.dir[1];
           var runIdx = labelRun[runKey] || 0;
           labelRun[runKey] = runIdx + 1;
-          var stStart = 2 + (runIdx % 2) * 3;   // 40 / 100 交替
-          for (var st2 = stStart; st2 <= 6; st2++) {
+          var cand2 = (runIdx % 2 === 0) ? [2, 3, 4, 5, 6, 7, 8] : [5, 6, 7, 8, 2, 3, 4];
+          for (var ci2 = 0; ci2 < cand2.length; ci2++) {
+            var st2 = cand2[ci2];
             lx = snap(last2.pin.x + g2.dir[0] * STUB * st2);
             ly = snap(last2.pin.y + g2.dir[1] * STUB * st2);
             if (lx < 20 || lx > PAGE.w - 20 || ly < 20 || ly > PAGE.h - 20) continue;
-            if (pointFree(lx, ly, net2.net, g2.dir, lw)) { found = true; break; }
+            if (pointFree(lx, ly, net2.net, vert2, len2, [last2.pin.x, last2.pin.y])) { found = true; break; }
           }
           var pts2 = [];
           for (var pi2 = 0; pi2 < run2.length; pi2++) pts2.push([run2[pi2].pin.x, run2[pi2].pin.y]);
@@ -699,7 +857,7 @@ var WISH2HW_ROUTER = (function () {
           }
           stats.points += pts2.length;
           labelPts.push([lx, ly]);
-          labelBoxes.push(labelBox(lx, ly, lw, g2.dir));
+          labelBoxes.push(labelBox(lx, ly, len2, vert2));
           stats.routed++;
           // 网络命名一律交给标签：导线用空名创建。
           // 实测对比（同板同布局）：直接给导线写网络名 → 26 个引脚有 6 个被改成别的网络
@@ -710,9 +868,14 @@ var WISH2HW_ROUTER = (function () {
       }
     }
 
+    if (DEBUG_NET) stats.debug = debugLog;
     return { routes: routes, flags: flags, skipped: skipped, stats: stats, grid: GRID };
   }
 
   return { planRoutes: planRoutes, snap: snap, onGrid: onGrid, flagKindOf: flagKindOf,
-           rotOf: rotOf, _grid: function () { return GRID; } };
+           rotOf: rotOf, flagRotOf: flagRotOf, flagDirOf: flagDirOf, flagBox: flagBox,
+           labelBox: labelBox, segCross: segCross,
+           // dirOf / escapeOf 导出给单测用：测试要按同一份规则算"别的引脚的逃逸点"
+           dirOf: dirOf, escapeOf: escapeOf,
+           _grid: function () { return GRID; } };
 })();

@@ -34,6 +34,7 @@ RECOMMENDED_VERSION = (4, 1, 118)
 _JS_DIR = Path(__file__).with_name("js")
 _ROUTER_JS = (Path(__file__).with_name("router.js")).read_text(encoding="utf-8")
 _INFER_JS = (Path(__file__).with_name("rules_infer.js")).read_text(encoding="utf-8")
+_LAYOUT_JS = (Path(__file__).with_name("layout.js")).read_text(encoding="utf-8")
 _REPAIR_JS = (_JS_DIR / "repair.js").read_text(encoding="utf-8")
 _REPAIR_ONLY_JS = (_JS_DIR / "repair_only.js").read_text(encoding="utf-8")
 _REVISE_STEP0_JS = (_JS_DIR / "revise_step0.js").read_text(encoding="utf-8")
@@ -51,6 +52,7 @@ def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str =
            .replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
            .replace("%ROUTER%", _ROUTER_JS)
            .replace("%INFER%", _INFER_JS)
+           .replace("%LAYOUT%", _LAYOUT_JS)
            .replace("%REPAIR%", _REPAIR_JS)
            .replace("%STEP0%", step0)
            .replace("%REPAIR_SCOPE%", repair_scope))
@@ -224,6 +226,9 @@ const peelVal = (r) => (r && typeof r === 'object' && 'value' in r && 'ok' in r)
 
 // === 规则推断层（模板认不出的主芯片，按引脚签名 + 库拓扑字段推断）===
 %INFER%
+
+// === 原理图布局装箱（源码见 wish2hw/layout.js，与 tests/test_layout.mjs 共用）===
+%LAYOUT%
 
 // === 复核 + 自愈（与"修已有工程"链路共用同一份实现）===
 %REPAIR%
@@ -595,101 +600,29 @@ try {
   // 观感优化（2026-12-06）：元件先按功能组聚拢（0 输入接口+CC 下拉 -> 1 主芯片及周边
   // -> 2 去耦稳压 -> 3 输出连接器），组内紧凑、组间留白，整块内容在图纸可用区内居中。
   // 电气不变：摆位只影响观感，连线仍由 router.js 按引脚实测坐标生成，网表照旧。
+  // 装箱算法本身在 wish2hw/layout.js（纯函数，node 可单测，改间距不用真机看图）。
   const PG = CFG.page || { w: 1169, h: 826 };
-  const MARGIN_X = 70, MARGIN_TOP = 150, MARGIN_BOTTOM = 150;
-  // GAP_X 是元件"含引脚外框"之间的净空：要同时放得下引脚的引出短线和网络标签文字
-  // （标签文字约 7px/字，压在引脚上会看不清），70 太挤，实测有 4 处只能把标签贴到引脚上。
-  const GAP_X = 110, GAP_Y = 60;
-  const GROUP_GAP = 170;          // 功能组之间的额外空白，让分组一眼可见
   const snapG = CFG.grid || 5;
-  const snapTo = (v, g) => Math.round(v / g) * g;
   const grpOf = (d) => (d.grp === undefined ? 1 : (Number(d.grp) || 0));
-  // 相邻同组号归并成组；组内保持 BOM 顺序（本身就是信号流向）
-  const groupsL = [];
-  for (const it of pending) {
-    const g = grpOf(it.d);
-    if (!groupsL.length || groupsL[groupsL.length - 1].grp !== g) {
-      groupsL.push({ grp: g, items: [it] });
-    } else {
-      groupsL[groupsL.length - 1].items.push(it);
-    }
+  const lay = WISH2HW_LAYOUT.pack(
+    pending.map((it) => ({ ref: it.d.ref, grp: grpOf(it.d), w: it.w, h: it.h,
+                           minX: it.minX, minY: it.minY })),
+    PG, { grid: snapG });
+  for (let li = 0; li < pending.length; li++) {
+    pending[li].x = lay.items[li].x;
+    pending[li].y = lay.items[li].y;
+    pending[li].box = lay.items[li].box;
   }
-  const groupW = (garr) => garr.items.reduce((s, it) => s + it.w, 0)
-    + GAP_X * Math.max(0, garr.items.length - 1);
-  let curX = MARGIN_X, rowTop = MARGIN_TOP, rowH = 0;
-  let maxRight = MARGIN_X;
-  const layoutWarn = [];
-  const placeAt = (it) => {
-    // 外框垂直居中于行，元件原点 = 外框左边界 - minX
-    const boxCy = rowTop + Math.max(rowH, it.h) / 2;
-    const originX = snapTo(curX - it.minX, snapG);
-    const originY = snapTo(boxCy - (it.minY + it.h / 2), snapG);
-    it.x = originX;
-    it.y = originY;
-    it.box = {
-      x1: originX + it.minX, y1: originY + it.minY,
-      x2: originX + it.minX + it.w, y2: originY + it.minY + it.h,
-    };
-    curX += it.w + GAP_X;
-    rowH = Math.max(rowH, it.h);
-    if (it.box.x2 > maxRight) maxRight = it.box.x2;
-    if (it.box.x1 < 0 || it.box.x2 > PG.w) layoutWarn.push(it.d.ref + ' 横向超出图纸');
-    if (it.box.y1 < 0 || it.box.y2 > PG.h) layoutWarn.push(it.d.ref + ' 纵向超出图纸');
-  };
-  for (const garr of groupsL) {
-    const gw = groupW(garr);
-    const availW = PG.w - 2 * MARGIN_X;
-    if (gw > availW) {
-      // 整组装不下一行（超大组，如 STM32+OLED）：组内退回逐元件装箱
-      for (const it of garr.items) {
-        if (curX + it.w > PG.w - MARGIN_X && curX > MARGIN_X) {
-          curX = MARGIN_X;
-          rowTop += rowH + GAP_Y;
-          rowH = 0;
-        }
-        placeAt(it);
-      }
-      continue;
-    }
-    if (curX > MARGIN_X) {
-      if (curX + GROUP_GAP + gw > PG.w - MARGIN_X) {
-        // 本行装不下整组：整组换行，不拆散
-        curX = MARGIN_X;
-        rowTop += rowH + GAP_Y;
-        rowH = 0;
-      } else {
-        curX += GROUP_GAP;
-      }
-    }
-    for (const it of garr.items) placeAt(it);
-  }
-  // 内容整体居中：横向平移到可用区中间，纵向在上下留白之间居中。
-  // 原理图 Y 轴方向在 API 层是黑盒，但上下留白对称，带内居中在两个方向下观感一致。
-  const usedW = maxRight - MARGIN_X;
-  const usedH = (rowTop + rowH) - MARGIN_TOP;
-  const dx = snapTo(Math.max(0, (PG.w - 2 * MARGIN_X - usedW) / 2), snapG);
-  const dy = snapTo(Math.max(0, (PG.h - MARGIN_TOP - MARGIN_BOTTOM - usedH) / 2), snapG);
-  if (dx || dy) {
-    for (const it of pending) {
-      it.x += dx;
-      it.y += dy;
-      it.box = {
-        x1: it.box.x1 + dx, y1: it.box.y1 + dy,
-        x2: it.box.x2 + dx, y2: it.box.y2 + dy,
-      };
-    }
-  }
-  const usedBottom = rowTop + rowH;
   out.layout = {
     items: pending.map((p) => ({ ref: p.d.ref, grp: grpOf(p.d), w: Math.round(p.w), h: Math.round(p.h),
                                   x: p.x, y: p.y, box: p.box, geo: p.hasGeo })),
-    groups: groupsL.map((g) => ({ grp: g.grp, refs: g.items.map((q) => q.d.ref) })),
-    rowsBottom: usedBottom,
-    centered: { dx: dx, dy: dy },
+    groups: lay.groups,
+    rowsBottom: lay.rowsBottom,
+    centered: lay.centered,
     page: PG,
-    warn: layoutWarn,
+    warn: lay.warn,
   };
-  if (layoutWarn.length) out.layoutWarn = layoutWarn;
+  if (lay.warn.length) out.layoutWarn = lay.warn;
 
   // === 阶段 3：落图 ===
   out.stage = 'placeComponents';
@@ -769,6 +702,9 @@ try {
 
       let applied = 0;
       const missed = [];
+      // 同一个引脚只能归一个网络：规则表里若两条规则都命中它，后写的不再重复入列，
+      // 否则布线器会收到重复引脚，违反"每个引脚恰好出现一次"。
+      const pinAssigned = {};
       for (const r of rules) {
         const target = desigOf[r.ref];
         if (!target) { missed.push(r.ref + ':' + r.pinName + '（位号未映射）'); continue; }
@@ -779,45 +715,62 @@ try {
         }
         if (!cid) { missed.push(r.ref + '->' + target + '（网表中无此器件）'); continue; }
         const pinMap = nlObj.components[cid].pinInfoMap || {};
-        let key = null;
+        let keys = null;
         const normPin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
         // "#2" 表示按引脚号定位：LED 这类符号的引脚名是 "+" / "-"，名字匹配会退化成空串
         const want = String(r.pinName || '');
         if (want.charAt(0) === '#') {
           const num = want.slice(1);
-          if (pinMap[num] !== undefined) key = num;
+          if (pinMap[num] !== undefined) keys = [num];
         } else {
           const cands = want.split('|').map((s) => String(s).toUpperCase()).filter(Boolean);
-          // 先精确名
+          // 先精确名：**同名引脚全部命中**。同名引脚本就是同一信号——
+          // Type-C 16P 有两个 VBUS / 两个 GND、AMS1117 有两个 VOUT，
+          // 早先只取第一个命中就 break，另一半直接悬空（真机回读确认 J1 的 B4A9/B1A12 没接）。
           for (const c of cands) {
-            for (const pn in pinMap) { if (String((pinMap[pn] || {}).name || '').toUpperCase() === c) { key = pn; break; } }
-            if (key !== null) break;
+            const hit = [];
+            for (const pn in pinMap) {
+              if (String((pinMap[pn] || {}).name || '').toUpperCase() === c) hit.push(pn);
+            }
+            if (hit.length) { keys = hit; break; }
           }
-          // 再忽略符号（"~RESET" / 上划线写法）
-          if (key === null) {
+          // 再忽略符号（"~RESET" / 上划线写法），同样全部命中
+          if (keys === null) {
             for (const c of cands) {
               const nc = normPin(c);
-              for (const pn in pinMap) { if (nc && normPin((pinMap[pn] || {}).name) === nc) { key = pn; break; } }
-              if (key !== null) break;
+              const hit = [];
+              for (const pn in pinMap) {
+                if (nc && normPin((pinMap[pn] || {}).name) === nc) hit.push(pn);
+              }
+              if (hit.length) { keys = hit; break; }
             }
           }
-          // 最后前缀包含
-          if (key === null) {
+          // 最后前缀包含：这条太松（VCC 会命中 VCC3 / VCC_1），仍然只取第一个
+          if (keys === null) {
             for (const c of cands) {
               const nc = normPin(c);
               for (const pn in pinMap) {
                 const nm = normPin((pinMap[pn] || {}).name);
-                if (nc && nm && (nm.indexOf(nc) === 0 || nc.indexOf(nm) === 0)) { key = pn; break; }
+                if (nc && nm && (nm.indexOf(nc) === 0 || nc.indexOf(nm) === 0)) { keys = [pn]; break; }
               }
-              if (key !== null) break;
+              if (keys !== null) break;
             }
           }
         }
-        if (key === null) { missed.push(target + ':' + r.pinName + '（引脚名不存在）'); continue; }
-        pinMap[key].net = r.net;
-        // key 是引脚号（网表 pinInfoMap 的键），布线器按引脚号定位几何坐标
-        pinNetList.push({ ref: r.ref, pinNumber: String(key), net: r.net });
+        if (keys === null) { missed.push(target + ':' + r.pinName + '（引脚名不存在）'); continue; }
+        for (const key of keys) {
+          const pk = r.ref + '.' + String(key);
+          if (pinAssigned[pk]) continue;
+          pinAssigned[pk] = r.net;
+          pinMap[key].net = r.net;
+          // key 是引脚号（网表 pinInfoMap 的键），布线器按引脚号定位几何坐标
+          pinNetList.push({ ref: r.ref, pinNumber: String(key), net: r.net });
+        }
         applied++;
+        if (keys.length > 1) {
+          out.multiPinRules = (out.multiPinRules || []).concat(
+            [target + ':' + r.pinName + ' → ' + keys.join('/') + '（同名引脚全部归 ' + r.net + '）']);
+        }
       }
       out.netRulesApplied = applied;
       out.netRulesMissed = missed;
@@ -853,11 +806,37 @@ try {
               const det = peelVal(await eda.sch_SourcePrimitiveComponent.get(
                 Object.assign({}, base, { primitiveId: p.primitiveId })));
               if (det && Array.isArray(det.pins) && det.pins.length) {
-                geoComps.push({
+                const gc = {
                   ref: p.ref, designator: det.designator || p.designator,
                   x: det.x, y: det.y, pins: det.pins,
                   bbox: p.body || null,
-                });
+                };
+                // 真实出脚边 + 含旋转/镜像的本体框（sch_SourcePin.getGeometry）：
+                // 布线器据此判"引脚往哪边出线"，比按包围盒越界量猜准得多
+                // （J1 旋转 180° 后引脚在右侧，靠猜容易反）。
+                try {
+                  const pg = peelVal(await eda.sch_SourcePin.getGeometry(
+                    Object.assign({}, base, { primitiveId: p.primitiveId })));
+                  const items = Array.isArray(pg) ? pg : ((pg && (pg.items || pg.list)) || []);
+                  if (items.length) {
+                    const byNum = {};
+                    for (const it of items) byNum[String(it.pinNumber)] = it;
+                    for (const q of gc.pins) {
+                      const it = byNum[String(q.pinNumber)];
+                      if (it && it.side) q.side = it.side;
+                    }
+                    const b2 = items[0].bodyBBox;
+                    if (b2 && isFinite(b2.minX !== undefined ? b2.minX : b2.x1)) {
+                      gc.bbox = b2.minX !== undefined
+                        ? { x1: b2.minX, y1: b2.minY, x2: b2.maxX, y2: b2.maxY }
+                        : { x1: b2.x1, y1: b2.y1, x2: b2.x2, y2: b2.y2 };
+                    }
+                    out.pinGeoComps = (out.pinGeoComps || 0) + 1;
+                  }
+                } catch (e) {
+                  out.pinGeoErr = (out.pinGeoErr || '') + p.ref + ' ' + String((e && e.message) || e).slice(0, 60) + '; ';
+                }
+                geoComps.push(gc);
               } else { geoMissed.push(p.ref + '（无引脚数据）'); }
             } catch (e) {
               geoMissed.push(p.ref + '（' + String((e && e.message) || e).slice(0, 60) + '）');
@@ -920,9 +899,13 @@ try {
                 const seg = [rt.points[si][0], rt.points[si][1],
                              rt.points[si + 1][0], rt.points[si + 1][1]];
                 if (seg[0] === seg[2] && seg[1] === seg[3]) continue; // 零长段跳过
-                // 信号线用空名建（rt.bare），名字全部由标签给：直接写名字实测会把相邻引脚
-                // 的网络改掉（VOUT 吞掉整条 SW，26 个引脚错 6 个）；空名 + 同名标签 26/26 全对。
-                const w = await eda.sch_PrimitiveWire.create(seg, rt.bare ? '' : rt.net);
+                // 导线**一律**用空名创建，命名全部交给网络符号 / 网络标签：
+                //   ① 直接给导线写网络名，实测会把相邻引脚的网络改掉
+                //      （VOUT 吞掉整条 SW，26 个引脚错 6 个）；空名 + 同名标签 26/26 全对。
+                //   ② 带网络名的导线会被 EDA 自动挂一个同名 NetLabel，符号旁就出现
+                //      两遍网络名（实测 probe_flag2/3：裸导线 + 符号 → 导线与引脚都正确命名，
+                //      且不产生多余标签）。
+                const w = await eda.sch_PrimitiveWire.create(seg, '');
                 const id = w && typeof w.getState_PrimitiveId === 'function' ? w.getState_PrimitiveId() : null;
                 if (!id) { addErr.push(rt.net + '：第 ' + (si + 1) + ' 段 create 返回空'); break; }
                 wid = wid || id;

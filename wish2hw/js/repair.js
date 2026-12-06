@@ -17,6 +17,9 @@ var WISH2HW_REPAIR = (function () {
     var PH = (CFG && CFG.page && CFG.page.h) || 826;
     var kindOf = (ctx.router && ctx.router.flagKindOf) || function () { return null; };
     var rotOf = (ctx.router && ctx.router.rotOf) || function () { return 270; };
+    // 符号方向必须按类型取：Power 与 Ground 的方向约定差 180°（实测 probe_flag3）
+    var flagRotOf = (ctx.router && ctx.router.flagRotOf) ||
+      function (d, kind) { return kind === 'pwr' ? (rotOf(d) + 180) % 360 : rotOf(d); };
     function peelVal(r) { return (r && typeof r === 'object' && 'value' in r && 'ok' in r) ? r.value : r; }
     function errStr(e) { return String((e && e.message) || e).slice(0, 90); }
     var flags = ctx.flagAdded || (out.flagAdded = out.flagAdded || []);
@@ -108,13 +111,15 @@ var WISH2HW_REPAIR = (function () {
           var busy = false;
           for (var i = 0; i < PINS.length; i++) { if (PINS[i].x === x && PINS[i].y === y) { busy = true; break; } }
           if (busy) continue;
-          try { await eda.sch_PrimitiveWire.create([pin.x, pin.y, x, y], kind ? net : ''); }
+          // 导线一律用空名创建：带网络名的导线会被 EDA 自动挂一个同名 NetLabel，
+          // 符号旁边就出现两遍网络名（实测 probe_flag2/3）。命名交给符号或标签。
+          try { await eda.sch_PrimitiveWire.create([pin.x, pin.y, x, y], ''); }
           catch (e) { if (note) note.push(net + ' 画线失败：' + errStr(e)); continue; }
           if (kind) {
             try {
               var fl = await eda.sch_PrimitiveComponent.createNetFlag(
-                kind === 'gnd' ? 'Ground' : 'Power', net, x, y, rotOf(d), false);
-              flags.push({ net: net, kind: kind, x: x, y: y, rotation: rotOf(d),
+                kind === 'gnd' ? 'Ground' : 'Power', net, x, y, flagRotOf(d, kind), false);
+              flags.push({ net: net, kind: kind, x: x, y: y, rotation: flagRotOf(d, kind),
                 primitiveId: (fl && fl.getState_PrimitiveId) ? fl.getState_PrimitiveId() : null });
             } catch (e) { if (note) note.push(net + ' 符号重建失败'); }
           } else {
