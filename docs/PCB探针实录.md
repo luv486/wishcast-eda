@@ -3,6 +3,7 @@
 > 目的：半天成本确认"原理图 → PCB → Gerber"运行时是否可通。
 > 结论：**四步全通**。主体故事可升级为"许愿 → 可下单的制版文件"。
 > 探针脚本：`tools/pcb_probe/run_probe*.py`（可用 CH340 工程 534c8f86... 重跑）。
+> **第六发全闭环已 PASS**：autoLayout → 板框 → autoRouting 9/9 → DRC 0 条 → Gerber 37KB（见 §6）。
 
 ## 1. 全链路实测（一次性跑通，无需写一行占位代码）
 
@@ -59,3 +60,42 @@ python D:/ai_work/tmp/pcb_probe/run_probe.py    # 全链路（建板→导入→
 
 探针会新建 PCB/板子并在结束时删除，只动新建对象，不碰 CH340 原理图。
 产物：`D:/ai_work/tmp/pcb_probe/`（probe_result.json、Gerber.zip、probe4.zip）。
+
+
+## 6. 第六发：全闭环 PASS（2026-12-06 15:41，社区学习后）
+
+学习来源：官方文档站 prodocs.lceda.cn（作业模型/900s 上限）+ 社区成功案例
+github.com/ParticleG/omp-config 的 easyeda-api skill（SKILL.md 沉淀了 AI 调用
+EDA 的全部关键坑，与本项目 README 踩坑节高度互证）。
+
+| 步骤 | 结果 |
+|---|---|
+| `startAutoLayout()` 作业 + 轮询 `getAutoJobStatus` | ✓ completed/100%（jobId: autoroute-1） |
+| 布局后焊盘 bbox | 44 焊盘铺开 x:237~1619, y:-515~-233（mil） |
+| Polyline 板框（bbox 外扩 100mil） | ✓ |
+| `pcb_Document.autoRouting()` | ✓ **9/9 网络布通，耗时 20.6s**，无 failed |
+| `pcb_Drc.check` | ✓ **空数组——0 条问题**（布线前是 Connection Error） |
+| Gerber | ✓ 37KB，15 个文件；顶层铜 70 段走线、新增 `Drill_PTH_Through_Via.DRL`（自动布线打过孔） |
+
+### 社区互证的关键结论（可直接写进主线）
+
+1. **单位表（官方级确认）**：PCB 画布 1 单位=1mil；原理图 1 单位=0.01inch(10mil)。
+   与我们 GKO 逐值实测一致；社区 skill 称这是"AI 调 EDA 的头号错误源"。
+2. **修改图元用异步模式**：`prim = await get([id])` → `prim.toAsync()` →
+   `setState_*` → `prim.done()`。主线把布线器平移到 PCB 时按这个模式写回。
+3. **操作前校验文档类型**：`dmt_SelectControl.getCurrentDocumentInfo().documentType`
+   必须 === `EDMT_EditorDocumentType.PCB`，否则 PCB API 报错/返回 null（静默）。
+4. **autoRouting 注意事项**（官方文档明示）：内部 900s 硬上限，CLI --timeout 盖不过；
+   超时中间结果不提交，要保留改用 `startAutoRouting` 作业模型；
+   `props.layers` 必须传启用层，停用层被静默忽略；不传 props = 布所有未布网络。
+5. **布局用作业模型**：`startAutoLayout()` 立即返回 jobId，轮询
+   `getAutoJobStatus`（state: queued/running/completed/failed，progress 0-100），
+   官方推荐"轮询作业进度与终态，避免靠超时猜测"。
+6. 枚举值（EPCB_LayerId 等）在脚本上下文未全局暴露，传数字可用（1=TOP, 11=BOARD_OUTLINE
+   已实证），但社区规范建议对照 d.ts 注释用枚举。
+
+### 对主线的影响
+
+`make_plan` 的 S5（布局）/S6（布线）/S7（制造文件）三步占位现在全部有实测通路：
+S5 = startAutoLayout 作业轮询；S6 = autoRouting（或自研布线器 toAsync 写回）；
+S7 = getGerberFile + saveFileToFileSystem。PCB 最小闭环进入"按实测接线"阶段。
