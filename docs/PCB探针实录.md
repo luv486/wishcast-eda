@@ -99,3 +99,44 @@ EDA 的全部关键坑，与本项目 README 踩坑节高度互证）。
 `make_plan` 的 S5（布局）/S6（布线）/S7（制造文件）三步占位现在全部有实测通路：
 S5 = startAutoLayout 作业轮询；S6 = autoRouting（或自研布线器 toAsync 写回）；
 S7 = getGerberFile + saveFileToFileSystem。PCB 最小闭环进入"按实测接线"阶段。
+
+
+## 7. 第七发：生产级增量 PASS（2026-12-06 15:52，参数化布线 + 覆铜 + 丝印 + BOM/坐标）
+
+API 证据来源：api-types.d.ts（pro-api 0.3.99）逐条核对后一次真机 PASS，未试错。
+
+| 步骤 | 实测结果 |
+|---|---|
+| 布局作业 | ✓ completed/100% |
+| **参数化布线** `autoRouting({optimization:1, cornerStyle:0})` | ✓ 9/9 布通 45.8s（props 生效：optimization 1=布通率优先，cornerStyle 0=45度） |
+| **GND 双面覆铜** `pcb_PrimitivePour.create('GND', 层, polygon, 'solid', false, 名, 5, 10, false)` 顶层+底层 | ✓ 2 条边框创建成功 |
+| **灌铜重建** `rebuildAllCopperRegions()` | ✓ 返回 2 个 Poured，layers=[1,2]（覆铜结果无 create，只能重建生成） |
+| **丝印标注** `pcb_PrimitiveString.create(3, x, y, 文本, 'default', 60, 6, 5, 0, false, 0, false, false)` | ✓ 2 条（板名 60mil / 版本 40mil），alignMode 5=中心 |
+| **DRC 复查（覆铜后）** | ✓ **空数组——0 条问题**：覆铜避让正确，无短路。这是覆铜能否进主线的硬判据 |
+| **BOM** `getBomFile('probe7_bom','xlsx')` | ✓ 7165B 落盘 |
+| **坐标** `getPickAndPlaceFile('probe7_pnp','xlsx','mm')` | ✓ 7611B 落盘（unit 是字符串枚举 "mm"；csv 坐标是 UTF-16LE+TAB 无扩展名，官方注明，用 xlsx 规避） |
+| Gerber | ✓ 46KB（六发 37KB → 覆铜铜皮入包：顶层铜 70 段走线 → 928 行含铜皮） |
+
+### 新增实测结论（第八批，写进主线）
+
+1. **枚举数值表（脚本上下文直接传数字/字符串）**：布线 cornerStyle 0=45度/1=90度；
+   optimization 0=速度/1=布通率/**2=极速仅作业模型可用，阻塞接口传 2 直接报错**；
+   pourFillMethod 是字符串枚举 `'solid'|'45grid'|'90grid'`；文字 alignMode 1-9（5=中心）；
+   层 ID TOP=1 BOTTOM=2 顶层丝印=3 板框=11；ESYS_Unit 传字符串 `"mm"`。
+2. **覆铜 = Pour（边框）+ rebuild（灌铜）两段式**：`pcb_PrimitivePour.create(net, layer, polygon, 'solid', ...)`
+   画边框 → `pcb_PrimitivePour.rebuildAllCopperRegions()` 出灌铜结果；覆铜结果（Poured）
+   本身无 create API。边框 polygon 用板框同款数据即可，避让由规则负责。
+3. **覆铜后必须复查 DRC**：空数组才是避让成功的硬判据（本发 0 问题）。
+4. **PCB 文字是 `pcb_PrimitiveString` 不是 Text**（原理图才是 sch_PrimitiveText）；
+   13 参全量必传，官方示例字体名 `'default'`。
+5. **制造三件套齐了**：Gerber + BOM(xlsx) + 贴片坐标(xlsx, "mm")。CSV 坐标有
+   UTF-16LE+TAB 无扩展名坑，主线统一走 xlsx。
+6. **参数化布线生效**：props 版比无参版慢（45.8s vs 20.6s），是 optimization=布通率优先
+   的正常代价；主线 S6 直接用 `{optimization:1, cornerStyle:0}`。
+
+### 对主线的影响（S5-S7 全部去占位化）
+
+- S6 布线 = `autoRouting({optimization:1, cornerStyle:0})`（小板够用；大板换 startAutoRouting 作业模型）
+- S6.5 覆铜 = Pour 创建（GND，顶层+底层）→ rebuildAllCopperRegions → DRC 复查非空即回滚
+- S6.6 丝印 = PrimitiveString.create（板名+版本，居中）
+- S7 制造文件 = getGerberFile + getBomFile('xlsx') + getPickAndPlaceFile('xlsx','mm') 三件套
