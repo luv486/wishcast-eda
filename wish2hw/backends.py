@@ -514,6 +514,18 @@ try {
         geo = peelVal(await eda.lib_Symbol.getGeometry(symUuid, res.dev.libraryUuid || libUuid));
       } catch (e) { out.symbolGeoErr = (out.symbolGeoErr || '') + d.ref + ' ' + String((e && e.message) || e).slice(0, 60) + '; '; }
     }
+    // 输入连接器旋转 180°（d.rot 由 Python 侧按「接口 + 组 0」标记）：
+    // 符号几何是未旋转的库坐标，这里同步做 180° 变换（坐标取反、包围盒 min/max 互换），
+    // 保证装箱与避障用的始终是旋转后的真实占位；放置后的引脚绝对坐标由
+    // sch_SourcePrimitiveComponent.get 实测返回，布线器天然拿到正确几何。
+    if (d.rot === 180 && geo) {
+      if (Array.isArray(geo.pins)) {
+        geo.pins = geo.pins.map((p) => Object.assign({}, p, { x: -p.x, y: -p.y }));
+      }
+      const flip = (b) => (b ? { minX: -b.maxX, maxX: -b.minX, minY: -b.maxY, maxY: -b.minY } : b);
+      geo.fullBBox = flip(geo.fullBBox);
+      geo.bodyBBox = flip(geo.bodyBBox);
+    }
     const fb = geo && geo.fullBBox;
     const bb = geo && geo.bodyBBox;
     // 取不到几何就按 160×100 保守估计，宁可多占地方也不要叠在一起
@@ -692,6 +704,7 @@ try {
       const r = await eda.sch_SourcePrimitiveComponent.add(Object.assign({}, base, {
         libraryUuid: res.dev.libraryUuid || libUuid, name: res.dev.name,
         x: it.x, y: it.y, designator: d.ref,
+        rotation: d.rot || 0,
       }));
       const v = (r && r.value) || {};
       placed.push({
@@ -1801,6 +1814,11 @@ class LcedaBackend:
                 "minV": b.get("min_v"),
                 # 原理图功能分组（摆位观感）：0 输入接口 / 1 主芯片周边 / 2 去耦 / 3 输出
                 "grp": self._dev_group(b),
+                # 输入接口旋转 180°：这类符号（Type-C 等）引脚全部朝左，而电路在右侧，
+                # 不转的话每根线都要绕过本体半圈（实测 CC1 直连失败回退成"孤线+标签"，
+                # 观感像没接）。旋转后引脚朝右直对后级，连线短而顺——人画图就是这么放的。
+                "rot": 180 if (str(b.get("kind") or "") == "connector"
+                               and self._dev_group(b) == 0) else 0,
             }
             for b in bom
         ]

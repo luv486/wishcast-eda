@@ -117,7 +117,8 @@ var WISH2HW_ROUTER = (function () {
   // 中间所有元件的引脚，整板会被并成一个网络。所以再给一组"垂直绕行"的候选。
   function linkTo(a, bPin, bDir, ctx) {
     var cands = [];
-    var offs = [STUB, STUB * 2, -STUB, -STUB * 2, STUB * 3, -STUB * 3];
+    var offs = [STUB, STUB * 2, -STUB, -STUB * 2, STUB * 3, -STUB * 3,
+                STUB * 4, -STUB * 4, STUB * 5, -STUB * 5];
     if (bDir[0]) {
       // b 水平朝外：末段水平 -> midX 取 b 外侧
       for (var s1 = 1; s1 <= 2; s1++) {
@@ -519,6 +520,12 @@ var WISH2HW_ROUTER = (function () {
       obstacles.push({ x: flags[ob2].x, y: flags[ob2].y, net: flags[ob2].net });
     }
     var labelPts = [];
+    // 已放置标签的文字占位盒：标签压标签是"叠罗汉"观感的直接来源
+    // （Type-C 这类 16 脚一列、脚距 10，而标签文字高约 16，竖排必叠）。
+    var labelBoxes = [];
+    // 同元件同方向已放标签数：用于交错逃逸距离（40 / 100 交替），
+    // 让同边相邻引脚的标签横向错开，不再挤在同一竖列里。
+    var labelRun = {};
     // 标签锚点压到别的网络的引脚/符号上 = 把两个网络接在一起，必须避开
     // labelBox：按伸出方向估标签占位。实测（buck7 版）这样估的放置结果 26/26 引脚全对；
     //   改成"一律往右估 + 拉长引出线"反而出现网络串位，所以保留按方向估。
@@ -542,6 +549,9 @@ var WISH2HW_ROUTER = (function () {
       }
       for (var i6 = 0; i6 < flagBoxes.length; i6++) {
         if (boxHit(probe, flagBoxes[i6])) return false;
+      }
+      for (var i7 = 0; i7 < labelBoxes.length; i7++) {
+        if (boxHit(probe, labelBoxes[i7])) return false;
       }
       return true;
     }
@@ -578,7 +588,8 @@ var WISH2HW_ROUTER = (function () {
             if (rawD[dqi][0] === dqp[0] && rawD[dqi][1] === dqp[1]) continue;
             ptsD.push(rawD[dqi]);
           }
-          // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）
+          // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）。
+          // 引脚 35 单位内的锚点会让文字压到引脚名/位号（实测观感），先试远离两端的候选。
           var anchorD = null;
           var lwD = 14 + 7 * String(net2.net || '').length;
           var candD = [];
@@ -587,8 +598,14 @@ var WISH2HW_ROUTER = (function () {
             candD.push([snap((ptsD[csi][0] + ptsD[csi + 1][0]) / 2),
                         snap((ptsD[csi][1] + ptsD[csi + 1][1]) / 2)]);
           }
-          for (var ai2 = 0; ai2 < candD.length; ai2++) {
-            var axD = candD[ai2][0], ayD = candD[ai2][1];
+          var paXY = [paD.pin.x, paD.pin.y], pbXY = [pbD.pin.x, pbD.pin.y];
+          var farFromPins = function (p) {
+            return (Math.abs(p[0] - paXY[0]) + Math.abs(p[1] - paXY[1]) >= 35) &&
+                   (Math.abs(p[0] - pbXY[0]) + Math.abs(p[1] - pbXY[1]) >= 35);
+          };
+          var candTry = candD.filter(farFromPins).concat(candD);
+          for (var ai2 = 0; ai2 < candTry.length; ai2++) {
+            var axD = candTry[ai2][0], ayD = candTry[ai2][1];
             var onWire = false;
             for (var wvi = 0; wvi + 1 < ptsD.length; wvi++) {
               var sA = ptsD[wvi], sB = ptsD[wvi + 1];
@@ -607,6 +624,7 @@ var WISH2HW_ROUTER = (function () {
               taken.push({ net: net2.net, a: ptsD[sdi], b: ptsD[sdi + 1] });
             }
             labelPts.push(anchorD);
+            labelBoxes.push(labelBox(anchorD[0], anchorD[1], lwD, [1, 0]));
             stats.routed++;
             stats.points += ptsD.length;
             stats.directWired = (stats.directWired || 0) + 1;
@@ -647,7 +665,14 @@ var WISH2HW_ROUTER = (function () {
           var last2 = run2[run2.length - 1];
           var lw = 14 + 7 * String(net2.net || '').length;   // 标签文字估算宽度
           var lx = 0, ly = 0, found = false;
-          for (var st2 = 1; st2 <= 5; st2++) {
+          // 交错逃逸：同元件同方向第偶数个标签从 40 起、奇数个从 100 起，
+          // 相邻引脚（脚距常只有 10，而文字高 16）的标签横向错开约 60，
+          // 不再竖排叠罗汉。labelBoxes 碰撞检查兜底：交错仍叠就继续往外试。
+          var runKey = last2.ref + '|' + g2.dir[0] + ',' + g2.dir[1];
+          var runIdx = labelRun[runKey] || 0;
+          labelRun[runKey] = runIdx + 1;
+          var stStart = 2 + (runIdx % 2) * 3;   // 40 / 100 交替
+          for (var st2 = stStart; st2 <= 6; st2++) {
             lx = snap(last2.pin.x + g2.dir[0] * STUB * st2);
             ly = snap(last2.pin.y + g2.dir[1] * STUB * st2);
             if (lx < 20 || lx > PAGE.w - 20 || ly < 20 || ly > PAGE.h - 20) continue;
@@ -674,6 +699,7 @@ var WISH2HW_ROUTER = (function () {
           }
           stats.points += pts2.length;
           labelPts.push([lx, ly]);
+          labelBoxes.push(labelBox(lx, ly, lw, g2.dir));
           stats.routed++;
           // 网络命名一律交给标签：导线用空名创建。
           // 实测对比（同板同布局）：直接给导线写网络名 → 26 个引脚有 6 个被改成别的网络
