@@ -2,7 +2,8 @@
 //
 // 前置：生成链路（_JS_TEMPLATE）已在同一会话里建好工程与原理图。
 // 流程（全部来自 tools/pcb_probe 探针六/七发的实测结论）：
-//   createPcb → createBoard(sch, pcb) 关联建板 → openDocument → importChanges
+//   复用工程已有 Board（getAllBoardsInfo 按 schematic.uuid 匹配）→ openDocument → importChanges
+//   回退：createPcb → createBoard(sch, pcb)（另建会把原理图迁走、原板留空 PCB）
 //   → startAutoLayout 作业轮询 → 焊盘 bbox → Polyline 板框（外扩 100mil）
 //   → startAutoRouting 作业模型（ULTRA_FAST=2 + cornerStyle:0=45度 + engineConfig 线宽分级）
 //     阻塞式 autoRouting 会忽略 engineConfig（实测线宽不生效），必须走作业模型
@@ -40,16 +41,36 @@ for (let a = 0; a < 5 && !opened; a++) {
 }
 if (!opened) { out.error = '工程打不开'; return out; }
 
-// ---- 1) 关联建板 + 导入（探针实测：importChanges(undefined,true) 强制导入带网络焊盘）----
+// ---- 1) 取 PCB + 导入（探针实测：importChanges(undefined,true) 强制导入带网络焊盘）----
+// 复用工程已有的 Board，绝不另建：createProject 会自动生成一对 Board1/Schematic1/PCB1，
+// 原理图阶段复用 Schematic1；若这里再 createPcb()+createBoard()，会把原理图迁到新板
+// Board1_1，原 Board1 剩一个没有原理图的空 PCB（实测 pcb_width4：Board1→PCB1 无 sch，
+// Board1_1→Schematic1+PCB2）。用户目检时会看到两套板子叠在同一个画布上。
+// d.ts 对 createPcb 的警告同义：「未经回读即假定归属已建立，会额外产生一块 Board」。
 let pcbUuid = null, boardName = null, imported = false;
+out.boardSource = null;
 try {
-  pcbUuid = await eda.dmt_Pcb.createPcb();
-  await eda.dmt_Project.waitForReady();
-} catch (e) { out.error = 'createPcb 失败：' + errStr(e); return out; }
-try {
-  boardName = await eda.dmt_Board.createBoard(SCH, pcbUuid);
-  await eda.dmt_Project.waitForReady();
-} catch (e) { out.error = 'createBoard 失败：' + errStr(e); return out; }
+  const boards = peelVal(await eda.dmt_Board.getAllBoardsInfo()) || [];
+  const mine = boards.find(b => b.schematic && b.schematic.uuid === SCH);
+  if (mine && mine.pcb && mine.pcb.uuid) {
+    pcbUuid = mine.pcb.uuid;
+    boardName = mine.name;
+    out.boardSource = 'reused';
+    out.boardCandidates = boards.map(b => b.name);
+  }
+} catch (e) { out.boardLookupErr = errStr(e); }
+if (!pcbUuid) {
+  // 回退：找不到归属本原理图的板子才新建（保持旧行为，保证不因环境差异而崩）
+  try {
+    pcbUuid = await eda.dmt_Pcb.createPcb();
+    await eda.dmt_Project.waitForReady();
+  } catch (e) { out.error = 'createPcb 失败：' + errStr(e); return out; }
+  try {
+    boardName = await eda.dmt_Board.createBoard(SCH, pcbUuid);
+    await eda.dmt_Project.waitForReady();
+    out.boardSource = 'created';
+  } catch (e) { out.error = 'createBoard 失败：' + errStr(e); return out; }
+}
 try {
   const tabId = await eda.dmt_EditorControl.openDocument(pcbUuid);
   if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId);
