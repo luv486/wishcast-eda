@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="关闭规则推断：模板里没有的型号直接拒绝，不再按引脚签名推断")
     ap.add_argument("--no-pcb", action="store_true",
                     help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
+    ap.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
+                    help="PCB 铜箔层数（默认 2 层；4 层含 GND 内层平面，探针八实测）")
     ap.add_argument("--fault", metavar="REF.PIN=NET",
                     help="自测用：在某引脚上注入一个别的网络的符号，制造错接，用来自证自愈有效")
     ap.add_argument("--project", metavar="UUID",
@@ -265,7 +267,8 @@ def main(argv: list[str] | None = None) -> int:
                                          fault=_parse_fault(args.fault),
                                          infer=not args.no_infer,
                                          topology=args.topology,
-                                         pcb=not args.no_pcb)
+                                         pcb=not args.no_pcb,
+                                         pcb_layers=args.pcb_layers)
     except BackendError as exc:
         backend_note = str(exc)
 
@@ -586,12 +589,16 @@ def main(argv: list[str] | None = None) -> int:
                     elif pcb.get("verdict") == "PASS":
                         drc_ok = isinstance(drc_p, list) and all(not g.get("count") for g in drc_p)
                         mfg_ok = sum(1 for k in ("gerber", "bom", "pnp") if (mfg.get(k) or {}).get("saved"))
-                        print(f"PCB 阶段：通过 —— 布局 {lay.get('state')}/{lay.get('progress')}%"
+                        lay_note = f"{pcb.get('copperLayers', 2)} 层" if pcb.get("copperLayers", 2) != 2 else "2 层"
+                        rb = " · 覆铜已回滚（DRC 不清零，降级无覆铜）" if (pour.get("rolled_back")) else ""
+                        print(f"PCB 阶段：通过（{lay_note}）—— 布局 {lay.get('state')}/{lay.get('progress')}%"
                               f" · 布线 {rt.get('done')}/{rt.get('total')} 网络"
-                              f" · GND 覆铜 {pour.get('pouredCount')} 面（顶层+底层）"
+                              f" · GND 覆铜 {pour.get('pouredCount')} 面"
                               f" · 丝印 {sum(1 for i in silk_items if i.get('ok'))}/{len(silk_items)}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
-                              f" · 制造文件 {mfg_ok}/3")
+                              f" · 制造文件 {mfg_ok}/3{rb}")
+                        if pcb.get("note"):
+                            print(f"  · {pcb['note']}")
                         print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")
                     else:
                         print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")

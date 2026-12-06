@@ -1675,7 +1675,7 @@ class LcedaBackend:
                  route_mode: str = "own", stub: int = 20,
                  repair: bool = True, fault: dict[str, Any] | None = None,
                  infer: bool = True, topology: str | None = None,
-                 pcb: bool = True) -> dict[str, Any]:
+                 pcb: bool = True, pcb_layers: int = 2) -> dict[str, Any]:
         """route_mode: 'own' 走自研网格对齐布线；'auto' 退回 EDA autoRouting（仅对照实验用）。
 
         infer/topology: 模板认不出主芯片时，按「引脚功能签名 + 库拓扑字段」推断接线。
@@ -1772,7 +1772,7 @@ class LcedaBackend:
                     and result.get("projectUuid") and result.get("schematicUuid")):
                 result["pcb"] = self._run_pcb_stage(
                     sid, result["projectUuid"], result["schematicUuid"],
-                    out_dir, friendly)
+                    out_dir, friendly, pcb_layers)
         finally:
             self.close_session(sid)
 
@@ -1899,12 +1899,17 @@ class LcedaBackend:
         }
 
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
-                       out_dir: Path, title: str) -> dict[str, Any]:
+                       out_dir: Path, title: str, copper_layers: int = 2) -> dict[str, Any]:
         """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
 
         实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
         与探针唯一的区别是 PCB/板子保留为交付物，不做清理。
+        copper_layers: 2（默认）/4/6…；>2 时先 setTheNumberOfCopperLayers 启用内层
+        （探针八实测：设层数即启用，布线与 GND 内层平面都真机 PASS）。
+        覆铜回滚：灌铜后 DRC 不清零则删铜重查（JS 侧实现），清零降级为无覆铜 PASS。
         """
+        if copper_layers not in (2, 4, 6, 8, 10, 12, 14, 16):
+            raise BackendError(f"pcb_layers 仅支持 2/4/6/8/…/16（EDA 铜箔层数约束），收到 {copper_layers}")
         mfg_dir = Path(out_dir) / "manufacturing"
         mfg_dir.mkdir(parents=True, exist_ok=True)
         code = _render_pcb_js(_PCB_STAGE_JS, {
@@ -1912,6 +1917,7 @@ class LcedaBackend:
             "%SCH%": json.dumps(sch_uuid),
             "%OUTDIR%": json.dumps(mfg_dir.as_posix()),
             "%TITLE%": json.dumps(title),
+            "%COPPER_LAYERS%": str(int(copper_layers)),
         })
         try:
             # 布局作业最长 ~3 分钟 + 布线 900s 内部上限，给足超时
@@ -1935,6 +1941,9 @@ class LcedaBackend:
                 missing = [k for k in ("gerber", "bom", "pnp") if not mfg.get(k, {}).get("saved")]
                 res["error"] = f"制造文件导出失败：{missing}"
         res["manufacturing_dir"] = str(mfg_dir)
+        pour = res.get("pour") or {}
+        if pour.get("rolled_back") and res.get("verdict") == "PASS":
+            res["note"] = "覆铜后 DRC 未清零，已自动回滚覆铜并复查通过——降级为无覆铜可投板"
         return res
 
     @staticmethod

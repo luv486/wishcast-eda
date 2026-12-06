@@ -24,6 +24,7 @@ const PROJ = %PROJECT%;
 const SCH = %SCH%;
 const MFG_DIR = %OUTDIR%;
 const SILK_TITLE = %TITLE%;
+const COPPER_LAYERS = %COPPER_LAYERS%;
 
 // ---- 0) 打开工程（同会话刚生成过，重试是抗瞬态）----
 let opened = false;
@@ -56,6 +57,24 @@ out.pcbUuid = pcbUuid;
 out.boardName = boardName;
 out.imported = imported;
 if (!imported) { out.error = '元件导入 PCB 失败'; return out; }
+
+// ---- 1.5) 多层板（探针八实测）：设层数即启用内层（INNER_1=15 等自动 status=1），
+// 停用层传给 autoRouting 会被静默忽略，所以布线层清单必须从 getAllLayers 现读 ----
+out.copperLayers = COPPER_LAYERS;
+if (COPPER_LAYERS > 2) {
+  try {
+    out.setLayers = !!peelVal(await eda.pcb_Layer.setTheNumberOfCopperLayers(COPPER_LAYERS));
+    await sleep(1000);
+  } catch (e) { out.setLayersErr = errStr(e); }
+}
+let enabledSignal = [];
+try {
+  const all = peelVal(await eda.pcb_Layer.getAllLayers()) || [];
+  enabledSignal = all.filter(l => l.type === 'SIGNAL' && l.layerStatus !== 0)
+                     .map(l => l.id);
+  out.signalLayers = all.filter(l => l.type === 'SIGNAL')
+                        .map(l => ({ id: l.id, status: l.layerStatus }));
+} catch (e) { out.layersErr = errStr(e); }
 
 // ---- 2) 自动布局（作业模型：startAutoLayout → 轮询 getAutoJobStatus）----
 let layoutJob = null;
@@ -108,11 +127,13 @@ try { nets = peelVal(await eda.pcb_Net.getAllNetsName()) || []; } catch (e) { ou
 out.nets = nets;
 const hasGnd = nets.includes('GND');
 
-// ---- 5) 自动布线（参数化：布通率优先 + 45 度拐角）----
+// ---- 5) 自动布线（参数化：布通率优先 + 45 度拐角 + 启用层清单）----
 let routing = null;
 const t0 = Date.now();
 try {
-  const r = peelVal(await eda.pcb_Document.autoRouting({ optimization: 1, cornerStyle: 0 }));
+  const props = { optimization: 1, cornerStyle: 0 };
+  if (enabledSignal.length > 2) props.layers = enabledSignal;
+  const r = peelVal(await eda.pcb_Document.autoRouting(props));
   routing = { success: r && r.success,
     done: r && r.successNetsCount, total: r && r.totalNetsCount,
     failed: r && r.failedNets, ms: r && r.duration };
@@ -120,21 +141,23 @@ try {
 out.routing = routing;
 if (!routing || !(routing.done > 0)) { out.error = '自动布线失败'; return out; }
 
-// ---- 6) GND 双面覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
-const pour = { top: false, bottom: false, pouredCount: 0, pouredLayers: [] };
+// ---- 6) GND 覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
+// 多层（>=4 层）时加 GND 内层平面（INNER_1=15，探针八实测可布铜）；2 层保持顶+底。
+// 回滚策略：灌铜后 DRC 不清零 = 避让失败/短路风险，删掉全部覆铜重建后再查；
+// 清零则降级为"无覆铜可投板"（PASS + pour.rolled_back），仍不清零才 FAILED。
+const pour = { regions: [], pouredCount: 0, pouredLayers: [], rolled_back: false };
 if (hasGnd && rect) {
   const [X0, Y0, X1, Y1] = rect;
   const polySrc = [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0];
-  try {
-    const pgTop = eda.pcb_MathPolygon.createPolygon(polySrc);
-    pour.top = !!peelVal(await eda.pcb_PrimitivePour.create(
-      'GND', 1, pgTop, 'solid', false, 'gnd_top', 5, 10, false));
-  } catch (e) { out.pourTopErr = errStr(e); }
-  try {
-    const pgBot = eda.pcb_MathPolygon.createPolygon(polySrc);
-    pour.bottom = !!peelVal(await eda.pcb_PrimitivePour.create(
-      'GND', 2, pgBot, 'solid', false, 'gnd_bottom', 5, 10, false));
-  } catch (e) { out.pourBotErr = errStr(e); }
+  const targets = COPPER_LAYERS >= 4 ? [1, 2, 15] : [1, 2];
+  for (const ly of targets) {
+    try {
+      const pg = eda.pcb_MathPolygon.createPolygon(polySrc);
+      const made = !!peelVal(await eda.pcb_PrimitivePour.create(
+        'GND', ly, pg, 'solid', false, 'gnd_' + ly, 5, 10, false));
+      pour.regions.push({ layer: ly, created: made });
+    } catch (e) { pour.regions.push({ layer: ly, err: errStr(e) }); }
+  }
   try {
     const poured = peelVal(await eda.pcb_PrimitivePour.rebuildAllCopperRegions()) || [];
     pour.pouredCount = poured.length;
@@ -146,6 +169,13 @@ if (hasGnd && rect) {
   pour.skipped = !hasGnd ? 'board has no GND net' : 'no outline rect';
 }
 out.pour = pour;
+
+const drcOnce = async () => {
+  try {
+    const r = peelVal(await eda.pcb_Drc.check(false, false, true));
+    return Array.isArray(r) ? r.map(g => ({ name: g.name, count: (g.list || []).length })) : r;
+  } catch (e) { return errStr(e); }
+};
 
 // ---- 7) 丝印标注：板名（60mil）+ wish2hw 标识（40mil），顶层丝印层 3 ----
 const silk = { items: [] };
@@ -164,12 +194,25 @@ if (rect) {
 }
 out.silk = silk;
 
-// ---- 8) DRC 复查（覆铜后；空数组才是避让成功，否则铜皮短路）----
-let drc = null;
-try {
-  const r = peelVal(await eda.pcb_Drc.check(false, false, true));
-  drc = Array.isArray(r) ? r.map(g => ({ name: g.name, count: (g.list || []).length })) : r;
-} catch (e) { out.drcErr = errStr(e); }
+// ---- 8) DRC 复查（覆铜后；不清零 → 回滚覆铜重查）----
+let drc = await drcOnce();
+const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
+if (!isClean(drc) && pour.pouredCount > 0) {
+  // 回滚：删掉全部覆铜边框（灌铜结果随之失效），重建空灌铜，再复查
+  try {
+    const ids = peelVal(await eda.pcb_PrimitivePour.getAllPrimitiveId()) || [];
+    if (ids.length) {
+      peelVal(await eda.pcb_PrimitivePour.delete(ids));
+      await sleep(500);
+      peelVal(await eda.pcb_PrimitivePour.rebuildAllCopperRegions());
+      await sleep(500);
+    }
+    const after = peelVal(await eda.pcb_PrimitivePoured.getAll()) || [];
+    pour.rolled_back = true;
+    pour.remainingPoured = after.length;
+    drc = await drcOnce();
+  } catch (e) { out.rollbackErr = errStr(e); }
+}
 out.drc = drc;
 
 // ---- 9) 制造三件套落盘（Gerber / BOM / 贴片坐标）----

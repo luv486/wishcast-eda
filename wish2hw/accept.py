@@ -204,13 +204,55 @@ def _eda_metrics(out_dir: Path) -> dict[str, Any]:
     return out
 
 
+def _pcb_metrics(base_dir: Path) -> dict[str, Any]:
+    """PCB 阶段指标：verdict、布线/覆铜/DRC、制造三件套实体校验。
+
+    只看 verdict 不够——文件可能没落盘、zip 可能缺层。实体校验给出可复现证据。
+    """
+    out: dict[str, Any] = {}
+    proj = base_dir / "eda_project.json"
+    if proj.exists():
+        try:
+            d = json.loads(proj.read_text(encoding="utf-8"))
+            out["verdict"] = d.get("pcb_verdict")
+            out["routing"] = d.get("pcb_routing")
+            out["drc"] = d.get("pcb_drc")
+            out["pour_note"] = None
+        except Exception as exc:
+            out["error"] = str(exc)
+    mfg = base_dir / "manufacturing"
+    files = {name: ((mfg / name).stat().st_size if (mfg / name).exists() else 0)
+             for name in ("gerber.zip", "bom.xlsx", "pnp.xlsx")}
+    out["manufacturing_files"] = files
+    zip_check: dict[str, Any] = {}
+    try:
+        import zipfile
+        with zipfile.ZipFile(mfg / "gerber.zip") as z:
+            names = z.namelist()
+        zip_check = {
+            "files": len(names),
+            "has_top_copper": any(n.endswith(".GTL") for n in names),
+            "has_bottom_copper": any(n.endswith(".GBL") for n in names),
+            "has_drill": any(".DRL" in n for n in names),
+        }
+    except Exception as exc:
+        zip_check = {"error": str(exc)}
+    out["gerber_zip"] = zip_check
+    out["ok"] = (out.get("verdict") == "PASS"
+                 and all(v > 0 for v in files.values())
+                 and zip_check.get("has_top_copper") is True
+                 and zip_check.get("has_drill") is True)
+    return out
+
+
 def _residual_risks() -> list[str]:
     """如实列出已知残余风险——不假装完美。"""
     return [
         "MP1584 的 FREQ 脚在部分符号里悬空（设计允许，报告为 warning）",
         "基线 10 项元件中约 2 项非编号定位（按料号或值+封装+耐压匹配）",
         "云端 EDA 工程无法通过脚本删除，需在客户端「个人」区手动清理",
-        "尚未转 PCB 与导出真实 Gerber，mock 后端的 manufacturing/ 为模拟文件",
+        "PCB 阶段默认 2 层板；4 层以上走 --pcb-layers（探针八实测），内层电源平面尚未自动化",
+        "覆铜失败自动回滚只覆盖 DRC 可检出的短路/避让失败，DRC 检不出的电气问题不在此列",
     ]
 
 
@@ -264,8 +306,26 @@ def run_accept(level: str, out_dir: Path) -> dict[str, Any]:
         if not live["ok"]:
             _stop("L2 真机链路失败，L3 未执行")
             return report
+        # PCB 阶段指标（基线生成已含 PCB：verdict/DRC/制造三件套实体校验）
+        pcb = _pcb_metrics(out_dir / "live_base")
+        pcb_ok = bool(pcb.get("ok"))
+        report["layers"][0]["items"].append({
+            "name": "真机 PCB 阶段（布局/布线/覆铜/DRC/制造文件）",
+            "ok": pcb_ok, "seconds": 0,
+            "detail": {"verdict": pcb.get("verdict"), "drc": pcb.get("drc"),
+                       "routing": pcb.get("routing"),
+                       "manufacturing_files": pcb.get("manufacturing_files"),
+                       "gerber_zip": pcb.get("gerber_zip")},
+        })
+        report["layers"][0]["ok"] = live["ok"] and pcb_ok
+        if not pcb_ok:
+            _stop("L2 PCB 阶段指标未达标（verdict/制造文件/gerber 实体校验），L3 未执行")
+            report["ok"] = False
+            return report
         # L3：关键指标回读 + 残余风险清单（复用 L2 结果，不额外建工程）
         metrics = _eda_metrics(out_dir)
+        metrics["pcb"] = {k: pcb.get(k) for k in
+                          ("verdict", "routing", "drc", "manufacturing_files", "gerber_zip")}
         report["metrics"] = metrics
         report["layers"].append({
             "layer": "L3", "ok": True,
@@ -313,6 +373,16 @@ def _write_md(report: dict[str, Any], path: Path) -> None:
         if "repair" in m and isinstance(m["repair"], dict) and "error" not in m["repair"]:
             lines.append(f"- 重开自愈复核：引脚复核 **{m['repair'].get('pin_check')}**，"
                          f"规则映射 {m['repair'].get('net_rules_applied')} 个引脚")
+        p = m.get("pcb")
+        if isinstance(p, dict):
+            mf = p.get("manufacturing_files") or {}
+            gz = p.get("gerber_zip") or {}
+            lines.append(f"- PCB 阶段：**{p.get('verdict')}**，布线 {p.get('routing', {}).get('done')}"
+                         f"/{p.get('routing', {}).get('total')}，PCB DRC {json.dumps(p.get('drc'), ensure_ascii=False)}，"
+                         f"制造文件 gerber.zip {mf.get('gerber.zip', 0)}B / bom.xlsx {mf.get('bom.xlsx', 0)}B"
+                         f" / pnp.xlsx {mf.get('pnp.xlsx', 0)}B"
+                         f"（zip {gz.get('files')} 文件，顶层铜 {'有' if gz.get('has_top_copper') else '缺'}，"
+                         f"钻孔 {'有' if gz.get('has_drill') else '缺'}）")
         lines.append("")
     if report["to_clean"]:
         lines.append("## 需要在 EDA 客户端手动处理")

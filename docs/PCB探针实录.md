@@ -158,3 +158,36 @@ API 证据来源：api-types.d.ts（pro-api 0.3.99）逐条核对后一次真机
 - `eda_project.json` 新增 pcb_uuid / pcb_verdict / pcb_routing / pcb_drc /
   pcb_manufacturing_dir——重开复核与验收报告直接可用
 - quick 验收全绿后提交。评分：PCB 深度 6.5 → 8.5（可投板），均值 7.0 → 7.4
+
+
+## 9. 遗留小项攻克：多层板 + 覆铜回滚 + 验收纳入 PCB（2026-12-06 16:36）
+
+**第八发探针：多层板 PASS（probe8，api-types.d.ts 逐条核对后一次真机通过）**
+
+- `pcb_Layer.setTheNumberOfCopperLayers(4)`：新建 PCB 默认 2 层；设 4 层后
+  **INNER_1(15)/INNER_2(16) 自动启用（layerStatus=1），无需 setLayerVisible**
+- `autoRouting({layers:[1,2,15,16]})`：9/9 布通 29.5s，**内层真吃到走线**
+  （层15=8 段、层16=2 段 + 6 个 Via 换层）
+- **GND 内层平面**：层 15 覆铜 + `rebuildCopperRegionsByLayer(15)` 1 个灌铜结果，DRC 0
+- EPCB_LayerStatus：0=NOT_USED（布线静默忽略）1=SHOW 2=HIDDEN；启用层清单必须
+  从 getAllLayers 现读，不能写死
+
+**主线增强（pcb_stage.js + backends.py + cli.py）**
+
+- `--pcb-layers 2|4|6…16`（默认 2）：>2 时先设层数再布线，布线层传现读启用清单；
+  4 层时覆铜 = 顶层 + 底层 + **GND 内层平面（层 15）**
+- **覆铜回滚策略**：灌铜后 DRC 不清零 → 删全部覆铜边框（`Pour.delete(ids)`）→
+  重建空灌铜 → 复查 DRC → 清零则 PASS + `pour.rolled_back`（降级无覆铜可投板），
+  仍不清零才 FAILED。回滚不吞：CLI 明示"覆铜已回滚"
+- 真机四层 E2E（--pcb-layers 4，全程 102s）：布线 9/9（26.6s）→ 覆铜 3 面 [1,2,15]
+  → DRC 0 → **gerber.zip 54KB 17 文件（含 Gerber_InnerLayer1.G1 / InnerLayer2.G2
+  内层铜 + Via 钻孔）** + bom.xlsx + pnp.xlsx，verdict PASS
+- 工程记录：eda_project.json 持续带 pcb_uuid/pcb_verdict/pcb_routing/pcb_drc
+
+**accept full 层纳入 PCB 指标（accept.py）**
+
+- 新增 `_pcb_metrics(base_dir)`：verdict + 布线/覆铜/DRC + 制造三件套**实体校验**
+  （文件存在且非空、gerber.zip 含顶层铜 .GTL / 钻孔 .DRL、文件数）
+- L2 增加一条 item「真机 PCB 阶段」，verdict 或实体校验不过 → L2 FAIL、L3 不执行；
+  MD 报告"真机关键指标"带 PCB 行
+- 残余风险清单同步更新（多层电源平面未自动化、回滚只覆盖 DRC 可检出问题）
