@@ -130,6 +130,18 @@ try {
       log('gerber_saved',saved);
     }
   }catch(e){log('gerber_err',String(e&&e.message||e).slice(0,300));}
+
+  // 导出 .epro2 工程文件（无需打开工程，按 UUID 取；返回 File 落盘）
+  try{
+    const pf=peel(await eda.sys_FileManager.getProjectFileByProjectUuid(uuid,CFG.eproName,'','epro2'));
+    if(pf){
+      log('epro2_file',{name:pf.name,size:pf.size});
+      const dest=CFG.eproName+'.epro2';
+      const saved=peel(await eda.sys_FileSystem.saveFileToFileSystem(CFG.outDir+'/'+dest,pf));
+      log('epro2_saved',saved);
+      out.epro2={name:dest,size:pf.size,saved:!!saved};
+    }else{log('epro2_null','no File returned');}
+  }catch(e){log('epro2_err',String(e&&e.message||e).slice(0,300));}
   out.ok=true;
 }catch(e){out.error=String(e&&e.stack||e);}
 return out;
@@ -166,6 +178,7 @@ def write_order_notes(result: PreprocessResult, out_dir: str | Path, report: dic
         f"露铜轮廓：{result.contours} 个；露铜占比 "
         f"{100.0 * result.gold_area_px / max(1, result.total_area_px):.1f}%",
         f"EDA 工程 UUID：{report.get('projectUuid', '?')}",
+        f"EDA 工程文件：{report.get('epro2', {}).get('name', '（见目录）')}（可在嘉立创 EDA 直接打开编辑）",
         "",
         "【板厂工艺参数】",
         "表面处理：沉金（ENIG）。露铜区=图片金色部分，铜层+阻焊开窗同形叠加。",
@@ -179,6 +192,7 @@ def write_order_notes(result: PreprocessResult, out_dir: str | Path, report: dic
         "【文件说明】",
         "gerber.zip：完整 Gerber 包（GTL 顶层铜 + GTS 顶层阻焊同形 = 沉金露铜，",
         "            GKO 板框闭合，Drill_NPTH_Through.DRL 挂孔）。可直接上传嘉立创下单。",
+        "image2pcb_沉金挂件.epro2：EDA 工程源文件，双击用嘉立创 EDA 打开可继续改图/改丝印。",
         "preview.png：效果预览（金色=露铜沉金，深色=黑色阻焊板底）。",
         "source.png / mask.png / outline.svg：归一化原图 / 露铜掩膜 / 分层轮廓。",
         "preprocess.json / eda_report.json：自描述报告（含 SHA256、EDA 落图计数）。",
@@ -213,8 +227,9 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
             continue
         pts = list(zip(coords[0::2], coords[1::2]))
         rings.append(pts)
-    # 大图限流：按面积取前 N 个轮廓
-    rings = sorted(rings, key=lambda r: len(r), reverse=True)[:120]
+    # 大图限流：保留全部轮廓（文字/点阵/细线是挂件辨识度所在，不能丢）。
+    # 单个轮廓内部仍限 150 点防止 createComplexPolygon 超长；总数设高安全上限。
+    rings = sorted(rings, key=lambda r: len(r), reverse=True)[:2000]
 
     # EDA 画布单位是 mil（1mm≈39.37mil）；轮廓 SVG 是 mm，需换算
     MM_TO_MIL = 39.3700787
@@ -223,6 +238,7 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
     cfg = {
         "name": "i2p_" + str(int(time.time())),
         "desc": "image2pcb 沉金露铜挂件",
+        "eproName": "image2pcb_沉金挂件",
         # createComplexPolygon 点串格式：x0,y0,'L',x1,y1,...
         "polys": [
             ([v for p in ring[:150] for v in p][:2] + ["L"] +

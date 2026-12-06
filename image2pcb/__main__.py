@@ -85,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
           f"阻焊层 {report.get('images', {}).get('mask', 0)}")
     print(f"报告：{out / 'eda_report.json'}")
     print(f"Gerber：{out / 'gerber.zip'}")
+    if report.get("epro2", {}).get("saved"):
+        print(f"工程文件：{out / report['epro2']['name']}")
     if report.get("orderNotes"):
         print(f"下单清单：{report['orderNotes']}")
     if not report.get("ok"):
