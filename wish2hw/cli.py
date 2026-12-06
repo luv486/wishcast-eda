@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="外部 BOM 覆盖文件：按位号换料（patch）或整份替换（replace），让换料可复现")
     ap.add_argument("--revise-from", metavar="DIR",
                     help="增量改版：以该目录的上次产物为基线，只重算受影响子图（G14）")
+    ap.add_argument("--preflight", action="store_true",
+                    help="只做需求预检：输出缺口、能力边界与对齐提示词，不生成任何工程（给前端弹窗用）")
     args = ap.parse_args(argv)
 
     if args.probe:
@@ -142,6 +144,38 @@ def main(argv: list[str] | None = None) -> int:
             detail = bad.get("value_diff") or bad.get("err") or f"命中 {bad.get('n')} 条"
             print(f"  ! {bad.get('lcsc')}（{bad.get('pn')}）：{detail}")
         return 0 if res.get("ok") else 1
+
+    if args.preflight:
+        from .preflight import preflight
+        if not args.wish:
+            ap.error("--preflight 需要需求文本，例如：python -m wish2hw --preflight \"12V转3.3V\"")
+        res = preflight(args.wish)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        s = res["summary"]
+        verdict_label = {
+            "ready": "需求规范，可直接生成",
+            "needs_align": "缺参数，补齐后可生成",
+            "partial": "可生成一部分，另一部分超出能力",
+            "unsupported": "超出工具当前能力",
+        }.get(res["verdict"], res["verdict"])
+        print(f"预检结论：{verdict_label}（{res['verdict']}）")
+        print(f"板型：{s['board_label']}  置信度：{s['confidence']}")
+        if s["unknown_terms"]:
+            print(f"未识别片段：{'、'.join(s['unknown_terms'])}")
+        if res["gaps"]:
+            print("缺参数：")
+            for g in res["gaps"]:
+                print(f"  - {g['label']}（{g['why']}）")
+        if res["unsupported"]:
+            print("超出能力：")
+            for u in res["unsupported"]:
+                print(f"  - {u['term']}：{u['reason']}")
+        if res["capability"]["can_do"]:
+            print(f"能做：{'、'.join(res['capability']['can_do'])}")
+        print(f"不接入 AI 时：{res['native_hint']}")
+        return 0
 
     if not args.wish:
         ap.error("缺少需求文本，例如：python -m wish2hw \"锂电池供电的555呼吸灯板\"")
@@ -248,6 +282,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # 工程 UUID 只有跑完才知道，但它是"重开工程复核"的唯一入口——
     # 落到 eda_project.json 里，下次可以直接用 audit 脚本重开这个工程逐脚核对网络。
+    #
+    # 同时把完整 EDA 结果（引脚复核、DRC、布线统计）一并落盘：此前这些只在
+    # --json 打印时出现在屏幕上，产物目录里查不到，验收报告因此拿不到关键指标。
     if artifacts and artifacts.get("project_uuid"):
         proj_json = out / "eda_project.json"
         rec: dict = {}
@@ -258,6 +295,11 @@ def main(argv: list[str] | None = None) -> int:
                 rec = {}
         rec["project_uuid"] = artifacts["project_uuid"]
         rec["schematic_uuid"] = artifacts.get("schematic_uuid")
+        for key in ("pin_check", "drc", "route_plan", "placed_count",
+                    "planned_count", "routes_added", "flags_added",
+                    "labels_added", "net_rules_applied", "wire_ids"):
+            if key in artifacts:
+                rec[key] = artifacts[key]
         proj_json.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if args.json:

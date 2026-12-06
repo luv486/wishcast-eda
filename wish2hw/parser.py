@@ -216,6 +216,12 @@ def parse_wish(text: str) -> DesignSpec:
         board_type = "buck"
     elif "sensor_temp_humidity" in functions or "display_oled" in functions:
         board_type = "sensor_node"
+    elif v_in is not None and v_out is not None and v_in != v_out:
+        # 没写"降压/升压"这类词，但电压关系本身已经说明了拓扑：
+        # "12V转3.3V" 就是降压，"5V转12V" 就是升压。
+        # 此前这里漏判，板型停在 generic，导致这类需求拿不到降压选型。
+        board_type = "buck" if v_out < v_in else "boost"
+        functions.append(board_type)
 
     # 隐含依赖：显示屏 / I2C 外设 需要主控
     if ("display_oled" in functions or "bus_i2c" in functions) and "mcu" not in functions:

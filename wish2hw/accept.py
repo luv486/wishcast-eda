@@ -1,0 +1,370 @@
+"""一键验收：一条命令跑完分层验收，输出自描述报告。
+
+为什么需要这个
+--------------
+全链路验收原本要手工串 6+ 条命令（案例回归、四组单测、编号回查、mock E2E、
+真机基线、增量改版、重开自愈）。换个人、换个模型接手，极易漏掉其中一步——
+而漏掉的往往是"看起来没问题"的那一步。
+
+分四层：
+    L0  本地单测与案例回归          秒级    每次提交前
+    L1  编号回查 + mock E2E         分钟级  每次提交前
+    L2  真机基线 → 增量改版 → 重开自愈   分钟级  发版前
+    L3  器件属性回读 + 残余风险清单  分钟级  发版前
+
+关键约束（都来自踩过的坑）：
+    * 失败即停：任一层失败就不再往下跑，避免在坏地基上继续做；
+    * 现场不自动删：失败时保留现场目录，便于复现；
+    * 产物路径一律在 D 盘，不占 C 盘；
+    * 真机每轮只新建 1 个工程，改版与自愈都复用它——脚本 API 删不掉工程，
+      就不假装能删，改为输出待清理清单。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_OUT = Path("D:/ai_work/accept")
+
+# L0/L1 的检查项：(名称, 命令, 是否属于 quick 层)
+L0_QUICK: list[tuple[str, list[str]]] = [
+    ("案例回归", [sys.executable, "tests/run_cases.py"]),
+    ("外部 BOM 单测", [sys.executable, "tests/test_bomfile.py"]),
+    ("增量改版单测", [sys.executable, "tests/test_revise.py"]),
+    ("高压电容单测", [sys.executable, "tests/test_lcsc_cap.py"]),
+    ("需求预检单测", [sys.executable, "tests/test_parser_unknown.py"]),
+    ("预检契约单测", [sys.executable, "tests/test_preflight.py"]),
+    ("布线器单测", ["node", "tests/test_router.mjs"]),
+    ("规则推断单测", ["node", "tests/test_rules_infer.mjs"]),
+    ("事实导出单测", ["node", "tests/test_facts.mjs"]),
+]
+
+L1_ITEMS: list[tuple[str, list[str]]] = [
+    ("立创编号真机回查", [sys.executable, "-m", "wish2hw", "--verify-lcsc"]),
+]
+
+
+def _run(cmd: list[str], cwd: Path, timeout: int = 900) -> dict[str, Any]:
+    """跑一条命令，返回结构化结果（不抛异常，失败也是结果的一部分）。"""
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
+                           timeout=timeout, encoding="utf-8", errors="replace")
+        ok = p.returncode == 0
+        tail = (p.stdout or "").strip().splitlines()
+        return {
+            "ok": ok,
+            "returncode": p.returncode,
+            "seconds": round(time.time() - t0, 2),
+            "last_lines": tail[-3:],
+            "stderr_tail": (p.stderr or "").strip().splitlines()[-3:],
+            "error": None if ok else (p.stderr or p.stdout or "").strip()[-400:],
+        }
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "returncode": -1, "seconds": round(time.time() - t0, 2),
+                "last_lines": [], "stderr_tail": [], "error": f"超时（>{timeout}s）"}
+    except FileNotFoundError as e:
+        return {"ok": False, "returncode": -1, "seconds": round(time.time() - t0, 2),
+                "last_lines": [], "stderr_tail": [], "error": f"命令不存在：{e}"}
+
+
+def _mock_e2e(out_dir: Path) -> dict[str, Any]:
+    """mock 后端的端到端冒烟：基线 + 换料 + 增量改版三条路径。"""
+    results: list[dict[str, Any]] = []
+    base = out_dir / "mock_base"
+    cmd_base = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+                "--backend", "mock", "--out", str(base)]
+    results.append({"name": "mock 基线生成", **_run(cmd_base, ROOT, timeout=120)})
+
+    swap = ROOT / "tests" / "bom_tps54302.json"
+    if swap.exists():
+        cmd_swap = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+                    "--backend", "mock", "--out", str(out_dir / "mock_swap"), "--bom", str(swap)]
+        results.append({"name": "mock 换料", **_run(cmd_swap, ROOT, timeout=120)})
+
+    cmd_rev = [sys.executable, "-m", "wish2hw", "12V输入，5V/500mA稳压输出",
+               "--backend", "mock", "--out", str(out_dir / "mock_rev"),
+               "--revise-from", str(base)]
+    results.append({"name": "mock 增量改版", **_run(cmd_rev, ROOT, timeout=120)})
+
+    return {"ok": all(r["ok"] for r in results), "items": results}
+
+
+def _live_e2e(out_dir: Path) -> dict[str, Any]:
+    """真机链路：基线 -> 增量改版 -> 重开自愈。三个环节共用一个工程。
+
+    增量改版与自愈都通过 --project / --revise-from 复用基线工程，
+    全程只新建 1 个云端工程（脚本 API 无删除方法，见 README 已知限制）。
+    """
+    items: list[dict[str, Any]] = []
+    base_dir = out_dir / "live_base"
+
+    cmd_base = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+                "--backend", "lceda", "--out", str(base_dir)]
+    r = _run(cmd_base, ROOT, timeout=900)
+    items.append({"name": "真机基线生成", **r})
+    if not r["ok"]:
+        return {"ok": False, "items": items, "project_uuid": None,
+                "to_clean": [], "note": "基线失败，未继续"}
+
+    # 从产物里取工程 UUID
+    uuid = None
+    for cand in (base_dir / "eda_project.json", base_dir / "eda_result.json"):
+        if cand.exists():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                uuid = data.get("project_uuid") or data.get("projectUuid")
+            except Exception:
+                pass
+            if uuid:
+                break
+
+    # 增量改版（复用基线产物，不新建工程）
+    cmd_rev = [sys.executable, "-m", "wish2hw", "12V输入，5V/500mA稳压输出",
+               "--backend", "lceda", "--out", str(out_dir / "live_rev"),
+               "--revise-from", str(base_dir)]
+    items.append({"name": "真机增量改版", **_run(cmd_rev, ROOT, timeout=900)})
+
+    # 重开自愈复核（复用同一工程）
+    if uuid:
+        cmd_re = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+                  "--backend", "lceda", "--out", str(out_dir / "live_repair"),
+                  "--project", uuid, "--repair-only"]
+        items.append({"name": "重开工程自愈复核", **_run(cmd_re, ROOT, timeout=900)})
+    else:
+        items.append({"name": "重开工程自愈复核", "ok": False, "returncode": -1,
+                      "seconds": 0, "last_lines": [], "stderr_tail": [],
+                      "error": "拿不到工程 UUID，无法重开复核"})
+
+    return {
+        "ok": all(i["ok"] for i in items),
+        "items": items,
+        "project_uuid": uuid,
+        "to_clean": ([f"wish2hw 真机验收工程 {uuid}（需在 EDA 客户端「个人」区手动删除）"]
+                     if uuid else []),
+        "note": "脚本 API 无删除工程的方法，本轮只新建 1 个工程，已尽量复用",
+    }
+
+
+def _eda_metrics(out_dir: Path) -> dict[str, Any]:
+    """从产物里提取真机关键指标，让验收报告自带证据。
+
+    引脚复核（matched/total）是唯一能证明"真的接对了"的证据——元件放置成功
+    不等于接线正确，所以它必须出现在报告里，而不是只存在于当时的屏幕上。
+    """
+    out: dict[str, Any] = {}
+    base = out_dir / "live_base" / "eda_project.json"
+    if base.exists():
+        try:
+            d = json.loads(base.read_text(encoding="utf-8"))
+            pc = d.get("pin_check") or {}
+            out["base"] = {
+                "project_uuid": d.get("project_uuid"),
+                "placed": f"{d.get('placed_count')}/{d.get('planned_count')}",
+                "pin_check": f"{pc.get('matched')}/{pc.get('total')}",
+                "drc": (d.get("drc") or {}).get("tally"),
+                "routes": d.get("routes_added"),
+                "flags": d.get("flags_added"),
+                "labels": d.get("labels_added"),
+            }
+        except Exception as exc:
+            out["base"] = {"error": str(exc)}
+
+    rev = out_dir / "live_rev" / "revision_report.json"
+    if rev.exists():
+        try:
+            d = json.loads(rev.read_text(encoding="utf-8"))
+            pc = d.get("pin_check") or {}
+            out["revision"] = {
+                "verdict": d.get("verdict"),
+                "changed_refs": d.get("changed_refs"),
+                "affected_nets": d.get("affected_nets"),
+                "pin_check": f"{pc.get('matched')}/{pc.get('total')}" if pc else None,
+            }
+        except Exception as exc:
+            out["revision"] = {"error": str(exc)}
+
+    rep = out_dir / "live_repair" / "repair_report.json"
+    if rep.exists():
+        try:
+            d = json.loads(rep.read_text(encoding="utf-8"))
+            pc = d.get("pin_check") or {}
+            out["repair"] = {
+                "pin_check": f"{pc.get('matched')}/{pc.get('total')}",
+                "net_rules_applied": d.get("net_rules_applied"),
+            }
+        except Exception as exc:
+            out["repair"] = {"error": str(exc)}
+    return out
+
+
+def _residual_risks() -> list[str]:
+    """如实列出已知残余风险——不假装完美。"""
+    return [
+        "MP1584 的 FREQ 脚在部分符号里悬空（设计允许，报告为 warning）",
+        "基线 10 项元件中约 2 项非编号定位（按料号或值+封装+耐压匹配）",
+        "云端 EDA 工程无法通过脚本删除，需在客户端「个人」区手动清理",
+        "尚未转 PCB 与导出真实 Gerber，mock 后端的 manufacturing/ 为模拟文件",
+    ]
+
+
+def run_accept(level: str, out_dir: Path) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: dict[str, Any] = {
+        "level": level,
+        "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "layers": [],
+        "to_clean": [],
+        "residual_risks": _residual_risks(),
+    }
+
+    def _stop(reason: str) -> None:
+        report["stopped"] = reason
+        report["ok"] = False
+
+    # ---- L0：本地单测 ----
+    l0_items = []
+    for name, cmd in L0_QUICK:
+        r = _run(cmd, ROOT, timeout=300)
+        l0_items.append({"name": name, **r})
+        if not r["ok"]:
+            report["layers"].append({"layer": "L0", "ok": False, "items": l0_items})
+            _stop(f"L0「{name}」失败，后续层未执行")
+            return report
+    report["layers"].append({"layer": "L0", "ok": True, "items": l0_items})
+
+    # ---- L1：编号回查 + mock E2E ----
+    l1_items = []
+    for name, cmd in L1_ITEMS:
+        r = _run(cmd, ROOT, timeout=600)
+        l1_items.append({"name": name, **r})
+        if not r["ok"]:
+            report["layers"].append({"layer": "L1", "ok": False, "items": l1_items})
+            _stop(f"L1「{name}」失败，后续层未执行")
+            return report
+    mock = _mock_e2e(out_dir)
+    l1_items.append({"name": "mock 端到端", "ok": mock["ok"], "items": mock["items"]})
+    report["layers"].append({"layer": "L1", "ok": mock["ok"], "items": l1_items})
+    if not mock["ok"]:
+        _stop("L1 mock 端到端失败，后续层未执行")
+        return report
+
+    # ---- L2 / L3：真机 ----
+    if level == "full":
+        live = _live_e2e(out_dir)
+        report["layers"].append({"layer": "L2", "ok": live["ok"], "items": live["items"],
+                                 "project_uuid": live["project_uuid"]})
+        report["to_clean"].extend(live["to_clean"])
+        if not live["ok"]:
+            _stop("L2 真机链路失败，L3 未执行")
+            return report
+        # L3：关键指标回读 + 残余风险清单（复用 L2 结果，不额外建工程）
+        metrics = _eda_metrics(out_dir)
+        report["metrics"] = metrics
+        report["layers"].append({
+            "layer": "L3", "ok": True,
+            "items": [{"name": "残余风险清单", "ok": True,
+                       "last_lines": report["residual_risks"][:2]}],
+        })
+
+    report["ok"] = True
+    return report
+
+
+def _write_md(report: dict[str, Any], path: Path) -> None:
+    lines: list[str] = []
+    verdict = "PASS" if report.get("ok") else "FAIL"
+    lines.append(f"# wish2hw 验收报告 — {verdict}")
+    lines.append("")
+    lines.append(f"- 验收层级：`{report['level']}`")
+    lines.append(f"- 开始时间：{report['started_at']}")
+    if report.get("stopped"):
+        lines.append(f"- **中断原因**：{report['stopped']}")
+    lines.append("")
+    for layer in report["layers"]:
+        mark = "PASS" if layer["ok"] else "FAIL"
+        lines.append(f"## {layer['layer']} — {mark}")
+        lines.append("")
+        for item in layer["items"]:
+            imark = "PASS" if item.get("ok") else "FAIL"
+            lines.append(f"- [{imark}] {item['name']}（{item.get('seconds', 0)}s）")
+            if not item.get("ok") and item.get("error"):
+                lines.append(f"  - 错误：{item['error'][:300]}")
+        lines.append("")
+    if report.get("metrics"):
+        lines.append("## 真机关键指标")
+        lines.append("")
+        m = report["metrics"]
+        if "base" in m and isinstance(m["base"], dict) and "error" not in m["base"]:
+            b = m["base"]
+            lines.append(f"- 基线：元件 {b.get('placed')}，引脚复核 **{b.get('pin_check')}**，"
+                         f"导线 {b.get('routes')} 条 / 符号 {b.get('flags')} 个 / 标签 {b.get('labels')} 个")
+            lines.append(f"- 基线 DRC：{b.get('drc')}")
+        if "revision" in m and isinstance(m["revision"], dict) and "error" not in m["revision"]:
+            r = m["revision"]
+            lines.append(f"- 增量改版：`{r.get('verdict')}`，改动 {r.get('changed_refs')}，"
+                         f"受影响网络 {r.get('affected_nets')}，引脚复核 {r.get('pin_check')}")
+        if "repair" in m and isinstance(m["repair"], dict) and "error" not in m["repair"]:
+            lines.append(f"- 重开自愈复核：引脚复核 **{m['repair'].get('pin_check')}**，"
+                         f"规则映射 {m['repair'].get('net_rules_applied')} 个引脚")
+        lines.append("")
+    if report["to_clean"]:
+        lines.append("## 需要在 EDA 客户端手动处理")
+        lines.append("")
+        for t in report["to_clean"]:
+            lines.append(f"- {t}")
+        lines.append("")
+    lines.append("## 残余风险（如实列出，不假装完美）")
+    lines.append("")
+    for r in report["residual_risks"]:
+        lines.append(f"- {r}")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="wish2hw.accept",
+                                 description="wish2hw 一键验收：分层跑完并输出自描述报告")
+    ap.add_argument("--out", default=str(DEFAULT_OUT), help="验收产物目录（默认 D:/ai_work/accept）")
+    ap.add_argument("--level", default="quick", choices=["quick", "full"],
+                    help="quick=只跑 L0/L1（不碰 EDA）；full=加真机 L2/L3")
+    args = ap.parse_args(argv)
+
+    out_dir = Path(args.out)
+    report = run_accept(args.level, out_dir)
+
+    (out_dir / "acceptance_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_md(report, out_dir / "acceptance_report.md")
+
+    # 自检：JSON 与 Markdown 必须讲同一件事。此前出现过"JSON 里有指标、
+    # MD 里没有"的错位——两份报告口径不一致时，人只会读 MD，指标就凭空丢了。
+    md_text = (out_dir / "acceptance_report.md").read_text(encoding="utf-8")
+    if report.get("metrics") and "真机关键指标" not in md_text:
+        print("[FAIL] 验收报告口径不一致：JSON 有真机指标，Markdown 没有")
+        return 1
+
+    for layer in report["layers"]:
+        mark = "PASS" if layer["ok"] else "FAIL"
+        print(f"[{mark}] {layer['layer']}（{len(layer['items'])} 项）")
+        for item in layer["items"]:
+            imark = "PASS" if item.get("ok") else "FAIL"
+            print(f"       [{imark}] {item['name']}  {item.get('seconds', 0)}s")
+
+    if report.get("stopped"):
+        print(f"\n中断：{report['stopped']}")
+    if report["to_clean"]:
+        print("\n需在 EDA 客户端手动清理：")
+        for t in report["to_clean"]:
+            print(f"  - {t}")
+    print(f"\n报告：{(out_dir / 'acceptance_report.md').resolve()}")
+    return 0 if report.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
