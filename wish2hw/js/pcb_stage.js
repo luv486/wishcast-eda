@@ -24,6 +24,7 @@ const PROJ = %PROJECT%;
 const SCH = %SCH%;
 const MFG_DIR = %OUTDIR%;
 const SILK_TITLE = %TITLE%;
+const PROJ_NAME = %PROJNAME%;
 const COPPER_LAYERS = %COPPER_LAYERS%;
 
 // ---- 0) 打开工程（同会话刚生成过，重试是抗瞬态）----
@@ -238,6 +239,16 @@ try {
       MFG_DIR + '/pnp.xlsx', pnp)) || false;
     mfg.pnp = { size: pnp.size, saved };
   }
+  // .epro2 工程包（最后导出：需「工程管理>下载工程」权限，无权限失败不影响三件套）
+  try {
+    const epro2 = peelVal(await eda.sys_FileManager.getProjectFileByProjectUuid(
+      PROJ, %PROJNAME%, undefined, 'epro2'));
+    if (epro2) {
+      const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
+        MFG_DIR + '/project.epro2', epro2)) || false;
+      mfg.epro2 = { size: epro2.size, saved };
+    }
+  } catch (e) { mfg.epro2Err = errStr(e); }
 } catch (e) { out.mfgErr = errStr(e); }
 out.mfg = mfg;
 

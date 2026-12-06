@@ -1917,6 +1917,7 @@ class LcedaBackend:
             "%SCH%": json.dumps(sch_uuid),
             "%OUTDIR%": json.dumps(mfg_dir.as_posix()),
             "%TITLE%": json.dumps(title),
+            "%PROJNAME%": json.dumps(title.replace("_", "-")),
             "%COPPER_LAYERS%": str(int(copper_layers)),
         })
         try:

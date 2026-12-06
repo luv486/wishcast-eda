@@ -222,7 +222,7 @@ def _pcb_metrics(base_dir: Path) -> dict[str, Any]:
             out["error"] = str(exc)
     mfg = base_dir / "manufacturing"
     files = {name: ((mfg / name).stat().st_size if (mfg / name).exists() else 0)
-             for name in ("gerber.zip", "bom.xlsx", "pnp.xlsx")}
+             for name in ("gerber.zip", "bom.xlsx", "pnp.xlsx", "project.epro2")}
     out["manufacturing_files"] = files
     zip_check: dict[str, Any] = {}
     try:
@@ -238,8 +238,10 @@ def _pcb_metrics(base_dir: Path) -> dict[str, Any]:
     except Exception as exc:
         zip_check = {"error": str(exc)}
     out["gerber_zip"] = zip_check
+    # epro2 是可选产物（需客户端「下载工程」权限），缺失不影响验收通过
+    required = ("gerber.zip", "bom.xlsx", "pnp.xlsx")
     out["ok"] = (out.get("verdict") == "PASS"
-                 and all(v > 0 for v in files.values())
+                 and all(files[k] > 0 for k in required)
                  and zip_check.get("has_top_copper") is True
                  and zip_check.get("has_drill") is True)
     return out
