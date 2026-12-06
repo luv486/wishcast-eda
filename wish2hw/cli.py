@@ -308,6 +308,9 @@ def main(argv: list[str] | None = None) -> int:
             rec["pcb_routing"] = pcb.get("routing")
             rec["pcb_drc"] = pcb.get("drc")
             rec["pcb_manufacturing_dir"] = pcb.get("manufacturing_dir")
+            # 线宽分级：分类结果 + 布线后回读的真实线宽（传参不等于生效，回读才算证据）
+            rec["pcb_width_classes"] = pcb.get("widthClasses")
+            rec["pcb_width_verify"] = pcb.get("widthVerify")
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "wire_ids"):
@@ -597,6 +600,27 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {sum(1 for i in silk_items if i.get('ok'))}/{len(silk_items)}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        wc = pcb.get("widthClasses") or {}
+                        wv = pcb.get("widthVerify") or []
+                        if wc or wv:
+                            cls = " / ".join(f"{c.get('name')} {c.get('width')}mil×{c.get('count')}网"
+                                             for c in (wc.get("classes") or []))
+                            # 回读实测：电源轨最窄线宽必须 ≥15mil，信号 8~10mil
+                            rails = set(wc.get("railNets") or [])
+                            rail_w = [min(v["widths"]) for v in wv if v.get("net") in rails and v.get("widths")]
+                            sig_w = [min(v["widths"]) for v in wv
+                                     if v.get("net") not in rails and v.get("net") not in set(wc.get("gndNets") or [])
+                                     and v.get("widths")]
+                            print(f"  · 线宽分级：档位 {wc.get('profile') or '—'}"
+                                  f"（{cls or '未分类'}）"
+                                  f" · 回读实测 电源轨最窄 {min(rail_w) if rail_w else '—'}mil"
+                                  f" / 信号最窄 {min(sig_w) if sig_w else '—'}mil")
+                            att = pcb.get("widthAttempts") or []
+                            if len(att) > 1:
+                                print(f"  · 线宽阶梯：共试 {len(att)} 档 —— "
+                                      + " → ".join(f"{a.get('profile')}"
+                                                   f"{'✓' if isinstance(a.get('drc'), list) and all(not g.get('count') for g in a['drc']) else '✗'}"
+                                                   for a in att))
                         if pcb.get("note"):
                             print(f"  · {pcb['note']}")
                         print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")

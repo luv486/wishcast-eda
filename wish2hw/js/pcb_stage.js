@@ -4,7 +4,8 @@
 // 流程（全部来自 tools/pcb_probe 探针六/七发的实测结论）：
 //   createPcb → createBoard(sch, pcb) 关联建板 → openDocument → importChanges
 //   → startAutoLayout 作业轮询 → 焊盘 bbox → Polyline 板框（外扩 100mil）
-//   → autoRouting({optimization:1, cornerStyle:0})（1=布通率优先，0=45度）
+//   → startAutoRouting 作业模型（ULTRA_FAST=2 + cornerStyle:0=45度 + engineConfig 线宽分级）
+//     阻塞式 autoRouting 会忽略 engineConfig（实测线宽不生效），必须走作业模型
 //   → GND 双面覆铜：Pour.create('solid') 顶层+底层 → rebuildAllCopperRegions
 //   → 丝印标注（pcb_PrimitiveString，顶层丝印层=3，alignMode 5=中心）
 //   → DRC 复查（覆铜后必须 0 问题，否则避让失败短路）
@@ -128,26 +129,118 @@ try { nets = peelVal(await eda.pcb_Net.getAllNetsName()) || []; } catch (e) { ou
 out.nets = nets;
 const hasGnd = nets.includes('GND');
 
-// ---- 5) 自动布线（参数化：布通率优先 + 45 度拐角 + 启用层清单）----
-let routing = null;
-const t0 = Date.now();
+// ---- 4.5) 线宽分级：网络分类 + 降级阶梯（engineConfig.classes，单位 mil）----
+// 电源轨 / 信号 / 地 三类；阶梯从严格档开始，DRC 不过就推倒重布下一档。
+// 实测依据：
+//   - 阻塞式 autoRouting 会忽略 engineConfig（传了 classes 线宽仍全 10mil），必须走作业模型；
+//   - 严格档（电源颈缩 15mil）在本板 Type-C/排针焊盘间距下会触发 Clearance（SMD Pad to Track）；
+//   - 不给 GND 归类时引擎自选 5mil 颈缩，显式给 10/8 更可控。
+const GROUND_RE = /^(GND|AGND|DGND|PGND|VSS|.*_GND)$/i;
+const RAIL_RE = /^(VBUS|VCC|VDD|VIN|VOUT|V\d+(\.\d+)?|\d+V\d*|.*_PWR|.*_VCC|.*_VDD)$/i;
+const railNets = [], sigNets = [], gndNets = [];
+for (const n of nets) {
+  if (GROUND_RE.test(n)) gndNets.push(n);
+  else if (RAIL_RE.test(n)) railNets.push(n);
+  else sigNets.push(n);
+}
+const WIDTH_PROFILES = [
+  { name: 'strict',   power: 20, powerNeck: 15, signal: 10, signalNeck: 8 },
+  { name: 'standard', power: 20, powerNeck: 12, signal: 10, signalNeck: 8 },
+  { name: 'relaxed',  power: 15, powerNeck: 10, signal: 8,  signalNeck: 6 },
+];
+const buildClasses = (pf) => {
+  const cls = [];
+  if (railNets.length) cls.push({ name: 'POWER', nets: railNets, width: pf.power, neck: pf.powerNeck, priority: 10 });
+  if (sigNets.length) cls.push({ name: 'SIGNAL', nets: sigNets, width: pf.signal, neck: pf.signalNeck });
+  if (gndNets.length) cls.push({ name: 'GROUND', nets: gndNets, width: 10, neck: 8 });
+  return cls;
+};
+
+// 焊盘数：布通统计按「≥2 焊盘的网络」算，单焊盘网络（NC）本来就不该有走线
+let padCount = {};
 try {
-  const props = { optimization: 1, cornerStyle: 0 };
-  if (enabledSignal.length > 2) props.layers = enabledSignal;
-  const r = peelVal(await eda.pcb_Document.autoRouting(props));
-  routing = { success: r && r.success,
-    done: r && r.successNetsCount, total: r && r.totalNetsCount,
-    failed: r && r.failedNets, ms: r && r.duration };
-} catch (e) { out.routeErr = errStr(e); }
-out.routing = routing;
-if (!routing || !(routing.done > 0)) { out.error = '自动布线失败'; return out; }
+  const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+  for (const p of pads) {
+    let n = null;
+    try { n = p.getState_Net(); } catch (e) {}
+    if (n) padCount[n] = (padCount[n] || 0) + 1;
+  }
+} catch (e) { out.padErr = errStr(e); }
+const needNets = nets.filter(n => (padCount[n] || 0) >= 2);
+
+const drcOnce = async () => {
+  try {
+    const r = peelVal(await eda.pcb_Drc.check(false, false, true));
+    return Array.isArray(r) ? r.map(g => ({ name: g.name, count: (g.list || []).length })) : r;
+  } catch (e) { return errStr(e); }
+};
+const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
+
+// ---- 5) 自动布线（作业模型）：ULTRA_FAST(2) + 45 度 + engineConfig 线宽分级 ----
+// 提交语义：几何只在作业 completed 时提交，必须轮询到 completed 才能往下走。
+const routeOnce = async (pf) => {
+  const t0 = Date.now();
+  const classes = buildClasses(pf);
+  const props = {
+    optimization: 2,
+    cornerStyle: 0,
+    existingPrimitiveMode: 'remove',   // 重布时推倒旧走线
+    engineConfig: {
+      layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
+      classes,
+    },
+  };
+  let routing = null;
+  try {
+    const handle = await eda.pcb_Document.startAutoRouting(props);
+    const jobId = handle && handle.jobId;
+    if (!jobId) throw new Error('startAutoRouting 未返回 jobId');
+    let st = null;
+    for (let i = 0; i < 900; i++) {
+      await sleep(1000);
+      st = peelVal(await eda.pcb_Document.getAutoJobStatus(jobId)) || null;
+      const state = st && st.state;
+      if (state === 'completed' || state === 'failed' || state === 'canceled') break;
+    }
+    routing = { jobId, state: st && st.state, progress: st && st.progress,
+      err: st && st.error ? (st.error.message || st.error.code) : null,
+      ms: Date.now() - t0 };
+  } catch (e) { return { routing: null, err: errStr(e), classes }; }
+  if (!routing || routing.state !== 'completed') return { routing, err: 'routing job 未完成', classes };
+
+  // 回读验证：参数传进去不等于生效，读回真实图元才算证据
+  let routedNets = [], widthVerify = [];
+  try {
+    const lines = peelVal(await eda.pcb_PrimitiveLine.getAll()) || [];
+    const byNet = {};
+    for (const l of lines) {
+      let net = null, w = null;
+      try { net = l.getState_Net(); } catch (e) {}
+      try { w = l.getState_LineWidth(); } catch (e) {}
+      if (net == null || w == null) continue;
+      if (!byNet[net]) byNet[net] = {};
+      byNet[net][w] = (byNet[net][w] || 0) + 1;
+    }
+    routedNets = Object.keys(byNet).sort();
+    widthVerify = routedNets.map(n => ({
+      net: n, widths: Object.keys(byNet[n]).map(Number).sort((a, b) => a - b),
+      segs: Object.values(byNet[n]).reduce((a, b) => a + b, 0) }));
+  } catch (e) { out.widthVerifyErr = errStr(e); }
+
+  routing.total = needNets.length || nets.length;
+  routing.done = needNets.filter(n => routedNets.includes(n)).length;
+  routing.success = true;
+  routing.unrouted = needNets.filter(n => !routedNets.includes(n));
+  return { routing, widthVerify, classes, err: null };
+};
 
 // ---- 6) GND 覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
-// 多层（>=4 层）时加 GND 内层平面（INNER_1=15，探针八实测可布铜）；2 层保持顶+底。
-// 回滚策略：灌铜后 DRC 不清零 = 避让失败/短路风险，删掉全部覆铜重建后再查；
-// 清零则降级为"无覆铜可投板"（PASS + pour.rolled_back），仍不清零才 FAILED。
-const pour = { regions: [], pouredCount: 0, pouredLayers: [], rolled_back: false };
-if (hasGnd && rect) {
+const pourOnce = async () => {
+  const pour = { regions: [], pouredCount: 0, pouredLayers: [], rolled_back: false };
+  if (!(hasGnd && rect)) {
+    pour.skipped = !hasGnd ? 'board has no GND net' : 'no outline rect';
+    return pour;
+  }
   const [X0, Y0, X1, Y1] = rect;
   const polySrc = [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0];
   const targets = COPPER_LAYERS >= 4 ? [1, 2, 15] : [1, 2];
@@ -166,19 +259,25 @@ if (hasGnd && rect) {
       .map(p => (typeof p === 'object' ? p.layer : undefined))
       .filter(v => v !== undefined);
   } catch (e) { out.pourRebuildErr = errStr(e); }
-} else {
-  pour.skipped = !hasGnd ? 'board has no GND net' : 'no outline rect';
-}
-out.pour = pour;
+  return pour;
+};
 
-const drcOnce = async () => {
+const removePours = async () => {
   try {
-    const r = peelVal(await eda.pcb_Drc.check(false, false, true));
-    return Array.isArray(r) ? r.map(g => ({ name: g.name, count: (g.list || []).length })) : r;
-  } catch (e) { return errStr(e); }
+    const ids = peelVal(await eda.pcb_PrimitivePour.getAllPrimitiveId()) || [];
+    if (ids.length) {
+      peelVal(await eda.pcb_PrimitivePour.delete(ids));
+      await sleep(500);
+      peelVal(await eda.pcb_PrimitivePour.rebuildAllCopperRegions());
+      await sleep(500);
+    }
+    const after = peelVal(await eda.pcb_PrimitivePoured.getAll()) || [];
+    return after.length;
+  } catch (e) { out.rollbackErr = errStr(e); return -1; }
 };
 
 // ---- 7) 丝印标注：板名（60mil）+ wish2hw 标识（40mil），顶层丝印层 3 ----
+// 与布线无关，放在阶梯循环之前创建一次即可。
 const silk = { items: [] };
 if (rect) {
   const [X0, Y0, X1, Y1] = rect;
@@ -195,26 +294,40 @@ if (rect) {
 }
 out.silk = silk;
 
-// ---- 8) DRC 复查（覆铜后；不清零 → 回滚覆铜重查）----
-let drc = await drcOnce();
-const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
-if (!isClean(drc) && pour.pouredCount > 0) {
-  // 回滚：删掉全部覆铜边框（灌铜结果随之失效），重建空灌铜，再复查
-  try {
-    const ids = peelVal(await eda.pcb_PrimitivePour.getAllPrimitiveId()) || [];
-    if (ids.length) {
-      peelVal(await eda.pcb_PrimitivePour.delete(ids));
-      await sleep(500);
-      peelVal(await eda.pcb_PrimitivePour.rebuildAllCopperRegions());
-      await sleep(500);
-    }
-    const after = peelVal(await eda.pcb_PrimitivePoured.getAll()) || [];
+// ---- 8) 线宽阶梯 × 覆铜 × DRC：谁过 DRC 用谁，全部不过才 FAILED ----
+const attempts = [];
+let chosen = null;
+for (const pf of WIDTH_PROFILES) {
+  const r = await routeOnce(pf);
+  if (!r.routing || r.routing.state !== 'completed') {
+    attempts.push({ profile: pf.name, error: r.err || 'routing 未完成' });
+    continue;
+  }
+  let pour = await pourOnce();
+  let d = await drcOnce();
+  if (!isClean(d) && pour.pouredCount > 0) {
+    // 先区分「覆铜避让失败」与「走线本身违规」：删覆铜再查
+    pour.remainingPoured = await removePours();
     pour.rolled_back = true;
-    pour.remainingPoured = after.length;
-    drc = await drcOnce();
-  } catch (e) { out.rollbackErr = errStr(e); }
+    d = await drcOnce();
+  }
+  attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
+    signal: pf.signal, routed: r.routing.done + '/' + r.routing.total,
+    rolled_back: pour.rolled_back, drc: d });
+  if (isClean(d)) { chosen = { pf, r, pour, drc: d }; break; }
+  await removePours();   // 这一档过不了：清场，下一档推倒重布
 }
-out.drc = drc;
+out.widthAttempts = attempts;
+if (!chosen) {
+  out.error = '线宽阶梯全部未通过 DRC：' + JSON.stringify(attempts).slice(0, 400);
+  return out;
+}
+out.widthClasses = { profile: chosen.pf.name, railNets, sigNets, gndNets,
+  classes: chosen.r.classes.map(c => ({ name: c.name, width: c.width, neck: c.neck, count: c.nets.length })) };
+out.routing = chosen.r.routing;
+out.widthVerify = chosen.r.widthVerify;
+out.pour = chosen.pour;
+out.drc = chosen.drc;
 
 // ---- 9) 制造三件套落盘（Gerber / BOM / 贴片坐标）----
 const mfg = {};
