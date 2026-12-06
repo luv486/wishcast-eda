@@ -552,6 +552,71 @@ var WISH2HW_ROUTER = (function () {
       var items2 = resolveItems(net2);
       if (!items2.length) continue;
 
+      /* ---- 两脚信号网：优先真直连 ----
+       * 人画图的习惯：D+/D-/TXD/RXD 这类两点网直接一根导线连过去，而不是
+       * 两个独立短线各挂一个同名标签（标签满天飞的观感主要就是这么来的）。
+       * 门槛从严：只有在「逃逸点 -> 逃逸点」能找到代价 0 的正交通道
+       * （不穿元件、不压别的网络的引脚/符号锚点、不与别的网共线重叠）才直连；
+       * 找不到就退回下面的短线+标签画法，绝不强行拉线。
+       * 网络命名仍然交给标签（空名导线 + 锚点落在导线上的同名标签，
+       * probe_label2 实测语义），锚点选在导线内部顶点/段中点，不贴引脚。 */
+      if (items2.length === 2) {
+        var paD = items2[0], pbD = items2[1];
+        var ctxD = { boxes: boxes, taken: taken, net: net2.net, obstacles: obstacles };
+        var linkAB = linkTo(paD.esc, pbD.pin, pbD.dir, ctxD);
+        var linkBA = linkTo(pbD.esc, paD.pin, paD.dir, ctxD);
+        var pickD = null, headD = null;
+        if (linkAB && linkAB.cost === 0) { pickD = linkAB.pts; headD = paD; }
+        else if (linkBA && linkBA.cost === 0) { pickD = linkBA.pts; headD = pbD; }
+        if (pickD) {
+          var tailD = headD === paD ? pbD : paD;
+          var rawD = [[headD.pin.x, headD.pin.y], [headD.esc[0], headD.esc[1]]]
+            .concat(pickD);   // pickD 从 headD.esc 连到 tailD.pin
+          var ptsD = [rawD[0]];
+          for (var dqi = 1; dqi < rawD.length; dqi++) {
+            var dqp = ptsD[ptsD.length - 1];
+            if (rawD[dqi][0] === dqp[0] && rawD[dqi][1] === dqp[1]) continue;
+            ptsD.push(rawD[dqi]);
+          }
+          // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）
+          var anchorD = null;
+          var lwD = 14 + 7 * String(net2.net || '').length;
+          var candD = [];
+          for (var cvi = 1; cvi < ptsD.length - 1; cvi++) candD.push(ptsD[cvi]);
+          for (var csi = 0; csi + 1 < ptsD.length; csi++) {
+            candD.push([snap((ptsD[csi][0] + ptsD[csi + 1][0]) / 2),
+                        snap((ptsD[csi][1] + ptsD[csi + 1][1]) / 2)]);
+          }
+          for (var ai2 = 0; ai2 < candD.length; ai2++) {
+            var axD = candD[ai2][0], ayD = candD[ai2][1];
+            var onWire = false;
+            for (var wvi = 0; wvi + 1 < ptsD.length; wvi++) {
+              var sA = ptsD[wvi], sB = ptsD[wvi + 1];
+              if (sA[1] === sB[1] && ayD === sA[1]
+                  && axD >= Math.min(sA[0], sB[0]) && axD <= Math.max(sA[0], sB[0])) { onWire = true; break; }
+              if (sA[0] === sB[0] && axD === sA[0]
+                  && ayD >= Math.min(sA[1], sB[1]) && ayD <= Math.max(sA[1], sB[1])) { onWire = true; break; }
+            }
+            if (!onWire) continue;
+            if (!pointFree(axD, ayD, net2.net, [1, 0], lwD)) continue;
+            anchorD = [axD, ayD];
+            break;
+          }
+          if (anchorD) {
+            for (var sdi = 0; sdi + 1 < ptsD.length; sdi++) {
+              taken.push({ net: net2.net, a: ptsD[sdi], b: ptsD[sdi + 1] });
+            }
+            labelPts.push(anchorD);
+            stats.routed++;
+            stats.points += ptsD.length;
+            stats.directWired = (stats.directWired || 0) + 1;
+            routes.push({ net: net2.net, points: ptsD, pinCount: 2,
+                          kind: 'direct', bare: true, label: anchorD });
+            continue;   // 本网络完成，不走下面的短线+标签
+          }
+        }
+      }
+
       // 同一条边上、同网的相邻引脚先串成一条短线（和电源网络同一套分组规则），
       // 这样一排相同网络的引脚只出一个标签，不会挤一排标签。
       var groups2 = {};

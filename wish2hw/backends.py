@@ -579,24 +579,35 @@ try {
     out.steps.push('inferRules');
   }
 
-  // === 阶段 2：按真实尺寸装箱 ===
-  // 行内水平排布、同一行元件的外框垂直居中对齐、行高取该行最高者。
-  // 上下各留 150 单位：原理图 Y 轴方向在 API 层是黑盒，两侧都留边就不怕算反。
+  // === 阶段 2：按真实尺寸装箱（功能分组版） ===
+  // 观感优化（2026-12-06）：元件先按功能组聚拢（0 输入接口+CC 下拉 -> 1 主芯片及周边
+  // -> 2 去耦稳压 -> 3 输出连接器），组内紧凑、组间留白，整块内容在图纸可用区内居中。
+  // 电气不变：摆位只影响观感，连线仍由 router.js 按引脚实测坐标生成，网表照旧。
   const PG = CFG.page || { w: 1169, h: 826 };
   const MARGIN_X = 70, MARGIN_TOP = 150, MARGIN_BOTTOM = 150;
   // GAP_X 是元件"含引脚外框"之间的净空：要同时放得下引脚的引出短线和网络标签文字
   // （标签文字约 7px/字，压在引脚上会看不清），70 太挤，实测有 4 处只能把标签贴到引脚上。
   const GAP_X = 110, GAP_Y = 60;
+  const GROUP_GAP = 170;          // 功能组之间的额外空白，让分组一眼可见
   const snapG = CFG.grid || 5;
   const snapTo = (v, g) => Math.round(v / g) * g;
-  let curX = MARGIN_X, rowTop = MARGIN_TOP, rowH = 0;
-  const layoutWarn = [];
+  const grpOf = (d) => (d.grp === undefined ? 1 : (Number(d.grp) || 0));
+  // 相邻同组号归并成组；组内保持 BOM 顺序（本身就是信号流向）
+  const groupsL = [];
   for (const it of pending) {
-    if (curX + it.w > PG.w - MARGIN_X && curX > MARGIN_X) {
-      curX = MARGIN_X;
-      rowTop += rowH + GAP_Y;
-      rowH = 0;
+    const g = grpOf(it.d);
+    if (!groupsL.length || groupsL[groupsL.length - 1].grp !== g) {
+      groupsL.push({ grp: g, items: [it] });
+    } else {
+      groupsL[groupsL.length - 1].items.push(it);
     }
+  }
+  const groupW = (garr) => garr.items.reduce((s, it) => s + it.w, 0)
+    + GAP_X * Math.max(0, garr.items.length - 1);
+  let curX = MARGIN_X, rowTop = MARGIN_TOP, rowH = 0;
+  let maxRight = MARGIN_X;
+  const layoutWarn = [];
+  const placeAt = (it) => {
     // 外框垂直居中于行，元件原点 = 外框左边界 - minX
     const boxCy = rowTop + Math.max(rowH, it.h) / 2;
     const originX = snapTo(curX - it.minX, snapG);
@@ -609,14 +620,60 @@ try {
     };
     curX += it.w + GAP_X;
     rowH = Math.max(rowH, it.h);
+    if (it.box.x2 > maxRight) maxRight = it.box.x2;
     if (it.box.x1 < 0 || it.box.x2 > PG.w) layoutWarn.push(it.d.ref + ' 横向超出图纸');
     if (it.box.y1 < 0 || it.box.y2 > PG.h) layoutWarn.push(it.d.ref + ' 纵向超出图纸');
+  };
+  for (const garr of groupsL) {
+    const gw = groupW(garr);
+    const availW = PG.w - 2 * MARGIN_X;
+    if (gw > availW) {
+      // 整组装不下一行（超大组，如 STM32+OLED）：组内退回逐元件装箱
+      for (const it of garr.items) {
+        if (curX + it.w > PG.w - MARGIN_X && curX > MARGIN_X) {
+          curX = MARGIN_X;
+          rowTop += rowH + GAP_Y;
+          rowH = 0;
+        }
+        placeAt(it);
+      }
+      continue;
+    }
+    if (curX > MARGIN_X) {
+      if (curX + GROUP_GAP + gw > PG.w - MARGIN_X) {
+        // 本行装不下整组：整组换行，不拆散
+        curX = MARGIN_X;
+        rowTop += rowH + GAP_Y;
+        rowH = 0;
+      } else {
+        curX += GROUP_GAP;
+      }
+    }
+    for (const it of garr.items) placeAt(it);
+  }
+  // 内容整体居中：横向平移到可用区中间，纵向在上下留白之间居中。
+  // 原理图 Y 轴方向在 API 层是黑盒，但上下留白对称，带内居中在两个方向下观感一致。
+  const usedW = maxRight - MARGIN_X;
+  const usedH = (rowTop + rowH) - MARGIN_TOP;
+  const dx = snapTo(Math.max(0, (PG.w - 2 * MARGIN_X - usedW) / 2), snapG);
+  const dy = snapTo(Math.max(0, (PG.h - MARGIN_TOP - MARGIN_BOTTOM - usedH) / 2), snapG);
+  if (dx || dy) {
+    for (const it of pending) {
+      it.x += dx;
+      it.y += dy;
+      it.box = {
+        x1: it.box.x1 + dx, y1: it.box.y1 + dy,
+        x2: it.box.x2 + dx, y2: it.box.y2 + dy,
+      };
+    }
   }
   const usedBottom = rowTop + rowH;
   out.layout = {
-    items: pending.map((p) => ({ ref: p.d.ref, w: Math.round(p.w), h: Math.round(p.h),
+    items: pending.map((p) => ({ ref: p.d.ref, grp: grpOf(p.d), w: Math.round(p.w), h: Math.round(p.h),
                                   x: p.x, y: p.y, box: p.box, geo: p.hasGeo })),
+    groups: groupsL.map((g) => ({ grp: g.grp, refs: g.items.map((q) => q.d.ref) })),
     rowsBottom: usedBottom,
+    centered: { dx: dx, dy: dy },
     page: PG,
     warn: layoutWarn,
   };
@@ -825,6 +882,7 @@ try {
             points: plan.stats.points, offGridPins: plan.stats.offGridPins,
             blockedSegs: plan.stats.blockedSegs,
             flagNets: plan.stats.flagNets, flags: plan.stats.flags,
+            directWired: plan.stats.directWired || 0,
             flagWarns: plan.stats.flagWarns,
             skipped: plan.skipped.slice(0, 24),
           };
@@ -1265,6 +1323,27 @@ class LcedaBackend:
         return envelope.get("value") or {}
 
     # ---- 生成 ------------------------------------------------------------
+    @staticmethod
+    def _dev_group(item: dict[str, Any]) -> int:
+        """原理图功能分组序号（只影响摆位观感，不参与电气）。
+
+        0=输入接口组（Type-C 等供电/信号入口 + CC 下拉）
+        1=主芯片组（IC 及其周边定时/限流阻容、功率电感、二极管、LED）
+        2=去耦稳压组（reason 带「去耦/稳压」的电容）
+        3=输出组（排针、电池座等对外连接器）
+        同组内保持 BOM 声明顺序（本身就是信号流向）。
+        """
+        ref = str(item.get("ref") or "").upper()
+        kind = str(item.get("kind") or "")
+        reason = str(item.get("reason") or "") + str(item.get("purpose") or "")
+        if kind == "connector":
+            return 0 if ref == "J1" else 3
+        if ref.startswith("R_CC"):
+            return 0
+        if kind == "capacitor" and ("去耦" in reason or "稳压" in reason):
+            return 2
+        return 1
+
     @staticmethod
     def _search_key(item: dict[str, Any]) -> str:
         """把 BOM 行映射成元件库搜索关键词。
@@ -1720,6 +1799,8 @@ class LcedaBackend:
                 "pin": b.get("lcsc_pn"),
                 "value": b.get("value"),
                 "minV": b.get("min_v"),
+                # 原理图功能分组（摆位观感）：0 输入接口 / 1 主芯片周边 / 2 去耦 / 3 输出
+                "grp": self._dev_group(b),
             }
             for b in bom
         ]

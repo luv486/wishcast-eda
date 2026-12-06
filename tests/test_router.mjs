@@ -211,31 +211,69 @@ for (let i = 0; i < segs.length; i++) {
 console.log(`跨网络共线重叠：${overlap} 处`);
 check(overlap === 0, '不应存在跨网络共线重叠');
 
-// ---- 7. 信号网络：一律"短线 + 同名标签"，不画引脚到引脚的长线 ----
-// 起因：长线会互相压线并被 EDA 并组，整板网络名串成一个（实测 26 个引脚 20 个变成 COMP）。
-// 标签即连通（probe_label2 验证）：两条互不相接的线挂同名标签后 net 都变成那个名字。
+// ---- 7. 信号网络：两脚网优先真直连（kind='direct'），其余短线+同名标签（kind='tag'）----
+// 直连是人画图的习惯（D+/D-/TXD 这类两点网一根导线连过去，不再两短线各挂一标签）；
+// 前提是"逃逸点 -> 逃逸点"存在代价 0 的正交通道（不穿元件、不压引脚/符号、不共线重叠）。
+// 标签即连通（probe_label2 验证）：直连网的命名仍由锚点落在导线上的同名标签完成。
 const labelOf = (r) => r.label;
+const segHasPoint = (r, xy) => {
+  for (let i = 0; i + 1 < r.points.length; i++) {
+    const [x1, y1] = r.points[i], [x2, y2] = r.points[i + 1];
+    if (x1 === x2 && xy[0] === x1 && xy[1] >= Math.min(y1, y2) && xy[1] <= Math.max(y1, y2)) return true;
+    if (y1 === y2 && xy[1] === y1 && xy[0] >= Math.min(x1, x2) && xy[0] <= Math.max(x1, x2)) return true;
+  }
+  return false;
+};
 for (const n of nets) {
   if (isFlagNet(n.net)) continue;
   const rs = res.routes.filter((r) => r.net === n.net);
   check(rs.length >= 1, `[${n.net}] 信号网一条短线都没有`);
+  const twoPin = n.pins.length === 2;
   for (const r of rs) {
-    check(r.kind === 'tag', `[${n.net}] 信号线 kind=${r.kind}（应为 tag）`);
-    check(r.points.length <= 3, `[${n.net}] 信号线有 ${r.points.length} 个顶点（短线应 ≤3）`);
-    const lab = labelOf(r);
-    // 标签可以因"周边无空位"缺失，但只要有，就必须落在网格上并与线端重合
-    if (Array.isArray(lab)) {
-      const last = r.points[r.points.length - 1];
-      check(lab[0] === last[0] && lab[1] === last[1], `[${n.net}] 标签锚点应与线端重合`);
-      check(Math.abs(lab[0] - Math.round(lab[0] / GRID) * GRID) < 1e-9 &&
-            Math.abs(lab[1] - Math.round(lab[1] / GRID) * GRID) < 1e-9, `[${n.net}] 标签锚点不在网格上`);
-      // 锚点压到别的网络的引脚 = 直接把两个网络接一起
-      for (const other of nets) {
-        if (other.net === n.net) continue;
-        for (const w of other.pins) {
-          const xy = pinIndex[`${w.ref}.${w.pinNumber}`];
-          check(!(xy[0] === lab[0] && xy[1] === lab[1]),
-            `[${n.net}] 标签锚点落在别的网络 [${other.net}] 引脚 ${w.ref}.${w.pinNumber} 上`);
+    if (r.kind === 'direct') {
+      // 直连契约：只属于两脚网、单条折线、端点精确等于两个引脚、标签锚点在导线内部
+      check(twoPin, `[${n.net}] 非两脚网络出现 kind=direct`);
+      check(rs.length === 1, `[${n.net}] 直连网络应只有 1 条折线，实际 ${rs.length}`);
+      if (twoPin) {
+        const xyA = pinIndex[`${n.pins[0].ref}.${n.pins[0].pinNumber}`];
+        const xyB = pinIndex[`${n.pins[1].ref}.${n.pins[1].pinNumber}`];
+        const ends = [r.points[0], r.points[r.points.length - 1]];
+        const hasA = ends.some(([x, y]) => x === xyA[0] && y === xyA[1]);
+        const hasB = ends.some(([x, y]) => x === xyB[0] && y === xyB[1]);
+        check(hasA && hasB, `[${n.net}] 直连折线端点必须精确等于两个引脚坐标`);
+      }
+      if (Array.isArray(r.label)) {
+        check(segHasPoint(r, r.label), `[${n.net}] 直连标签锚点 (${r.label}) 不在导线上`);
+        const ends = [r.points[0], r.points[r.points.length - 1]];
+        const atPin = ends.some(([x, y]) => x === r.label[0] && y === r.label[1]);
+        check(!atPin, `[${n.net}] 直连标签锚点不应贴在引脚上（实测会静默失败）`);
+        for (const other of nets) {
+          if (other.net === n.net) continue;
+          for (const w of other.pins) {
+            const xy = pinIndex[`${w.ref}.${w.pinNumber}`];
+            check(!(xy[0] === r.label[0] && xy[1] === r.label[1]),
+              `[${n.net}] 标签锚点落在别的网络 [${other.net}] 引脚 ${w.ref}.${w.pinNumber} 上`);
+          }
+        }
+      }
+    } else {
+      check(r.kind === 'tag', `[${n.net}] 信号线 kind=${r.kind}（应为 tag 或 direct）`);
+      check(r.points.length <= 3, `[${n.net}] tag 短线有 ${r.points.length} 个顶点（应 ≤3）`);
+      const lab = labelOf(r);
+      // 标签可以因"周边无空位"缺失，但只要有，就必须落在网格上并与线端重合
+      if (Array.isArray(lab)) {
+        const last = r.points[r.points.length - 1];
+        check(lab[0] === last[0] && lab[1] === last[1], `[${n.net}] 标签锚点应与线端重合`);
+        check(Math.abs(lab[0] - Math.round(lab[0] / GRID) * GRID) < 1e-9 &&
+              Math.abs(lab[1] - Math.round(lab[1] / GRID) * GRID) < 1e-9, `[${n.net}] 标签锚点不在网格上`);
+        // 锚点压到别的网络的引脚 = 直接把两个网络接一起
+        for (const other of nets) {
+          if (other.net === n.net) continue;
+          for (const w of other.pins) {
+            const xy = pinIndex[`${w.ref}.${w.pinNumber}`];
+            check(!(xy[0] === lab[0] && xy[1] === lab[1]),
+              `[${n.net}] 标签锚点落在别的网络 [${other.net}] 引脚 ${w.ref}.${w.pinNumber} 上`);
+          }
         }
       }
     }
