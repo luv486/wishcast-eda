@@ -309,8 +309,8 @@ python -m wish2hw --verify-lcsc
 
 ## 已知限制
 
-- 解析器为规则实现，覆盖常见电源/定时/传感器场景；未覆盖的表述会进入 `unknown_terms`，不臆造。
-- 目前只做"直流电源 + 定时 + 数字外设"类板卡，不含射频、电机驱动、高压隔离。
+- 解析器为规则实现，覆盖常见电源/定时/传感器场景；未覆盖的表述会进入 `unknown_terms`（真实实现，贪心最长匹配覆盖，3 个标准案例零误报），不臆造。`--preflight` 据此判断能力边界。
+- 目前只做"直流电源 + 定时 + 数字外设"类板卡，**不含**射频/无线、高速差分信号（USB、以太网、RS485）、电机与恒流驱动、音频、模数/数模转换、多接口扩展坞。遇到这类需求会明确报 `unsupported` 或 `partial` 并说清做不了什么，**不做残板**。
 - **工程、原理图、元件均为 EDA 真实对象**：15/15 元件按立创编号精确取件，EDA 侧可导出真实 BOM。
 - **自动接线是自研网格对齐布线器**（`wish2hw/router.js`），不是 EDA 的 `autoRouting`。原因：`autoRouting` 自选通道坐标（实测 `105.83` / `286.36` / `280.61` 恰好是两排引脚的中点），5 的倍数取中点必然产生 2.5 偏移，每条走线的端点都落在网格外，DRC 报 `NETOBJECTONGRID`。既然算通道是它自己的事，就不让它算：读回引脚绝对坐标 → 自己生成短线写回 → 自己命名网络。
   - 画法不是"引脚到引脚连线"，而是**人手绘原理图的两件套**：电源网络用**网络符号**（GND/VIN/VOUT，符号落在线端），信号网络用**短线 + 同名标签**（SW/FB/BST/COMP…）。上一版把每个网络连成跨板折线，结果 5 条线在同一个 y 通道互相压线，被 EDA 并成一个 WIRE 组、整板 26 个脚有 20 个被改成 `COMP`。
@@ -339,15 +339,77 @@ python -m wish2hw --verify-lcsc
 - 成本为小批量估算，不含 PCB 与 SMT 加工费。
 
 
+## 需求预检（前端对接契约）
+
+生成之前先问一句"这个需求做不做得了"。`--preflight` 是纯确定性的，零 EDA
+依赖、毫秒级返回，前端拿它决定**弹不弹窗、弹什么**：
+
+```bash
+python -m wish2hw --preflight "生成usb拓展坞的电路图"
+python -m wish2hw --preflight "12V转3.3V" --json
+```
+
+结论分四类，不是"成功/失败"两分：
+
+| verdict | 含义 | 前端该做什么 |
+|---|---|---|
+| `ready` | 需求规范且能力覆盖 | 直接跑，不打扰用户 |
+| `needs_align` | 缺参数，补齐后能做 | 弹窗请 AI/用户补齐 |
+| `partial` | 一部分能做、一部分做不了 | 弹窗，并说清边界 |
+| `unsupported` | 补齐也做不了 | 明确拒绝，别让用户白等 |
+
+**为什么要分 `partial`**：AI 能把"USB拓展坞"对齐成规范需求，但工具里没有
+HUB 芯片选型、没有差分线布线、没有 ESD 保护规则——**对齐之后照样出残板**。
+弹窗若只做对齐不做能力告知，用户会认为"AI 都对齐了还失败"，信任直接崩塌。
+所以能做多少、做不了什么，都必须如实说出来。
+
+输出字段：`parsed`（解析结果）、`gaps`（缺什么参数）、`unsupported`（超能力项）、
+`capability`（能做/不能做）、`ai_prompt`（给外部大模型的对齐提示词）、
+`native_hint`（不接入 AI 时该怎么改需求）。
+
+配套的 `unknown_terms` 是真实实现的：需求里词表外的片段会被如实报出来
+（"做个USB hub" → `['USB', 'hub']`），3 个标准案例零误报。
+
+## 一键验收
+
+全链路验收原本要手工串 6+ 条命令，换人或换模型极易漏步骤。现在一条命令跑完：
+
+```bash
+python -m wish2hw.accept --level quick --out D:/ai_work/accept   # L0+L1，不碰 EDA
+python -m wish2hw.accept --level full  --out D:/ai_work/accept   # 加真机 L2+L3
+```
+
+| 层 | 内容 | 耗时量级 | 何时跑 |
+|---|---|---|---|
+| L0 | 全部本地单测（3+27+30+20+8+14+router+rules+facts） | 秒级 | 每次提交前 |
+| L1 | `--verify-lcsc` 编号真机回查 + mock E2E | 分钟级 | 每次提交前 |
+| L2 | 真机基线 → 增量改版 → 重开自愈（**共用同一工程**） | 分钟级 | 发版前 |
+| L3 | 真机关键指标回读 + 残余风险清单 | 分钟级 | 发版前 |
+
+设计约束：**失败即停**（任一层失败就不往下跑）、**现场不自动删**（失败时保留
+目录便于复现）、**产物一律在 D 盘**、**真机每轮只新建 1 个工程**（脚本 API 删不掉
+工程，就不假装能删，改为输出待清理清单）。
+
+输出 `acceptance_report.json` + `acceptance_report.md`，两份报告口径有自检。
+最近一次 full 实测（2026-12-06）：15 项全 PASS，基线 10/10 元件、引脚复核
+**26/26**、DRC 0 fatal 0 error；增量改版只改 `R_FB2`、只动 `FB` 网络；
+重开复核 26/26。
+
 ## 目录结构
 
 ```
-wish2hw/          # 主包：parser/spec/design/lcsc/bomfile/revise/facts/router.js/rules_infer.js/verify/backends/cli
+wish2hw/          # 主包：parser/spec/design/lcsc/bomfile/revise/facts/preflight/accept/router.js/rules_infer.js/verify/backends/cli
   router.js       # 自研网格对齐布线器（纯函数，EDA 模板内联 + node 单测共用）
   rules_infer.js  # 规则推断层 + facts() 事实导出（纯函数，逐脚归类/AI 提议提示）
+  js/             # 外置的 EDA 侧 JS 模板（可静态语法体检，见 tests/check_js_syntax.mjs）
+    repair.js         # 复核 + 自愈（生成链路与"修已有工程"共用同一份实现）
+    repair_only.js    # "修已有工程"链路模板
+    revise_step0.js   # 增量改版：只替换变化元件
   bomfile.py      # 外部 BOM 覆盖：按位号换料（patch）/ 整份替换（replace），编号锁定
   revise.py       # 增量改版：需求差分 + 锁定约束 + 非公共网络子图闭包
   facts.py        # 器件事实导出器：按型号/编号取件取几何，输出结构化事实 JSON
+  preflight.py    # 需求预检：缺口 / 能力边界 / 对齐提示词（前端弹窗的数据契约）
+  accept.py       # 一键验收入口：四层验收，输出自描述报告
 tests/cases/      # 3 个案例定义（JSON，run_cases.py 只扫这里）
 tests/bom_tps54302.json      # 换料示例（TPS54302，不放在 cases/，避免被案例扫描误读）
 tests/bom_tps563201.json     # 换料示例（TPS563201，自举脚名 VBST 的全新器件）
@@ -355,6 +417,9 @@ tests/run_cases.py
 tests/test_bomfile.py        # 外部 BOM 单测（python，不启动 EDA）
 tests/test_revise.py         # 增量改版单测（python，不启动 EDA）
 tests/test_lcsc_cap.py       # 高压电容编号与耐压降额单测（python，不启动 EDA）
+tests/test_parser_unknown.py # unknown_terms 单测（python，不启动 EDA）
+tests/test_preflight.py      # 预检契约单测（python，不启动 EDA）
+tests/check_js_syntax.mjs    # EDA 侧 JS 模板语法体检（node，不启动 EDA）
 tests/test_router.mjs        # 布线器几何单测（node，不启动 EDA）
 tests/test_rules_infer.mjs   # 规则推断单测（node，喂真实引脚名，不启动 EDA）
 tests/test_facts.mjs         # 事实导出单测（node，逐脚归类/提议提示，不启动 EDA）
