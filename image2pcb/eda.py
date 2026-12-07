@@ -31,7 +31,7 @@ if os.path.isdir(_DEPS) and _DEPS not in sys.path:
     sys.path.insert(0, _DEPS)
 
 from .preprocess import PreprocessResult  # noqa: E402
-from .verify import verify_gerber, verify_to_text  # noqa: E402
+from .verify import verify_gerber, verify_to_text, write_verify  # noqa: E402
 
 MM_TO_MIL = 39.3700787
 BOARD_ORIGIN_MIL = 1000.0   # 板子左下角放在画布 (1000,1000) mil，避开原点
@@ -215,9 +215,11 @@ def write_order_notes(result: PreprocessResult, out_dir: str | Path, report: dic
         "板厚：1.0 mm（挂件常用；要更硬挺选 1.2 mm）。铜厚：1 oz。",
     ]
     if holes:
-        d = holes[0].get("d", 0)
+        # 注意：report 里的 holes 是 mil，清单要用板内几何的 mm 值
+        mm_holes = (result.board or {}).get("hole_positions") or []
+        d = mm_holes[0]["d"] if mm_holes else 0
         lines.append(f"挂孔：{len(holes)} 个 Ø{d:.2f} mm 非金属化孔（NPTH，"
-                     f"见 Drill_NPTH_Through.DRL），孔心距板边 ≥ 0.8 mm。")
+                     f"见 Drill_NPTH_Through.DRL）。")
     else:
         lines.append("挂孔：无（--no-hanger）。")
     lines += [
@@ -343,6 +345,7 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
         "origin_mm": round(bx / MM_TO_MIL, 3),
     }
     vrep = verify_gerber(out / "gerber.zip", expect)
+    write_verify(out, vrep)
     report["verify"] = vrep
     (out / "eda_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
