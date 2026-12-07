@@ -58,8 +58,40 @@ def test_contour_area():
     print("PASS contour area")
 
 
+def test_keyhole_holes():
+    """细线边框/字母 O 这类环形必须保留孔洞，否则会被填成实心大块。"""
+    from image2pcb.vectorize import build_shapes, shoelace, to_keyhole
+    img = Image.new("L", (300, 300), 0)
+    d = ImageDraw.Draw(img)
+    d.rectangle((40, 40, 260, 260), fill=255)
+    d.rectangle((120, 120, 180, 180), fill=0)      # 孔
+    shapes = build_shapes(img, simplify_tol=0.5, min_area=3)
+    assert len(shapes) == 1, f"应识别 1 个形状，实测 {len(shapes)}"
+    s = shapes[0]
+    assert shoelace(s["outer"]) > 0, "外圈必须归一化为 CCW（正面积）"
+    assert len(s["holes"]) == 1, f"应识别 1 个孔洞，实测 {len(s['holes'])}"
+    assert shoelace(s["holes"][0]) < 0, "孔洞必须反向（CW，负面积），才能挖空"
+    kh = to_keyhole(s)
+    assert kh[0] == kh[-1], "keyhole 路径必须闭合（首尾同点）"
+    assert len(kh) > len(s["outer"]), "keyhole 应包含缝+孔洞点，比外圈更长"
+
+    # 真正跑一遍预处理，确认 keyholes.json 里带孔洞
+    src = TMP / "ring.png"
+    img_rgb = Image.new("RGB", (300, 300), "black")
+    dr = ImageDraw.Draw(img_rgb)
+    dr.rectangle((40, 40, 260, 260), fill=(220, 180, 20))
+    dr.rectangle((120, 120, 180, 180), fill=(0, 0, 0))
+    img_rgb.save(src)
+    spec = PreprocessSpec(source=str(src), width_mm=30, color_mode="hue")
+    r = preprocess(spec, TMP / "ring_out")
+    assert r.contours == 1
+    assert r.spec.get("hole_count") == 1, r.spec.get("hole_count")
+    print("PASS keyhole holes")
+
+
 if __name__ == "__main__":
     test_shape_and_determinism()
     test_hue_detection()
     test_contour_area()
+    test_keyhole_holes()
     print("ALL PASS")

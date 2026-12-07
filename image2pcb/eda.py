@@ -27,6 +27,7 @@ if os.path.isdir(_DEPS) and _DEPS not in sys.path:
     sys.path.insert(0, _DEPS)
 
 from .preprocess import PreprocessResult  # noqa: E402
+from .vectorize import shoelace as _shoelace  # noqa: E402
 
 
 # EDA 侧 JS 模板：%CONFIG% 由 Python 注入；占位符残留即报错（沿用主体铁律）。
@@ -61,43 +62,39 @@ try {
   if(tab)await eda.dmt_EditorControl.waitForDocumentReady(tab);
   log('tab',tab);
 
-  // 露铜复杂多边形：由 preprocess 的轮廓点串构造
-  const polys=CFG.polys;
-  const cps=[];
-  for(const ring of polys){
-    if(!ring||ring.length<8)continue;
-    try{cps.push(eda.pcb_MathPolygon.createComplexPolygon(ring));}catch(e){}
-  }
-  log('polys_built',cps.length);
-  if(!cps.length){out.error='no valid polygons';return out;}
-
-  // 沉金露铜：每个轮廓同时落 Top 铜层(1) + Top 阻焊层(5)
-  let copper=0,mask=0;
+  // 露铜填充：每个轮廓一个实心填充（pcb_PrimitiveFill，绝对坐标、无缩放）。
+  // 沉金露铜 = 同一多边形同时落 Top 铜层(1) + Top 阻焊层(5)。
+  const fillsSrc=CFG.fills;
+  let copper=0,mask=0,skip=0;
   const ids=[];
-  for(const cp of cps){
-    let aerr=null,berr=null,a=null,b=null;
-    try{a=await eda.pcb_PrimitiveImage.create(CFG.x,CFG.y,cp,1,CFG.w,CFG.h,0,false,false);}catch(e){aerr=String(e&&e.message||e).slice(0,200);}
-    if(a){copper++;ids.push({layer:1,id:a.getState_PrimitiveId?a.getState_PrimitiveId():null});}
-    try{b=await eda.pcb_PrimitiveImage.create(CFG.x,CFG.y,cp,5,CFG.w,CFG.h,0,false,false);}catch(e){berr=String(e&&e.message||e).slice(0,200);}
-    if(b){mask++;ids.push({layer:5,id:b.getState_PrimitiveId?b.getState_PrimitiveId():null});}
-    if((aerr||berr)&&ids.length<4)log('img_err_'+ids.length,{a:aerr,b:berr});
+  for(const src of fillsSrc){
+    let poly=null;
+    try{poly=eda.pcb_MathPolygon.createPolygon(src);}catch(e){skip++;continue;}
+    if(!poly){skip++;continue;}
+    try{
+      const a=await eda.pcb_PrimitiveFill.create(1,poly,'',0,0,false);
+      if(a){copper++;ids.push({layer:1,id:a.getState_PrimitiveId?a.getState_PrimitiveId():null});}
+    }catch(e){if(!out.fill_err)out.fill_err=String(e&&e.message||e).slice(0,200);}
+    try{
+      const b=await eda.pcb_PrimitiveFill.create(5,poly,'',0,0,false);
+      if(b){mask++;ids.push({layer:5,id:b.getState_PrimitiveId?b.getState_PrimitiveId():null});}
+    }catch(e){}
   }
-  out.images={copper,mask};
-  log('images',out.images);
+  out.images={copper,mask,subpolys:fillsSrc.length,skip};
+  log('fills',out.images);
+  if(out.fill_err)log('fill_err',out.fill_err);
+  if(!copper){out.error='no fill created';return out;}
   out.imageIds=ids.slice(0,20);
 
   // 板框：Polyline（实测 PrimitiveLine 在非铜层崩溃）
-  //   rect    = 矩形（图片 bbox）
-  //   contour = 异形（最大轮廓外接多边形，适合人物/物品剪影）
+  //   rect    = 矩形（整图尺寸）
+  //   contour = 异形（最大轮廓，outlinePoly 已是绝对坐标）
   try{
     let poly;
     if(CFG.outline==='contour' && CFG.outlinePoly && CFG.outlinePoly.length>=8){
-      const op=CFG.outlinePoly.slice();
-      // 轮廓是相对图片原点的局部坐标，平移到板子放置位置
-      for(let i=0;i<op.length;i++){if(typeof op[i]==='number')op[i]+= (i%2===0?CFG.x:CFG.y);}
-      poly=eda.pcb_MathPolygon.createComplexPolygon(op);
+      poly=eda.pcb_MathPolygon.createPolygon(CFG.outlinePoly.slice());
     }else{
-      const X0=CFG.x,Y0=CFG.y,X1=CFG.x+CFG.w,Y1=CFG.y+CFG.h;
+      const X0=CFG.boardX,Y0=CFG.boardY,X1=CFG.boardX+CFG.boardW,Y1=CFG.boardY+CFG.boardH;
       poly=eda.pcb_MathPolygon.createPolygon([X0,Y0,'L',X1,Y0,X1,Y1,X0,Y1,X0,Y0]);
     }
     const d=peel(await eda.pcb_PrimitivePolyline.create('',11,poly,0.2,false));
@@ -217,52 +214,75 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
     if not ok:
         raise BackendError(msg)
 
-    # 读 SVG 里的 polygon points（preprocess 已按 mm 输出）
-    svg = Path(result.files["svg"]).read_text(encoding="utf-8")
-    import re
-    rings = []
-    for m in re.finditer(r'points="([^"]+)"', svg):
-        coords = [float(v) for v in m.group(1).replace(",", " ").split()]
-        if len(coords) < 6:
-            continue
-        pts = list(zip(coords[0::2], coords[1::2]))
-        rings.append(pts)
-    # 大图限流：保留全部轮廓（文字/点阵/细线是挂件辨识度所在，不能丢）。
-    # 单个轮廓内部仍限 150 点防止 createComplexPolygon 超长；总数设高安全上限。
-    rings = sorted(rings, key=lambda r: len(r), reverse=True)[:2000]
+    # 读孔洞感知的 keyhole 点串（mm，已含孔洞）
+    kh_path = Path(result.files["keyholes"])
+    kh_data = json.loads(kh_path.read_text(encoding="utf-8"))
+    keyholes_mm = kh_data.get("shapes", [])
+    if not keyholes_mm:
+        raise BackendError("没有可用 keyhole 轮廓（图片分色为空）")
 
-    # EDA 画布单位是 mil（1mm≈39.37mil）；轮廓 SVG 是 mm，需换算
+    # EDA 画布单位是 mil（1mm≈39.37mil）；keyhole 是 mm + 像素坐标系
     MM_TO_MIL = 39.3700787
-    rings = [[(round(x * MM_TO_MIL, 3), round(y * MM_TO_MIL, 3)) for x, y in ring]
-             for ring in rings]
+    board_x, board_y = 1000.0, 1000.0
+    board_w = round(result.width_mm * MM_TO_MIL, 3)
+    board_h = round(result.height_mm * MM_TO_MIL, 3)
+
+    # 每个 keyhole 一条填充（绝对坐标，keyhole 自带孔洞挖空）。
+    # 坐标转换两件事：
+    #   1) mm -> mil
+    #   2) Y 翻转：图像像素 Y 向下、PCB 画布 Y 向上，不翻会上下颠倒/镜像
+    fills = []
+    for kh in keyholes_mm:
+        flat = []
+        for px, py in kh[:1200]:
+            flat.append(round(board_x + px * MM_TO_MIL, 3))
+            flat.append(round(board_y + (result.height_mm - py) * MM_TO_MIL, 3))
+        if len(flat) < 6:
+            continue
+        fills.append([flat[0], flat[1], "L"] + flat[2:])
+    if not fills:
+        raise BackendError("keyhole 转点串后为空")
+
+    # 异形板框：取所有 keyhole 点里面积最大的外轮廓（近似）；这里退化为矩形板
+    outline_poly = []
+    if result.spec.get("outline") == "contour":
+        # 用掩膜最大外轮廓（像素->mm->mil）
+        try:
+            from .vectorize import build_shapes
+            shapes = build_shapes(
+                __import__("PIL.Image", fromlist=["Image"]).open(result.files["mask"]),
+                result.spec.get("simplify", 1.0), result.spec.get("min_area", 3.0))
+            if shapes:
+                outer = max(shapes, key=lambda s: abs(_shoelace(s["outer"])))["outer"][:200]
+                sx = result.width_mm / result.image_w
+                sy = result.height_mm / result.image_h
+                flat = []
+                for px, py in outer:
+                    flat.append(round(board_x + px * sx * MM_TO_MIL, 3))
+                    flat.append(round(board_y + (result.height_mm - py * sy) * MM_TO_MIL, 3))
+                if len(flat) >= 6:
+                    outline_poly = [flat[0], flat[1], "L"] + flat[2:]
+        except Exception:
+            outline_poly = []
+
     cfg = {
         "name": "i2p_" + str(int(time.time())),
         "desc": "image2pcb 沉金露铜挂件",
         "eproName": "image2pcb_沉金挂件",
-        # createComplexPolygon 点串格式：x0,y0,'L',x1,y1,...
-        "polys": [
-            ([v for p in ring[:150] for v in p][:2] + ["L"] +
-             [v for p in ring[:150] for v in p][2:])
-            for ring in rings if len(ring) >= 3
-        ],
-        "x": 1000.0,
-        "y": 1000.0,
-        "w": round(result.width_mm * MM_TO_MIL, 3),
-        "h": round(result.height_mm * MM_TO_MIL, 3),
+        "fills": fills,
+        "boardX": board_x,
+        "boardY": board_y,
+        "boardW": board_w,
+        "boardH": board_h,
         "hanger": result.spec.get("hanger", True),
         "outline": result.spec.get("outline", "rect"),
-        "outlinePoly": (lambda r: (
-            [v for p in r[:200] for v in p][:2] + ["L"] +
-            [v for p in r[:200] for v in p][2:]
-        ) if r and len(r) >= 3 else [])(
-            max(rings, key=lambda r: len(r)) if result.spec.get("outline") == "contour" and rings else []
-        ),
+        "outlinePoly": outline_poly,
         "holes": [
-            {"x": 1000.0 + result.width_mm * MM_TO_MIL * 0.15,
-             "y": 1000.0 + result.height_mm * MM_TO_MIL * 0.08,
+            {"x": board_x + board_w * 0.15,
+             "y": board_y + board_h * 0.92,   # 顶部（EDA Y 轴向上）
              "d": 60.0},
-            {"x": 1000.0 + result.width_mm * MM_TO_MIL * 0.85,
-             "y": 1000.0 + result.height_mm * MM_TO_MIL * 0.08,
+            {"x": board_x + board_w * 0.85,
+             "y": board_y + board_h * 0.92,
              "d": 60.0},
         ],
         "outDir": str(out).replace("\\", "/"),
@@ -275,7 +295,7 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
 
     sid = be.open_session(headless=True)
     try:
-        raw = be.invoke(sid, code, timeout=300)
+        raw = be.invoke(sid, code, timeout=540)
     finally:
         be.close_session(sid)
 

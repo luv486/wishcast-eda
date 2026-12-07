@@ -339,15 +339,27 @@ def preprocess(spec: PreprocessSpec, out_dir: str | Path) -> PreprocessResult:
     preview = render_preview(mask, contours, spec.width_mm, height_mm, spec.outline,
                              hanger=spec.hanger)
 
+    # 孔洞感知矢量：keyhole 点串（像素坐标），供 EDA 落图用
+    from .vectorize import build_shapes, to_keyhole
+    shapes = build_shapes(mask, spec.simplify, spec.min_area)
+    keyholes = [to_keyhole(s) for s in shapes if to_keyhole(s)]
+    # 归一化为 SVG mm 坐标（与 outline.svg 同一尺度）
+    sx, sy = spec.width_mm / iw, height_mm / ih
+    keyholes_mm = [[(round(x * sx, 4), round(y * sy, 4)) for x, y in kh]
+                   for kh in keyholes]
+
     f_mask = out / "mask.png"
     f_svg = out / "outline.svg"
     f_prev = out / "preview.png"
     f_spec = out / "preprocess.json"
     f_norm = out / "source.png"
+    f_keyhole = out / "keyholes.json"
     img.save(f_norm)
     mask.save(f_mask)
     f_svg.write_text(svg, encoding="utf-8")
     preview.save(f_prev)
+    f_keyhole.write_text(
+        json.dumps({"shapes": keyholes_mm}, ensure_ascii=False), encoding="utf-8")
 
     result = PreprocessResult(
         spec=asdict(spec),
@@ -359,16 +371,19 @@ def preprocess(spec: PreprocessSpec, out_dir: str | Path) -> PreprocessResult:
         mask_height=ih,
         gold_area_px=gold_px,
         total_area_px=iw * ih,
-        contours=len(contours),
+        contours=len(keyholes),
         files={
             "source": str(f_norm),
             "mask": str(f_mask),
             "svg": str(f_svg),
             "preview": str(f_prev),
+            "keyholes": str(f_keyhole),
         },
         warnings=[],
     )
     result.spec["color_info"] = color_info
+    result.spec["shape_count"] = len(shapes)
+    result.spec["hole_count"] = sum(len(s["holes"]) for s in shapes)
     # 确定性：同图同参 -> 同 md5；报告里不写时间戳
     result.files["sha256"] = {k: sha256(Path(v)) for k, v in result.files.items()}
     f_spec.write_text(json.dumps(asdict(result), ensure_ascii=False, indent=2), encoding="utf-8")
