@@ -1759,7 +1759,8 @@ class LcedaBackend:
                  route_mode: str = "own", stub: int = 20,
                  repair: bool = True, fault: dict[str, Any] | None = None,
                  infer: bool = True, topology: str | None = None,
-                 pcb: bool = True, pcb_layers: int = 2) -> dict[str, Any]:
+                 pcb: bool = True, pcb_layers: int = 2,
+                 pcb_rounds: int = 3) -> dict[str, Any]:
         """route_mode: 'own' 走自研网格对齐布线；'auto' 退回 EDA autoRouting（仅对照实验用）。
 
         infer/topology: 模板认不出主芯片时，按「引脚功能签名 + 库拓扑字段」推断接线。
@@ -1863,7 +1864,7 @@ class LcedaBackend:
                     and result.get("projectUuid") and result.get("schematicUuid")):
                 result["pcb"] = self._run_pcb_stage(
                     sid, result["projectUuid"], result["schematicUuid"],
-                    out_dir, friendly, pcb_layers)
+                    out_dir, friendly, pcb_layers, pcb_rounds)
         finally:
             self.close_session(sid)
 
@@ -1990,17 +1991,21 @@ class LcedaBackend:
         }
 
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
-                       out_dir: Path, title: str, copper_layers: int = 2) -> dict[str, Any]:
+                       out_dir: Path, title: str, copper_layers: int = 2,
+                       rounds: int = 3) -> dict[str, Any]:
         """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
 
         实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
         与探针唯一的区别是 PCB/板子保留为交付物，不做清理。
         copper_layers: 2（默认）/4/6…；>2 时先 setTheNumberOfCopperLayers 启用内层
         （探针八实测：设层数即启用，布线与 GND 内层平面都真机 PASS）。
+        rounds: 布局重试轮数。autoLayout 的布局是随机的（同代码同 BOM 三次跑出不同板框与
+        不同失败点），所以布不通就重跑布局比再调一档线宽更有效。1 表示不重试。
         覆铜回滚：灌铜后 DRC 不清零则删铜重查（JS 侧实现），清零降级为无覆铜 PASS。
         """
         if copper_layers not in (2, 4, 6, 8, 10, 12, 14, 16):
             raise BackendError(f"pcb_layers 仅支持 2/4/6/8/…/16（EDA 铜箔层数约束），收到 {copper_layers}")
+        rounds = max(1, min(int(rounds), 5))
         mfg_dir = Path(out_dir) / "manufacturing"
         mfg_dir.mkdir(parents=True, exist_ok=True)
         code = _render_pcb_js(_PCB_STAGE_JS, {
@@ -2010,10 +2015,13 @@ class LcedaBackend:
             "%TITLE%": json.dumps(title),
             "%PROJNAME%": json.dumps(title.replace("_", "-")),
             "%COPPER_LAYERS%": str(int(copper_layers)),
+            # 时间预算：到点就停止重试，用已跑完的最好结果收尾，不让一次生成无限拖
+            "%MAX_ROUNDS%": str(rounds),
+            "%BUDGET_MS%": str(int(os.environ.get("WISHCAST_PCB_BUDGET_MS", 720_000))),
         })
         try:
-            # 布局作业最长 ~3 分钟 + 布线 900s 内部上限，给足超时
-            res = self.invoke(sid, code, timeout=900)
+            # 布局作业 ~3 分钟/轮 + 布线 900s 内部上限；多轮时整体放宽
+            res = self.invoke(sid, code, timeout=1500 if rounds > 1 else 900)
         except Exception as exc:  # PCB 失败不回滚原理图，如实上报
             return {"verdict": "FAILED", "error": f"PCB 阶段执行异常：{exc}"}
 

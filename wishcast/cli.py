@@ -85,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
     ap.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
                     help="PCB 铜箔层数（默认 2 层；4 层含 GND 内层平面，探针八实测）")
+    ap.add_argument("--pcb-rounds", type=int, default=3, choices=[1, 2, 3, 4, 5],
+                    help="PCB 布局重试轮数（默认 3）：布不通就重跑布局、重画板框再布，"
+                         "用来对冲 autoLayout 的随机性；1 表示不重试")
     ap.add_argument("--fault", metavar="REF.PIN=NET",
                     help="自测用：在某引脚上注入一个别的网络的符号，制造错接，用来自证自愈有效")
     ap.add_argument("--project", metavar="UUID",
@@ -268,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
                                          infer=not args.no_infer,
                                          topology=args.topology,
                                          pcb=not args.no_pcb,
-                                         pcb_layers=args.pcb_layers)
+                                         pcb_layers=args.pcb_layers,
+                                         pcb_rounds=args.pcb_rounds)
     except BackendError as exc:
         backend_note = str(exc)
 
