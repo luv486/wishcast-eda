@@ -122,4 +122,9 @@ msg = expect_error("文件不存在报错", "/d/ai_work/nonexistent_bom.json")
 
 print("-" * 60)
 print(f"结果：{PASS}/{PASS + FAIL} 通过")
-sys.exit(0 if FAIL == 0 else 1)
+# 守卫：本文件是「脚本式检查」，断言在模块级跑。若不加守卫，`unittest discover`
+# 导入时也会触发这里的 sys.exit，被记成一条 SystemExit error——而它其实是通过的。
+# 2026-12-08 发现：discover 因此长期报 3 个 error，同时 stdout 末尾有一行
+# "30 passed, 0 failed"（本文件打印的），把错误盖住了，形成「假绿」。
+if __name__ == "__main__":
+    sys.exit(0 if FAIL == 0 else 1)

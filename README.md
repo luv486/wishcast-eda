@@ -170,6 +170,13 @@ C25765），新件放回原坐标 `(750,180)`；重开工程复核 **26/26** 引
 python tests/test_revise.py   # 30 项单测：差分/闭包/冲突/编号保留/结构变化拒绝
 ```
 
+> **测试的两条通道，别混用**：`tests/test_bomfile.py`、`test_lcsc_cap.py`、`test_revise.py`
+> 是**脚本式检查**（断言写在模块级，用 `python tests/xxx.py` 或 `accept` 的子进程调用跑），
+> 不在 `unittest discover` 的统计里；其余 `test_*.py` 是标准 `TestCase`。
+> 2026-12-08 修掉过一处**假绿**：这三个文件原来在模块级直接 `sys.exit()`，
+> `discover` 一导入就记成 3 条 `SystemExit` error，而 stdout 末尾恰好有它们自己打印的
+> "30 passed, 0 failed"，把错误盖住了。现在已加执行守卫，`discover` 为 `Ran 18 tests, OK`。
+
 ## 架构
 
 ```

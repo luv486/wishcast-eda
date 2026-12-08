@@ -158,4 +158,6 @@ except ReviseError:
     check("缺基线文件报错", True)
 
 print(f"\n{PASS} passed, {FAIL} failed")
-sys.exit(1 if FAIL else 0)
+# 守卫：脚本式检查，断言在模块级跑；不加守卫会让 discover 记成 SystemExit error（假红/假绿，见 test_bomfile.py 注释）
+if __name__ == "__main__":
+    sys.exit(1 if FAIL else 0)
