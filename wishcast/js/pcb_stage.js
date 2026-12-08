@@ -168,6 +168,7 @@ const WIDTH_PROFILES = [
   { name: 'strict',   power: 20, powerNeck: 15, signal: 10, signalNeck: 8 },
   { name: 'standard', power: 20, powerNeck: 12, signal: 10, signalNeck: 8 },
   { name: 'relaxed',  power: 15, powerNeck: 10, signal: 8,  signalNeck: 6 },
+  { name: 'engine-default', engineDefault: true },   // 兜底：交还给引擎默认线宽
 ];
 const buildClasses = (pf) => {
   const cls = [];
@@ -189,10 +190,76 @@ try {
 } catch (e) { out.padErr = errStr(e); }
 const needNets = nets.filter(n => (padCount[n] || 0) >= 2);
 
+// 无网络的 SLOT（长圆孔 / 机械定位槽）是布线引擎的盲区：
+// 实测（Type-C 31-M-12，2026-12-08）引擎不把它当障碍，VBUS 会贴到 0~2.9mil，
+// 而 DRC 要求 11.8mil；rules.clearance / rules.padClearance 调大都推不开
+// （clearance=12 时反而更贴、padClearance=12 时新增 13 条 Track-to-Via 0mil）。
+// 既然自动推不开，就把它识别出来：既提前告知风险，也在 DRC 失败时给出针对性诊断，
+// 而不是甩一句「Clearance Error × 1」让人自己猜。
+const slotHazards = [];
+try {
+  const hp = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+  for (const p of hp) {
+    let h = null;
+    try { h = p.getState_Hole(); } catch (e) {}
+    if (!h) continue;
+    const kind = Array.isArray(h) ? String(h[0] || '') : String(h.type || '');
+    if (kind.toUpperCase() !== 'SLOT') continue;
+    let net = null;
+    try { net = p.getState_Net(); } catch (e) {}
+    if (net) continue;   // 有网络的槽焊盘属于电气连接，走线本就该连过去
+    slotHazards.push({
+      x: p.getState_X(), y: p.getState_Y(),
+      size: Array.isArray(h) ? [h[1], h[2]] : [h.width, h.height],
+      pad: (function () { try { return p.getState_PadNumber(); } catch (e) { return null; } })(),
+    });
+  }
+} catch (e) { out.slotHazardErr = errStr(e); }
+out.slotHazards = slotHazards;
+
+// DRC 结果是个多层树：group → 子组(title/list) → 错误项。错误项的正文
+// （errorObjType / minDistance / shouldBe / pos）在叶子上，原来只取 g.list.length
+// 会退化成「Clearance Error × 1」这种没法行动的信息——排查时还得连回工程自己展开。
+// 这里递归到叶子，把可行动字段一并留下；解析不到叶子时保守按「有错」处理，不能假 clean。
+const flattenDrc = (node, acc, depth) => {
+  if (!node || depth > 8) return acc;
+  if (Array.isArray(node)) {
+    for (const x of node) flattenDrc(x, acc, depth + 1);
+    return acc;
+  }
+  if (typeof node !== 'object') return acc;
+  if (node.errorObjType || node.errorType) {
+    const p = (node.explanation && node.explanation.param) || {};
+    acc.push({
+      type: node.errorType || null,
+      obj: node.errorObjType || null,           // 如 Slot Region to Track
+      rule: node.ruleName || null,
+      layer: node.layer || null,
+      obj1: node.obj1 ? (node.obj1.suffix || node.obj1.typeName || null) : null,
+      obj2: node.obj2 ? (node.obj2.suffix || node.obj2.typeName || null) : null,
+      minDistance: p.minDistance || null,       // 实测间距
+      shouldBe: p.shouldBe || null,             // 规则要求
+      pos: node.pos || (node.explanation && node.explanation.errData
+        && node.explanation.errData.position) || null,
+    });
+    return acc;
+  }
+  for (const k of Object.keys(node)) {
+    if (k === 'parentId' || k === 'objs' || k === 'visible' || k === 'title' || k === 'id') continue;
+    flattenDrc(node[k], acc, depth + 1);
+  }
+  return acc;
+};
 const drcOnce = async () => {
   try {
     const r = peelVal(await eda.pcb_Drc.check(false, false, true));
-    return Array.isArray(r) ? r.map(g => ({ name: g.name, count: (g.list || []).length })) : r;
+    if (!Array.isArray(r)) return r;
+    return r.map(g => {
+      const errs = flattenDrc(g, [], 0);
+      // 有 list 却解析不出叶子 = 结构变了；按 1 个错计，宁可多跑一档也不能假通过
+      const count = errs.length || ((g.list && g.list.length) ? 1 : 0);
+      return { name: g.name, count, errors: errs.slice(0, 12) };
+    });
   } catch (e) { return errStr(e); }
 };
 const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
@@ -201,16 +268,22 @@ const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
 // 提交语义：几何只在作业 completed 时提交，必须轮询到 completed 才能往下走。
 const routeOnce = async (pf) => {
   const t0 = Date.now();
-  const classes = buildClasses(pf);
+  // engineDefault 档：不传 engineConfig，让引擎按设计规则自己定线宽。
+  // 加它是因为实测（2026-12-08，555+Type-C 板）线宽分级反而更差：
+  // 分级档 20mil 电源线在 Type-C 附近无解，引擎硬穿（13 条 Clearance，含 Track-to-Via 0mil）；
+  // 同一块板退回引擎默认（全 10mil）只剩 5 条。分级是"更好"的尝试，不能变成"必须"。
+  const classes = pf.engineDefault ? null : buildClasses(pf);
   const props = {
     optimization: 2,
     cornerStyle: 0,
     existingPrimitiveMode: 'remove',   // 重布时推倒旧走线
-    engineConfig: {
+  };
+  if (classes) {
+    props.engineConfig = {
       layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
       classes,
-    },
-  };
+    };
+  }
   let routing = null;
   try {
     const handle = await eda.pcb_Document.startAutoRouting(props);
@@ -340,11 +413,39 @@ for (const pf of WIDTH_PROFILES) {
 }
 out.widthAttempts = attempts;
 if (!chosen) {
-  out.error = '线宽阶梯全部未通过 DRC：' + JSON.stringify(attempts).slice(0, 400);
+  // 把各档 DRC 叶子去重成「谁跟谁、差多少」的清单：这是排查时真正要的那几列，
+  // 原来 error 只塞 JSON 的 {name,count}，等于让人重连工程再查一遍。
+  const seen = {}, blockers = [];
+  for (const a of attempts) {
+    for (const g of (Array.isArray(a.drc) ? a.drc : [])) {
+      for (const e of (g.errors || [])) {
+        const key = [e.obj, e.obj1, e.obj2].join('|');
+        if (seen[key]) continue;
+        seen[key] = 1;
+        blockers.push({ profile: a.profile, obj: e.obj, obj1: e.obj1, obj2: e.obj2,
+          minDistance: e.minDistance, shouldBe: e.shouldBe, layer: e.layer, pos: e.pos });
+      }
+    }
+  }
+  out.drcBlockers = blockers.slice(0, 20);
+  const slotHit = blockers.some(b => String(b.obj || '').indexOf('Slot') >= 0);
+  let hint = '';
+  if (slotHit && slotHazards.length) {
+    hint = '；冲突点落在板上的 ' + slotHazards.length + ' 处无网络定位槽（slot）附近。'
+      + '引擎不把 slot 当障碍，加 clearance 也推不开（实测 clearance/padClearance 调大后更差），'
+      + '可选处置：① 换定位柱为通孔的连接器封装；② 手工改这几段走线绕开；'
+      + '③ 旋转连接器，让引脚逃逸方向离开槽区。';
+  } else if (blockers.length) {
+    hint = '；冲突清单见 drcBlockers（对象类型 / 实测间距 / 规则要求 / 坐标）';
+  }
+  out.error = '线宽阶梯全部未通过 DRC：' + JSON.stringify(attempts).slice(0, 320) + hint;
   return out;
 }
 out.widthClasses = { profile: chosen.pf.name, railNets, sigNets, gndNets,
-  classes: chosen.r.classes.map(c => ({ name: c.name, width: c.width, neck: c.neck, count: c.nets.length })) };
+  classes: chosen.r.classes
+    ? chosen.r.classes.map(c => ({ name: c.name, width: c.width, neck: c.neck, count: c.nets.length }))
+    : null,
+  note: chosen.pf.engineDefault ? '兜底档：未做线宽分级，按引擎默认线宽布线' : null };
 out.routing = chosen.r.routing;
 out.widthVerify = chosen.r.widthVerify;
 out.pour = chosen.pour;

@@ -1380,6 +1380,7 @@ class LcedaBackend:
         rules: list[tuple[str, str, str]] = []
 
         VBAT, VBUS, GND = "VBAT", "VBUS", "GND"
+        CONT_BYP = "CONT_BYP"
         VIN, VOUT = "VIN", "VOUT"
         SW, FB, BST, COMP, COMP_MID = "SW", "FB", "BST", "COMP", "COMP_RC"
         TIMING, DISCH, OUT_A, LED_A, PROG = "TIMING", "DISCH", "OUT_A", "LED_A", "PROG"
@@ -1392,12 +1393,16 @@ class LcedaBackend:
                 ref = str(b.get("ref") or "")
                 if "555" in str(b.get("part") or "").upper():
                     # 不同 555 符号的复位脚名不一致（C504549 写 RESET，C7593 写 RST）
+                    # CONT 不能直接接地：它是内部 5k×3 分压链的 2/3Vcc 抽头，
+                    # 硬接地会把该点拉到 0V，两个比较器的参考同时变 0V
+                    # （THRES>0 即复位、TRIG 需 <0 才置位），触发器永不翻转，
+                    # 555 不振荡、LED 永不亮。标准做法是经 0.01~0.1µF 旁路到地。
                     rules += [
                         (ref, "VCC", VBAT), (ref, "GND", GND), (ref, "RST|RESET", VBAT),
-                        (ref, "CONT", GND), (ref, "OUT", OUT_A),
+                        (ref, "CONT", CONT_BYP), (ref, "OUT", OUT_A),
                         (ref, "TRIG", TIMING), (ref, "THRES", TIMING), (ref, "DISCH", DISCH),
                     ]
-            for ref in ("BT1", "R1", "R2", "R3", "R_PROG", "C1"):
+            for ref in ("BT1", "R1", "R2", "R3", "R_PROG", "C1", "C2"):
                 if ref not in refs or ref == "R_PROG":
                     # R_PROG 属于充电块（见下），这里跳过，避免同一引脚被两条规则重复注入
                     continue
@@ -1413,11 +1418,15 @@ class LcedaBackend:
                     rules += [(ref, "1", PROG), (ref, "2", GND)]
                 elif ref == "C1":
                     rules += [(ref, "1", TIMING), (ref, "2", GND)]
+                elif ref == "C2":
+                    # CONT 的旁路电容：把 2/3Vcc 抽头经它接地，滤掉注入基准的干扰。
+                    # 它绝不能落到"电源去耦"的兜底分支（那会一端接 VBAT，CONT 就没旁路了）。
+                    rules += [(ref, "1", CONT_BYP), (ref, "2", GND)]
             # 该板的其余电容都是电源去耦：一端在轨上、一端地
-            # （C4 在充电输入侧，由下面的充电块统一处理，不在这里重复注入）
+            # （C1 是定时电容、C2 是 CONT 旁路、C4 在充电输入侧，都不在此列）
             for b in bom:
                 ref = str(b.get("ref") or "")
-                if ref.startswith("C") and ref not in ("C1", "C4"):
+                if ref.startswith("C") and ref not in ("C1", "C2", "C4"):
                     rules += [(ref, "1", VBAT), (ref, "2", GND)]
             if "D1" in refs:
                 # 实测（NCD0805R1 / C84256）：引脚名是 "+"/"-"，只能按引脚号：1=k、2=a
