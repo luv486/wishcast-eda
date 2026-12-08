@@ -207,6 +207,20 @@ for (const n of nets) {
   else if (RAIL_RE.test(n)) railNets.push(n);
   else sigNets.push(n);
 }
+// 引擎间距规则：在 DRC 基准之上留余量，从源头避免「引擎把过孔/走线放在规则边上」。
+// 依据：EasyBoard（同赛事竞品，Apache-2.0）design/routing.py 的 engine_rules()，其 4.1.126 实测
+// 「引擎在 Type-C 的 GND 多边形焊盘旁给 VBUS 打过孔，间距 5.7mil，规则 ≥ 6mil，DRC 才报错」；
+// 我们自己的 Slot 错误 0~2.9mil 也是同一类——引擎在无路可走时硬塞。
+// 只对极速引擎（optimization=2 / ULTRA_FAST）生效；常规引擎只认板上的 DRC 规则。
+// 过孔尺寸取 0.6/0.3mm（23.62/11.81mil），让引擎打的过孔与嘉立创常规工艺一致。
+const DRC_BASE_MIL = 6;           // 嘉立创两层板默认安全间距（DRC 报文 "should be >= 6mil"）
+const ENGINE_RULES = {
+  clearance: DRC_BASE_MIL + 1,    // 7：普通铜到铜
+  padClearance: DRC_BASE_MIL + 2, // 8：焊盘间隙（引擎在多边形焊盘旁会少算零点几 mil）
+  viaPadGap: DRC_BASE_MIL + 2,    // 8：过孔到焊盘（实测最常被引擎压到 5.7mil 的就是这一项）
+  via: { d: 23.62, h: 11.81 },
+};
+
 const WIDTH_PROFILES = [
   { name: 'strict',   power: 20, powerNeck: 15, signal: 10, signalNeck: 8 },
   { name: 'standard', power: 20, powerNeck: 12, signal: 10, signalNeck: 8 },
@@ -309,6 +323,261 @@ const removeKeepouts = async (made) => {
 };
 let slotHazards = [];
 
+// ---- 3.4) 槽孔几何 v2：从封装源码读（layerId=12 的 FILL），刚体拟合换到板坐标 ----
+// 依据同赛事竞品 EasyBoard（Apache-2.0）的 design/slots.py 与 eda/js/fp_slots.js，其 4.1.126 实测：
+//   · 槽孔/定位孔在封装源码（3.0 格式，每行 "头JSON||体JSON"）里是 layerId=12（多层）的实心 FILL；
+//   · 它不是焊盘——getAllPinsByPrimitiveId 读不到，封装内的子图元全局 getAll 也不一定有；
+//   · 所以要把「封装内焊盘坐标」与「板上焊盘坐标」做二维刚体拟合（含镜像），反解每个元件的
+//     旋转与平移，再把槽孔路径换算到板坐标。这样不依赖编辑器的旋转方向约定。
+// 与 scanSlotHazards（只扫带 SLOT 孔的焊盘）互为交叉校验：两条路命中同一位置，几何才可信。
+const _fpSrcCache = {};
+const readFpSlots = async (uuid, libUuid) => {
+  if (_fpSrcCache[uuid] !== undefined) return _fpSrcCache[uuid];
+  let res = null;
+  try {
+    const src = await eda.lib_Footprint.getDocumentSource(uuid, libUuid);
+    if (src) {
+      const slots = [], fpPads = {};
+      for (const line of String(src).split('\n')) {
+        const cut = line.indexOf('||');
+        if (cut < 0) continue;
+        let head = null, body = null;
+        try { head = JSON.parse(line.slice(0, cut)); } catch (e) { continue; }
+        if (!head || (head.type !== 'FILL' && head.type !== 'PAD')) continue;
+        try { body = JSON.parse(line.slice(cut + 2).replace(/\|\s*$/, '')); } catch (e) { continue; }
+        if (head.type === 'FILL' && body.layerId === 12) slots.push(body.path);
+        if (head.type === 'PAD' && body.num != null) fpPads[String(body.num)] = [body.centerX, body.centerY];
+      }
+      res = { slots, pads: fpPads };
+    }
+  } catch (e) { res = { err: errStr(e) }; }
+  _fpSrcCache[uuid] = res;
+  return res;
+};
+
+// FILL 的 path → 形状：["CIRCLE", cx, cy, r] 记圆；其余按数字两两取点记多边形
+const parseFillPath = (path) => {
+  const shapes = [];
+  for (const item of (path || [])) {
+    if (!Array.isArray(item) || !item.length) continue;
+    if (item[0] === 'CIRCLE' && item.length >= 4) {
+      shapes.push({ kind: 'circle', c: [Number(item[1]), Number(item[2])], r: Number(item[3]) });
+      continue;
+    }
+    const nums = item.filter(v => typeof v === 'number');
+    const pts = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+    if (pts.length >= 3) shapes.push({ kind: 'poly', pts });
+  }
+  return shapes;
+};
+
+// 二维刚体拟合 board ≈ R·(mirror∘fp) + t；至少两对不重合的点。residual = 最大点误差（mil）
+const fitRigid = (fpPts, boardPts) => {
+  const n = fpPts.length;
+  if (n < 2 || n !== boardPts.length) return null;
+  let best = null;
+  for (const mirror of [false, true]) {
+    const a = fpPts.map(p => [mirror ? -p[0] : p[0], p[1]]);
+    const ax = a.reduce((s, p) => s + p[0], 0) / n, ay = a.reduce((s, p) => s + p[1], 0) / n;
+    const bx = boardPts.reduce((s, p) => s + p[0], 0) / n, by = boardPts.reduce((s, p) => s + p[1], 0) / n;
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) {
+      sxx += (a[i][0] - ax) * (boardPts[i][0] - bx) + (a[i][1] - ay) * (boardPts[i][1] - by);
+      sxy += (a[i][0] - ax) * (boardPts[i][1] - by) - (a[i][1] - ay) * (boardPts[i][0] - bx);
+    }
+    if (Math.abs(sxx) + Math.abs(sxy) < 1e-9) continue;
+    const ang = Math.atan2(sxy, sxx), c = Math.cos(ang), s = Math.sin(ang);
+    const tx = bx - (c * ax - s * ay), ty = by - (s * ax + c * ay);
+    let res = 0;
+    for (let i = 0; i < n; i++) {
+      const px = c * a[i][0] - s * a[i][1] + tx, py = s * a[i][0] + c * a[i][1] + ty;
+      res = Math.max(res, Math.hypot(px - boardPts[i][0], py - boardPts[i][1]));
+    }
+    if (!best || res < best.residual) best = { cos: c, sin: s, mirror, tx, ty, residual: res };
+  }
+  return best;
+};
+const applyT = (t, p) => {
+  const x = t.mirror ? -p[0] : p[0], y = p[1];
+  return [t.cos * x - t.sin * y + t.tx, t.sin * x + t.cos * y + t.ty];
+};
+const shapeBox = (sh) => sh.kind === 'circle'
+  ? [sh.c[0] - sh.r, sh.c[1] - sh.r, sh.c[0] + sh.r, sh.c[1] + sh.r]
+  : [Math.min.apply(null, sh.pts.map(p => p[0])), Math.min.apply(null, sh.pts.map(p => p[1])),
+     Math.max.apply(null, sh.pts.map(p => p[0])), Math.max.apply(null, sh.pts.map(p => p[1]))];
+const boxDist = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+
+const readSlotGeometry = async () => {
+  const res = { comps: 0, footprints: 0, withSlots: 0, slots: [], notes: [] };
+  try {
+    const comps = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    const byUuid = {};
+    for (const c of comps) {
+      let ref = null, pid = null, fp = null;
+      try { ref = c.getState_Designator(); } catch (e) {}
+      try { pid = c.getState_PrimitiveId(); } catch (e) {}
+      try { fp = c.getState_Footprint(); } catch (e) {}
+      if (!ref || pid == null || !fp || !fp.uuid) continue;
+      let pins = [];
+      try { pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || []; }
+      catch (e) { continue; }
+      const list = [];
+      for (const q of pins) {
+        let num = null, x = null, y = null;
+        try { num = q.getState_PadNumber(); } catch (e) {}
+        try { x = q.getState_X(); } catch (e) {}
+        try { y = q.getState_Y(); } catch (e) {}
+        if (num == null || x == null || y == null) continue;
+        list.push({ num: String(num), x, y });
+      }
+      res.comps += 1;
+      if (!list.length) continue;
+      if (!byUuid[fp.uuid]) byUuid[fp.uuid] = { libUuid: fp.libraryUuid, comps: [] };
+      byUuid[fp.uuid].comps.push({ ref, pads: list });
+    }
+    for (const uuid of Object.keys(byUuid)) {
+      const fp = await readFpSlots(uuid, byUuid[uuid].libUuid);
+      res.footprints += 1;
+      if (!fp || fp.err || !fp.slots || !fp.slots.length) {
+        if (fp && fp.err) res.notes.push(uuid.slice(0, 8) + '：封装源码读取失败 ' + fp.err);
+        continue;
+      }
+      res.withSlots += 1;
+      for (const inst of byUuid[uuid].comps) {
+        const board = {};
+        for (const q of inst.pads) board[q.num] = [q.x, q.y];
+        const common = Object.keys(board).filter(k => fp.pads[k]).sort();
+        const t = fitRigid(common.map(k => fp.pads[k]), common.map(k => board[k]));
+        if (!t || t.residual > 2) {
+          res.notes.push(inst.ref + '：封装焊盘与板上焊盘对不上（' + common.length
+            + ' 对，误差 ' + (t ? t.residual.toFixed(1) : 'n/a') + ' mil），槽孔未换算');
+          continue;
+        }
+        for (const path of fp.slots) {
+          for (const sh0 of parseFillPath(path)) {
+            const sh = sh0.kind === 'circle'
+              ? { kind: 'circle', c: applyT(t, sh0.c), r: sh0.r }
+              : { kind: 'poly', pts: sh0.pts.map(p => applyT(t, p)) };
+            const box = shapeBox(sh);
+            res.slots.push({ ref: inst.ref, kind: sh.kind,
+              c: sh.kind === 'circle' ? sh.c : null, r: sh.r || null,
+              pts: sh.pts || null, box,
+              sizeMil: [+(box[2] - box[0]).toFixed(2), +(box[3] - box[1]).toFixed(2)] });
+          }
+        }
+      }
+    }
+  } catch (e) { res.err = errStr(e); }
+  return res;
+};
+
+// 铜到槽孔间距：DRC 报的是 >= 11.8mil，取 12（与 EasyBoard clearance.py 的 SLOT_CLEAR 一致）
+const SLOT_CLEAR_MIL = 12;
+// 焊盘中心到槽边 < 12mil 的焊盘：它朝板内直出必然穿过槽，而引擎不认槽，就是必败点。
+// 这条清单让「哪次布局会失败」在布线前就能算出来，不必跑完整阶梯再靠 DRC 告诉我们。
+const nearSlotPads = async (slots) => {
+  const list = [];
+  if (!slots || !slots.length) return list;
+  try {
+    const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+    for (const p of pads) {
+      let x = null, y = null, num = null, net = null;
+      try { x = p.getState_X(); } catch (e) {}
+      try { y = p.getState_Y(); } catch (e) {}
+      try { num = p.getState_PadNumber(); } catch (e) {}
+      try { net = p.getState_Net(); } catch (e) {}
+      if (x == null || y == null) continue;
+      let best = null;
+      for (const s of slots) {
+        const d = boxDist(s.box, x, y);
+        if (!best || d < best.d) best = { d, ref: s.ref };
+      }
+      if (best && best.d < SLOT_CLEAR_MIL) {
+        list.push({ pad: num == null ? null : String(num), net: net || null,
+          x: +x.toFixed(2), y: +y.toFixed(2), distMil: +best.d.toFixed(2), slotRef: best.ref });
+      }
+    }
+  } catch (e) { list.push({ err: errStr(e) }); }
+  return list;
+};
+let slotGeom = { slots: [], notes: [] };
+let trappedPads = [];
+let escapeBlocked = [];
+let padsDump = [];
+
+// 焊盘全表落盘（位号 / 焊盘号 / 网络 / 坐标）：布线失败时，真正要设计「绕开槽的那几根线」的人
+// 需要的是坐标，而不是一句「Slot Region × 2」。只导出有网络的焊盘，控制体积。
+const dumpPads = async () => {
+  const list = [];
+  try {
+    const comps = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    for (const c of comps) {
+      let ref = null, pid = null;
+      try { ref = c.getState_Designator(); } catch (e) {}
+      try { pid = c.getState_PrimitiveId(); } catch (e) {}
+      if (!ref || pid == null) continue;
+      let pins = [];
+      try { pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || []; } catch (e) { continue; }
+      for (const q of pins) {
+        let num = null, x = null, y = null, net = null, layer = null;
+        try { num = q.getState_PadNumber(); } catch (e) {}
+        try { x = q.getState_X(); } catch (e) {}
+        try { y = q.getState_Y(); } catch (e) {}
+        try { net = q.getState_Net(); } catch (e) {}
+        try { layer = q.getState_Layer(); } catch (e) {}
+        if (net) list.push({ ref, num: num == null ? null : String(num), net,
+          x: +Number(x).toFixed(2), y: +Number(y).toFixed(2), layer });
+        if (list.length >= 120) return list;
+      }
+    }
+  } catch (e) { list.push({ err: errStr(e) }); }
+  return list;
+};
+
+// 逃逸方向被槽挡住的焊盘：从焊盘中心朝板内（指向板框中心）拉一条 200mil 的射线，
+// 沿线任何一点到槽边 < 12mil 就算被挡。这比「焊盘中心与槽的距离」有用得多——
+// 实测 2026-12-08：4 个定位孔就压在连接器焊盘行内侧，pad 中心到孔边都 >12mil（trappedPads=0），
+// 但走线一出门就撞孔（DRC 报 0~6.8mil）。所以判据必须沿出线方向，不能只看焊盘本身。
+const ESCAPE_LEN_MIL = 200;
+const escapeBlockedPads = async (slots, boardRect) => {
+  const list = [];
+  if (!slots || !slots.length || !boardRect) return list;
+  const cx = (boardRect[0] + boardRect[2]) / 2, cy = (boardRect[1] + boardRect[3]) / 2;
+  try {
+    const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+    for (const p of pads) {
+      let x = null, y = null, num = null, net = null;
+      try { x = p.getState_X(); } catch (e) {}
+      try { y = p.getState_Y(); } catch (e) {}
+      try { num = p.getState_PadNumber(); } catch (e) {}
+      try { net = p.getState_Net(); } catch (e) {}
+      if (x == null || y == null) continue;
+      // 无网络的焊盘不参与布线（定位槽焊盘就是这种），不该算进「被挡」清单
+      if (!net) continue;
+      const dx = cx - x, dy = cy - y, dn = Math.hypot(dx, dy);
+      if (dn < 1) continue;
+      const ux = dx / dn, uy = dy / dn;
+      let hit = null;
+      for (let t = 0; t <= ESCAPE_LEN_MIL; t += 5) {
+        const px = x + ux * t, py = y + uy * t;
+        for (const s of slots) {
+          const d = boxDist(s.box, px, py);
+          if (d < SLOT_CLEAR_MIL && (!hit || d < hit.distMil)) {
+            hit = { distMil: +d.toFixed(2), atMil: t, slotRef: s.ref };
+          }
+        }
+        if (hit && hit.atMil <= 40) break;   // 出门口就撞：最要紧的情况，不必再往下探
+      }
+      if (hit) {
+        list.push({ pad: num == null ? null : String(num), net: net || null,
+          x: +x.toFixed(2), y: +y.toFixed(2), ...hit });
+      }
+    }
+  } catch (e) { list.push({ err: errStr(e) }); }
+  return list;
+};
+
 // DRC 结果是个多层树：group → 子组(title/list) → 错误项。错误项的正文
 // （errorObjType / minDistance / shouldBe / pos）在叶子上，原来只取 g.list.length
 // 会退化成「Clearance Error × 1」这种没法行动的信息——排查时还得连回工程自己展开。
@@ -370,12 +639,13 @@ const routeOnce = async (pf) => {
     cornerStyle: 0,
     existingPrimitiveMode: 'remove',   // 重布时推倒旧走线
   };
-  if (classes) {
-    props.engineConfig = {
-      layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
-      classes,
-    };
-  }
+  // 间距规则对所有档位都传（含 engine-default 兜底档）：这一项与线宽无关，
+  // 只是把引擎自己的下限抬到「DRC 基准 + 余量」，避免它把过孔压在规则边上。
+  props.engineConfig = {
+    layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
+    rules: ENGINE_RULES,
+  };
+  if (classes) props.engineConfig.classes = classes;
   let routing = null;
   try {
     const handle = await eda.pcb_Document.startAutoRouting(props);
@@ -514,6 +784,10 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   rect = ol.rect;
   // 槽的位置跟着连接器一起被布局挪动，每轮必须重扫
   slotHazards = await scanSlotHazards();
+  slotGeom = await readSlotGeometry();
+  trappedPads = await nearSlotPads(slotGeom.slots);
+  escapeBlocked = await escapeBlockedPads(slotGeom.slots, rect);
+  padsDump = await dumpPads();
   const keepouts = SLOT_KEEPOUT_ENABLED ? await addSlotKeepouts(slotHazards) : [];
   if (SLOT_KEEPOUT_ENABLED && round === 1) out.slotKeepouts = keepouts;
   const sizeMm = [((rect[2] - rect[0]) * 0.0254).toFixed(2),
@@ -529,16 +803,24 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     }
     let pour = await pourOnce();
     let d = await drcOnce();
+    let dBefore = null;
     if (!isClean(d) && pour.pouredCount > 0) {
-      // 先区分「覆铜避让失败」与「走线本身违规」：删覆铜再查
+      // 删覆铜重查之前，先留一份「有覆铜时」的快照。
+      // 没有它会有两个盲区（2026-12-08 实测）：① 分不清某个错是覆铜避让造成的、还是走线本身违规；
+      // ② 更糟——删掉覆铜后 GND 焊盘立刻变成「未连接」，而覆铜在时它们本是连通的，
+      //    于是真因（比如只剩 2 个 VBUS 焊盘没连）被一堆假的 GND 连接错误盖住。
+      dBefore = d;
       pour.remainingPoured = await removePours();
       pour.rolled_back = true;
       d = await drcOnce();
     }
     const errCount = (Array.isArray(d) ? d : []).reduce((a, g) => a + (g.count || 0), 0);
+    const errBefore = (Array.isArray(dBefore) ? dBefore : []).reduce((a, g) => a + (g.count || 0), 0);
     attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
       signal: pf.signal, routed: r.routing.done + '/' + r.routing.total,
-      rolled_back: pour.rolled_back, drcErrors: errCount, drc: d });
+      rolled_back: pour.rolled_back, drcErrors: errCount, drc: d,
+      drcErrorsBeforeRollback: pour.rolled_back ? errBefore : null,
+      drcBeforeRollback: dBefore });
     if (isClean(d)) { roundChosen = { pf, r, pour, drc: d }; break; }
     await removePours();   // 这一档过不了：清场，下一档推倒重布
     if (Date.now() - tStart > TOTAL_BUDGET_MS) break;
@@ -546,6 +828,8 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const nums = attempts.map(a => (typeof a.drcErrors === 'number' ? a.drcErrors : 999));
   rounds.push({ round, sizeMm, fingerprint, pads: bbox ? bbox.pads : null,
     keepouts: keepouts.filter(k => k.ok).length, attempts,
+    slotCount: slotGeom.slots.length, trappedPads: trappedPads.length,
+    escapeBlocked: escapeBlocked.length,
     verdict: roundChosen ? 'PASS' : 'FAILED',
     bestErrors: nums.length ? Math.min.apply(null, nums) : null,
     ms: Date.now() - tRound });
@@ -557,12 +841,19 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
 }
 
 out.bbox = bbox;
-out.slotHazards = slotHazards;
+out.slotHazards = slotHazards;              // 旧路：带 SLOT 孔的焊盘（pad 号 + 宽高）
+out.slotHazardsPadHole = slotHazards.length;
+out.slotGeom = slotGeom;                    // 新路：封装源码 layerId=12 的 FILL + 刚体拟合
+out.slotTrappedPads = trappedPads;          // 中心到槽边 <12mil 的焊盘：直出必穿槽，布线前就能算出来
+out.slotEscapeBlocked = escapeBlocked;      // 朝板内直出 200mil 内撞槽的焊盘（真正会失败的那批）
+out.padsDump = padsDump;                    // 有网络焊盘的坐标表：设计「绕槽预布线」时要的那份数据
 out.outline = { ok: !!rect, rect };
 out.layoutRounds = rounds;
 // 每轮摘要：板框尺寸 + 布局指纹 + 结论，用来证明"重试确实换了布局"而不是同一布局跑三遍
 out.layoutAttempts = rounds.map(r => ({ round: r.round, sizeMm: r.sizeMm,
-  fingerprint: r.fingerprint, verdict: r.verdict, bestErrors: r.bestErrors, ms: r.ms }));
+  fingerprint: r.fingerprint, slotCount: r.slotCount, trappedPads: r.trappedPads,
+  escapeBlocked: r.escapeBlocked,
+  verdict: r.verdict, bestErrors: r.bestErrors, ms: r.ms }));
 // 兼容旧字段：按轮次展平的阶梯明细（放最后一轮）
 out.widthAttempts = rounds.length ? (rounds[rounds.length - 1].attempts || []) : [];
 
@@ -570,8 +861,22 @@ if (!chosen) {
   // 把所有轮、所有档的 DRC 叶子去重成「谁跟谁、差多少」的清单：
   // 这是排查时真正要的那几列，原来 error 只塞 {name,count}，等于让人重连工程再查一遍。
   const seen = {}, blockers = [];
+  // 有覆铜时的错误另存一份：删覆铜会把 GND 焊盘变成"未连接"，那份清单会掩盖真因。
+  const seenP = {}, blockersPour = [];
   for (const rd of rounds) {
     for (const a of (rd.attempts || [])) {
+      if (Array.isArray(a.drcBeforeRollback)) {
+        for (const g of a.drcBeforeRollback) {
+          for (const e of (g.errors || [])) {
+            const key = [e.obj, e.obj1, e.obj2].join('|');
+            if (seenP[key]) continue;
+            seenP[key] = 1;
+            blockersPour.push({ round: rd.round, profile: a.profile, obj: e.obj,
+              obj1: e.obj1, obj2: e.obj2, minDistance: e.minDistance,
+              shouldBe: e.shouldBe, layer: e.layer });
+          }
+        }
+      }
       for (const g of (Array.isArray(a.drc) ? a.drc : [])) {
         for (const e of (g.errors || [])) {
           const key = [e.obj, e.obj1, e.obj2].join('|');
@@ -585,13 +890,19 @@ if (!chosen) {
     }
   }
   out.drcBlockers = blockers.slice(0, 24);
+  out.drcBlockersWithPour = blockersPour.slice(0, 24);
   const slotHit = blockers.some(b => String(b.obj || '').indexOf('Slot') >= 0);
+  const slotN = (slotGeom.slots || []).length || slotHazards.length;
   let hint = '';
-  if (slotHit && slotHazards.length) {
-    hint = '；冲突点落在板上的 ' + slotHazards.length + ' 处无网络定位槽（slot）附近。'
-      + '引擎不把 slot 当障碍，加 clearance 也推不开（实测 clearance/padClearance 调大后更差），'
-      + '可选处置：① 换定位柱为通孔的连接器封装；② 手工改这几段走线绕开；'
-      + '③ 旋转连接器，让引脚逃逸方向离开槽区。';
+  if (slotHit && slotN) {
+    const who = escapeBlocked.filter(t => t && t.pad).slice(0, 6)
+      .map(t => t.net + '.' + t.pad + ' 出线' + t.atMil + 'mil 处 ' + t.distMil + 'mil');
+    hint = '；冲突点落在板上的 ' + slotN + ' 处定位槽（slot，封装内 layerId=12 的 FILL）附近。'
+      + '引擎不把 slot 当障碍（实测禁布区 NO_WIRES 也无效，线仍走进 10.7mil < 12mil 边界），'
+      + '所以这是布局几何问题，不是参数问题。'
+      + (who.length ? '朝着板内直出就会撞槽的焊盘共 ' + escapeBlocked.length + ' 个：' + who.join('、') + '。' : '')
+      + '可选处置：① 换定位柱为通孔的连接器封装；② 这几根电源线改由脚本预布（绕开槽）后再交引擎；'
+      + '③ 换朝向重新布局，让被卡焊盘的逃逸方向离开槽区。';
   } else if (blockers.length) {
     hint = '；冲突清单见 drcBlockers（对象类型 / 实测间距 / 规则要求 / 坐标）';
   }
