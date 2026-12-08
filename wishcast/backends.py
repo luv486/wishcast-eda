@@ -56,7 +56,10 @@ def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str =
            .replace("%REPAIR%", _REPAIR_JS)
            .replace("%STEP0%", step0)
            .replace("%REPAIR_SCOPE%", repair_scope))
-    leftover = sorted(set(re.findall(r"%[A-Z][A-Z0-9_]*%?", out)))
+    # 只看模板本体声明的占位符是否都消失，不要在渲染产物上扫——
+    # 数据里合法出现的百分号（如器件理由 "±2%RH"）会被误判成残留占位符。
+    wanted = set(re.findall(r"%[A-Z][A-Z0-9_]*%", template))
+    leftover = sorted(p for p in wanted if p in out)
     if leftover:
         raise BackendError(
             f"JS 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")
@@ -64,11 +67,22 @@ def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str =
 
 
 def _render_pcb_js(template: str, subs: dict[str, str]) -> str:
-    """PCB 阶段模板渲染。与 _render_js 同一铁律：占位符残留即报错，不静默。"""
+    """PCB 阶段模板渲染。与 _render_js 同一铁律：占位符残留即报错，不静默。
+
+    2026-12-08 23:00 修正一处误报：原来在**渲染产物**上扫 `%[A-Z][A-Z0-9_]*%?`，
+    结果把器件选型理由里的 "±2%RH"（相对湿度）当成占位符，凡带 I2C 温湿度传感器的板型
+    直接抛「模板占位符未替换：['%RH']」，artifacts 为 null、整块板子出不来。
+    现在改为：只在**模板本体**取占位符集合，再核对每个都有实参、且渲染后确实消失。
+    """
+    wanted = set(re.findall(r"%[A-Z][A-Z0-9_]*%", template))
+    missing = sorted(wanted - set(subs))
+    if missing:
+        raise BackendError(
+            f"PCB 模板占位符缺少实参：{missing}（模板与参数不一致，请检查）")
     out = template
     for key, val in subs.items():
         out = out.replace(key, val)
-    leftover = sorted(set(re.findall(r"%[A-Z][A-Z0-9_]*%?", out)))
+    leftover = sorted(p for p in wanted if p in out)
     if leftover:
         raise BackendError(
             f"PCB 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")

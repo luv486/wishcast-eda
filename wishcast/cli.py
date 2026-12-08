@@ -84,7 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-pcb", action="store_true",
                     help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
     ap.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
-                    help="PCB 铜箔层数（默认 2 层；4 层含 GND 内层平面，探针八实测）")
+                    help="PCB 铜箔层数（默认 2 层）。**必须知道 4 层的真实效果**：内层默认是 "
+                         "SIGNAL 类型且参与布线，接口没有 setLayerType，所以拿不到「独立干净的 "
+                         "GND 平面」——实测层 15 被布了 11 段非 GND 走线，GND 铜皮被切碎，"
+                         "且耗时翻倍。详见 docs/2026-12-08_2300_四层叠层实测_内层被当信号层用.md")
     ap.add_argument("--pcb-rounds", type=int, default=3, choices=[1, 2, 3, 4, 5],
                     help="PCB 布局重试轮数（默认 3）：布不通就重跑布局、重画板框再布，"
                          "用来对冲 autoLayout 的随机性；1 表示不重试")
