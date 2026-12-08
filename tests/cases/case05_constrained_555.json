@@ -1,0 +1,16 @@
+{
+  "id": "case05_constrained_555",
+  "name": "带成本与尺寸约束的 555 呼吸灯板",
+  "wish": "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒，成本控制在10元以内，尺寸不超过35x30mm",
+  "expect": {
+    "board_type": "timer_led",
+    "functions_contains": ["breathing_led", "timer_555"],
+    "period_ms": 2000.0,
+    "max_cost_cny": 10.0,
+    "board_size_mm": [35.0, 30.0],
+    "cost_within_limit": true,
+    "verdict": "PASS",
+    "min_bom_items": 10
+  },
+  "notes": "验证官方挑战目标里的成本约束与结构约束：一句话里的'成本控制在10元以内''尺寸不超过35x30mm'要被解析成 max_cost_cny / board_size_mm，并由 R10 用真实上限判定（不是 None 占位）。尺寸上限在 PCB 阶段作为布局重试的取舍条件。"
+}

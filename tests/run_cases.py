@@ -54,6 +54,18 @@ def check_case(case: dict) -> tuple[bool, list[str]]:
         eq("period_ms", spec.period_ms, exp["period_ms"])
     if "verdict" in exp:
         eq("verdict", report["summary"]["verdict"], exp["verdict"])
+    # 约束（官方挑战目标里的"成本约束 / 结构约束"）：既要解析对，也要真的参与判定
+    if "max_cost_cny" in exp:
+        eq("max_cost_cny", spec.constraints.get("max_cost_cny"), exp["max_cost_cny"])
+    if "board_size_mm" in exp:
+        eq("board_size_mm", spec.constraints.get("board_size_mm"), exp["board_size_mm"])
+    if exp.get("cost_within_limit"):
+        lim = spec.constraints.get("max_cost_cny")
+        cost = report["summary"]["bom_cost_cny"]
+        if lim is None:
+            failures.append("需求里写了成本上限，但 max_cost_cny 没解析出来")
+        elif cost > lim:
+            failures.append(f"BOM ¥{cost} 超出预算上限 ¥{lim}")
     if "min_bom_items" in exp and len(bom) < exp["min_bom_items"]:
         failures.append(f"bom 条目数 {len(bom)} < 期望最少 {exp['min_bom_items']}")
     for fn in exp.get("functions_contains", []):

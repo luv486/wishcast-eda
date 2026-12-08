@@ -1864,7 +1864,8 @@ class LcedaBackend:
                     and result.get("projectUuid") and result.get("schematicUuid")):
                 result["pcb"] = self._run_pcb_stage(
                     sid, result["projectUuid"], result["schematicUuid"],
-                    out_dir, friendly, pcb_layers, pcb_rounds)
+                    out_dir, friendly, pcb_layers, pcb_rounds,
+                    max_size_mm=(spec.constraints or {}).get("board_size_mm"))
         finally:
             self.close_session(sid)
 
@@ -1992,7 +1993,7 @@ class LcedaBackend:
 
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
                        out_dir: Path, title: str, copper_layers: int = 2,
-                       rounds: int = 3) -> dict[str, Any]:
+                       rounds: int = 3, max_size_mm: list | None = None) -> dict[str, Any]:
         """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
 
         实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
@@ -2018,6 +2019,8 @@ class LcedaBackend:
             # 时间预算：到点就停止重试，用已跑完的最好结果收尾，不让一次生成无限拖
             "%MAX_ROUNDS%": str(rounds),
             "%BUDGET_MS%": str(int(os.environ.get("WISHCAST_PCB_BUDGET_MS", 720_000))),
+            # 结构约束：需求里写了"尺寸不超过 30x25mm"才有值，否则 null（不臆造上限）
+            "%MAX_SIZE_MM%": json.dumps(max_size_mm) if max_size_mm else "null",
         })
         try:
             # 布局作业 ~3 分钟/轮 + 布线 900s 内部上限；多轮时整体放宽
@@ -2044,6 +2047,20 @@ class LcedaBackend:
         pour = res.get("pour") or {}
         if pour.get("rolled_back") and res.get("verdict") == "PASS":
             res["note"] = "覆铜后 DRC 未清零，已自动回滚覆铜并复查通过——降级为无覆铜可投板"
+        # 结构约束核对（需求里写了"尺寸不超过 WxH"才有值）
+        sl = res.get("sizeLimit") or {}
+        if sl and sl.get("actualMm"):
+            act = "×".join(str(v) for v in sl["actualMm"])
+            lim = "×".join(str(v) for v in sl.get("limitMm") or [])
+            if sl.get("ok"):
+                msg = f"满足尺寸上限 {lim}mm（实测 {act}mm）"
+            else:
+                # 超限时给出"最小可行尺寸"：这是本次所有布局轮里唯一布通那一版的实测尺寸，
+                # 是经验下界而不是证明过的下界，所以措辞用"约"。
+                msg = (f"尺寸 {act}mm 超出上限 {lim}mm"
+                       f"{'，已退回「能布通优先」的布局' if sl.get('fallbackUsed') else ''}"
+                       f"；最小可行尺寸约 {act}mm")
+            res["note"] = ((res.get("note") or "") + "；" + msg).strip("；")
         return res
 
     @staticmethod

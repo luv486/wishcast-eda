@@ -4,3 +4,7 @@ out/
 .venv/
 *.egg-info/
 .pytest_cache/
+# 本地生成物：验收跑批与临时输出，都不该进仓库（评委 clone 后看到的是干净源码）
+accept/
+tmp/
+*.log

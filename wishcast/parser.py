@@ -40,6 +40,47 @@ _I_OUT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:a|A)(?![A-Za-z0-9])")
 _I_MA = re.compile(r"(\d+(?:\.\d+)?)\s*(?:ma|mA|毫安)")
 _PERIOD = re.compile(r"(\d+(?:\.\d+)?)\s*(秒|s\b|ms|毫秒)")
 
+# 成本 / 结构约束（官方"挑战目标"里的两项）。
+# 原来 constraints 被硬编码成 {"max_cost_cny": None, "layers": 2, "board_size_mm": None}，
+# 字段在、能力不在。这里补解析，原则是**没说到就保持 None**：
+# 臆造一个上限会让 R10 拿假上限判失败，比不支持更糟。
+# 三个成本写法分开列，宁可漏抓也不要抓错数字（"5V"不是 5 块）。
+_COST_UNIT = re.compile(
+    r"(?:成本|价格|造价|预算|费用|BOM)[^\d\n¥￥]{0,8}?"
+    r"(\d+(?:\.\d+)?)\s*(?:元|块钱|块|rmb|人民币)", re.I)
+_COST_SYM = re.compile(r"[¥￥]\s*(\d+(?:\.\d+)?)")
+_COST_CAP = re.compile(r"(\d+(?:\.\d+)?)\s*(?:元|块钱|块)\s*(?:以内|以下|之内|封顶|上限)", re.I)
+# 尺寸必须带尺寸类关键词才认："30x25mm" 单看可能是别的参数。
+_SIZE = re.compile(
+    r"(?:尺寸|大小|板框|外形|板子|不超过|不大于|控制在|限制在)[^\d\n]{0,6}?"
+    r"(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)", re.I)
+
+
+def _find_constraints(text: str) -> dict:
+    """从需求里抽成本上限与板框上限；抽不到就是 None，不做默认值填充。"""
+    cost = None
+    for pat in (_COST_UNIT, _COST_SYM, _COST_CAP):
+        m = pat.search(text)
+        if m:
+            try:
+                v = float(m.group(1))
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                cost = round(v, 2)
+                break
+    size = None
+    m = _SIZE.search(text)
+    if m:
+        try:
+            w, h = float(m.group(1)), float(m.group(2))
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if w > 0 and h > 0:
+            # 排序存：布局可以把板子转 90°，判据按"长边配长边、短边配短边"更合理
+            size = [round(max(w, h), 2), round(min(w, h), 2)]
+    return {"max_cost_cny": cost, "board_size_mm": size}
+
 # 通用词：只表达"要做个板子"这类意图，不携带电气信息。命中即从"未识别"里剔除。
 _GENERIC_WORDS: tuple[str, ...] = (
     "电路", "原理图", "电路图", "板子", "板", "扩展坞", "拓展坞", "转接板", "模块",
@@ -63,6 +104,10 @@ _KNOWN_WORDS: frozenset[str] = frozenset(
     "锂电池", "锂电", "lipo", "18650", "聚合物电池", "type-c", "typec",
     "type c", "usb-c", "usb_a", "usb-a", "usb a", "排针", "杜邦", "端子",
     "周期", "秒", "毫秒", "ms", "呼吸周期", "稳压", "降压", "升压", "压差",
+    # 约束类说法：被 _find_constraints 认领，不该再算"未识别"
+    "成本", "价格", "造价", "预算", "费用", "元", "块钱", "rmb", "人民币",
+    "以内", "以下", "之内", "封顶", "上限", "不超过", "不大于", "控制在", "限制在",
+    "尺寸", "大小", "板框", "外形", "mm", "毫米",
 }
 
 # 未识别片段的切分单元：中英混排按词切，中文按 2-4 字滑窗（中文没有空格分词）。
@@ -130,6 +175,9 @@ def _find_unknown(text: str) -> list[str]:
             if not t or t.lower() in _KNOWN_WORDS:
                 continue
             if _is_numeric(t):
+                continue
+            # "30x25mm" 里的 "x25" 是尺寸乘号的连写，剥掉乘号后是纯数字，不算未知词
+            if _is_numeric(t.lstrip("xX×*")):
                 continue
             key = t.lower()
             if key not in seen:
@@ -253,6 +301,8 @@ def parse_wish(text: str) -> DesignSpec:
     if unknown:
         confidence = max(0.1, confidence - 0.15 * len(unknown))
 
+    cons = _find_constraints(text)
+
     return DesignSpec(
         title=title,
         raw_text=text,
@@ -261,7 +311,8 @@ def parse_wish(text: str) -> DesignSpec:
         interfaces=sorted(set(interfaces)),
         power=power,
         period_ms=period_ms,
-        constraints={"max_cost_cny": None, "layers": 2, "board_size_mm": None},
+        constraints={"max_cost_cny": cons["max_cost_cny"], "layers": 2,
+                     "board_size_mm": cons["board_size_mm"]},
         unknown_terms=unknown,
         confidence=round(confidence, 2),
     )
