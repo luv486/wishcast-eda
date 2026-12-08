@@ -11,8 +11,8 @@
     - 纯确定性：同一颗器件两次导出的引脚/字段完全一致。
 
 CLI：
-    python -m wish2hw --export-facts TPS563201
-    python -m wish2hw --export-facts C116592 --out facts/tps563201.json
+    python -m wishcast --export-facts TPS563201
+    python -m wishcast --export-facts C116592 --out facts/tps563201.json
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from .backends import BackendError, LcedaBackend
 _RULES_JS = (Path(__file__).with_name("rules_infer.js")).read_text(encoding="utf-8")
 
 
-# JS 侧脚本：取件 -> 读库字段 -> 读符号几何引脚 -> 调 WISH2HW_INFER.facts()
+# JS 侧脚本：取件 -> 读库字段 -> 读符号几何引脚 -> 调 WISHCAST_INFER.facts()
 # 只读取件，不创建/打开工程，也不需要图页就绪，所以比生成链路轻得多。
 _EXPORT_JS = r"""
 const CFG = %CFG%;
@@ -111,7 +111,7 @@ try {
   };
   out.geometryError = geoErr;
   if (pins.length) {
-    out.facts = WISH2HW_INFER.facts(meta);
+    out.facts = WISHCAST_INFER.facts(meta);
     out.ok = true;
   } else {
     out.error = '取到了器件但读不到引脚几何，无法导出事实' + (geoErr ? '：' + geoErr : '');

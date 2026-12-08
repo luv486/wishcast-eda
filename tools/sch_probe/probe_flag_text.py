@@ -31,7 +31,7 @@ sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 DEFAULT_PROJECT = "ff4475ffd1a14ba2a518cffdd3580504"   # 之前探针留下的空工程
 

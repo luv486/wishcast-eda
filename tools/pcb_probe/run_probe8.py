@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 PROJECT_UUID = "534c8f8685174a1dba13f0ff0033967d"
 SCH_UUID = "88f6735453474881"

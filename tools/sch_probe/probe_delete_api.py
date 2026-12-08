@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 JS = r"""
 const out = { stage: 'probe', names: [], props: [], err: null };

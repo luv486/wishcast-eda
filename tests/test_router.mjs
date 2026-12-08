@@ -15,8 +15,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, '..', 'wish2hw', 'router.js'), 'utf8');
-const WISH2HW_ROUTER = (new Function(src + '\nreturn WISH2HW_ROUTER;'))();
+const src = fs.readFileSync(path.join(here, '..', 'wishcast', 'router.js'), 'utf8');
+const WISHCAST_ROUTER = (new Function(src + '\nreturn WISHCAST_ROUTER;'))();
 
 const GRID = 5;
 let failures = 0;
@@ -81,7 +81,7 @@ const nets = [
   { net: '3V3',  pins: [{ ref: 'U2', pinNumber: '4' }] },
 ];
 
-const res = WISH2HW_ROUTER.planRoutes({
+const res = WISHCAST_ROUTER.planRoutes({
   components: JSON.parse(JSON.stringify(components)),
   nets, grid: GRID, stub: 20,
 });
@@ -114,7 +114,7 @@ for (const r of res.routes) {
 
 // ---- 2. 引脚覆盖 ----
 // 信号网络：每条折线自己覆盖全部引脚；电源网络：允许"引脚上直接放符号"而不画线
-const isFlagNet = (net) => !!WISH2HW_ROUTER.flagKindOf(net);
+const isFlagNet = (net) => !!WISHCAST_ROUTER.flagKindOf(net);
 for (const n of nets) {
   if (isFlagNet(n.net)) continue;
   for (const want of n.pins) {
@@ -172,7 +172,7 @@ const hitBox = (a, b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y
 const MIN_PIN_DIST = 40;
 const allPins = components.flatMap((c) => c.pins.map((p) => [p.x, p.y]));
 for (const f of res.flags) {
-  const d = WISH2HW_ROUTER.flagDirOf(f.rotation, f.kind);
+  const d = WISHCAST_ROUTER.flagDirOf(f.rotation, f.kind);
   const owner = res.routes.find((r) => r.net === f.net &&
     r.points[r.points.length - 1][0] === f.x && r.points[r.points.length - 1][1] === f.y);
   if (owner && owner.points.length >= 2) {
@@ -181,7 +181,7 @@ for (const f of res.flags) {
     check(vx * d[0] + vy * d[1] >= 0,
       `[${f.net}] 符号 (${f.x},${f.y}) 朝向反了：伸出方向 ${d}，出线方向 (${vx},${vy})`);
   }
-  const b = WISH2HW_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
+  const b = WISHCAST_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
   for (const cb of compBoxes) {
     check(!hitBox(b, cb), `[${f.net}] 符号占位（含文字）压到了 ${cb.ref} 本体`);
   }
@@ -206,12 +206,12 @@ for (const r of res.routes) {
   if (!r.label) continue;
   const vert = segVerticalAt(r, r.label);
   labelRecs.push({ net: r.net, xy: r.label, vert,
-                   box: WISH2HW_ROUTER.labelBox(r.label[0], r.label[1], r.net.length, vert) });
+                   box: WISHCAST_ROUTER.labelBox(r.label[0], r.label[1], r.net.length, vert) });
 }
 for (const L of labelRecs) {
   for (const cb of compBoxes) check(!hitBox(L.box, cb), `[${L.net}] 标签文字压到 ${cb.ref} 本体`);
   for (const f of res.flags) {
-    const fb = WISH2HW_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
+    const fb = WISHCAST_ROUTER.flagBox(f.x, f.y, f.rotation, f.kind, f.net);
     check(!hitBox(L.box, fb), `[${L.net}] 标签文字压到 [${f.net}] 的网络符号`);
   }
   for (const [px, py] of allPins) {

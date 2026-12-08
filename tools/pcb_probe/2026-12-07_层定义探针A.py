@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
 
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 CODE = r"""
 const out = {ok:false, layers:[], err:null};

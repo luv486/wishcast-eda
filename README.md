@@ -1,4 +1,4 @@
-# 许愿式硬件开发 Agent（wish2hw）
+# 许愿式硬件开发 Agent（wishcast）
 
 > 一句话需求 → 结构化设计意图 → 自动选型/BOM → 电气规则校验 → EDA 工程与制造文件
 >
@@ -14,7 +14,7 @@
 3. **规则靠事后检查**：电容耐压、Type-C CC 下拉、I2C 上拉，漏一个就返板。
 4. **改动靠重画**：需求一变，前面三步重来。
 
-`wish2hw` 把这 4 步压缩成一条可复现、可核验的命令行链路：**输入一句中文，输出带证据的设计意图、BOM、校验报告和制造文件清单**。
+`wishcast` 把这 4 步压缩成一条可复现、可核验的命令行链路：**输入一句中文，输出带证据的设计意图、BOM、校验报告和制造文件清单**。
 
 ## 快速开始
 
@@ -25,13 +25,13 @@ git clone https://github.com/luv486/jialichuang-aifuzhuguajia-shiyan-001.git
 cd jialichuang-aifuzhuguajia-shiyan-001
 
 # 1) 一句话生成设计
-python -m wish2hw "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒" --out out/demo
+python -m wishcast "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒" --out out/demo
 
 # 2) 跑全部测试案例
 python tests/run_cases.py
 
 # 3) 查看 EDA 客户端/CLI 状态
-python -m wish2hw --probe
+python -m wishcast --probe
 ```
 
 Windows 下控制台若出现中文乱码，先执行 `chcp 65001`。
@@ -78,7 +78,7 @@ out/caseXX/
 典型场景是降压板把 MP1584EN 换成 TPS54302DDCR（现成示例 `tests/bom_tps54302.json`）：
 
 ```bash
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda \
   --out out/swap_tps54302 --bom tests/bom_tps54302.json
 ```
 
@@ -124,8 +124,8 @@ python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
 不画线、不碰在线生成链路，纯确定性：
 
 ```bash
-python -m wish2hw --export-facts TPS563201 --out facts/tps563201.json
-python -m wish2hw --export-facts C116592     # 也可用立创编号；默认写到 out/
+python -m wishcast --export-facts TPS563201 --out facts/tps563201.json
+python -m wishcast --export-facts C116592     # 也可用立创编号；默认写到 out/
 ```
 
 输出含逐脚归类、已知不接线脚（NC/内部 LDO/模式脚，带原因）、真正认不出的脚、
@@ -142,10 +142,10 @@ python -m wish2hw --export-facts C116592     # 也可用立创编号；默认写
 
 ```bash
 # 1) 基线：记录工程 UUID 与选型快照
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/base
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/base
 
 # 2) 改输出电压：只换 R_FB2，原位放回，只复核 FB 网络
-python -m wish2hw "12V输入，5V/500mA稳压输出" --backend lceda \
+python -m wishcast "12V输入，5V/500mA稳压输出" --backend lceda \
   --out out/rev --revise-from out/base
 ```
 
@@ -213,13 +213,13 @@ DesignSpec           统一的中间表示（板型/功能/接口/电源/约束�
 
 ```bash
 # 探测客户端、版本与 CLI 就绪状态
-python -m wish2hw --probe
+python -m wishcast --probe
 
 # 真实驱动 EDA：建工程 → 找原理图 → 激活图页 → 按立创编号放元件 → 自动接线 → DRC → 导出 BOM
-python -m wish2hw "锂电池供电的555呼吸灯板，Type-C充电，周期2秒" --backend lceda --out out/eda
+python -m wishcast "锂电池供电的555呼吸灯板，Type-C充电，周期2秒" --backend lceda --out out/eda
 
 # 复验预置的立创编号表（用真实器件库回查编号/封装是否还对得上）
-python -m wish2hw --verify-lcsc
+python -m wishcast --verify-lcsc
 ```
 
 一次真实运行的实际回报（非示意，2026-12-05 实测）：
@@ -253,7 +253,7 @@ python -m wish2hw --verify-lcsc
   "drc": { "passed": true, "total": 2,
            "tally": { "fatalError": 0, "error": 0, "warn": 2, "other": 0 },
            "levels": { "blocking": 0, "cosmetic": 0, "review": 2 } },
-  "eda_bom": { "name": "wish2hw_bom.csv", "size": 1852 }
+  "eda_bom": { "name": "wishcast_bom.csv", "size": 1852 }
 }
 ```
 
@@ -319,7 +319,7 @@ python -m wish2hw --verify-lcsc
 - **USB 转串口（CH340C）能力线全程真机验证**（2026-12-06）：引脚名取自 `--export-facts` 实测（CH340C=C84681，Type-C 数据脚 DP1/DN1/DP2/DN2 两侧全接），真机 7/7 放置、**引脚复核 27/27**、DRC 0 error；重开工程复核 27/27，回读确认 `U1.5(D+)→UDP`、`J1.A6/B6→UDP`、`V3→C_V3`。
 - **PCB 最小闭环已真机打通**（2026-12-06 探针）：建板关联原理图 → 强制导入（焊盘带网络）→ Polyline 板框 → Gerber 制版包，全部实测通过；布局/布线尚未做（官方 autoLayout/autoRouting 待探），详见 `docs/PCB探针实录.md`。
 - **工程、原理图、元件均为 EDA 真实对象**：15/15 元件按立创编号精确取件，EDA 侧可导出真实 BOM。
-- **自动接线是自研网格对齐布线器**（`wish2hw/router.js`），不是 EDA 的 `autoRouting`。原因：`autoRouting` 自选通道坐标（实测 `105.83` / `286.36` / `280.61` 恰好是两排引脚的中点），5 的倍数取中点必然产生 2.5 偏移，每条走线的端点都落在网格外，DRC 报 `NETOBJECTONGRID`。既然算通道是它自己的事，就不让它算：读回引脚绝对坐标 → 自己生成短线写回 → 自己命名网络。
+- **自动接线是自研网格对齐布线器**（`wishcast/router.js`），不是 EDA 的 `autoRouting`。原因：`autoRouting` 自选通道坐标（实测 `105.83` / `286.36` / `280.61` 恰好是两排引脚的中点），5 的倍数取中点必然产生 2.5 偏移，每条走线的端点都落在网格外，DRC 报 `NETOBJECTONGRID`。既然算通道是它自己的事，就不让它算：读回引脚绝对坐标 → 自己生成短线写回 → 自己命名网络。
   - 画法不是"引脚到引脚连线"，而是**人手绘原理图的两件套**：电源网络用**网络符号**（GND/VIN/VOUT，符号落在线端），信号网络用**短线 + 同名标签**（SW/FB/BST/COMP…）。上一版把每个网络连成跨板折线，结果 5 条线在同一个 y 通道互相压线，被 EDA 并成一个 WIRE 组、整板 26 个脚有 20 个被改成 `COMP`。
   - 五种板型实测：**引脚复核 139/139 全对**、**网格外顶点 0 个**、**网络 100% 连通**，警告从合计 40 条降到 7 条，剩下的全是"设计允许的悬空脚"（NC / FREQ / Type-C B8 / 未用 IO）与 1 条匿名网名，一条网格噪声都没有。
   - 命名语义来自 4 个对照实验：同名但**互不相接**的两次 `create` 各成一组、各自保留网络名；两条互不相接的线挂**同名标签**后 `net` 都变成该名字且仍是独立 primitive（标签即连通）；整板直接给导线写网络名反而会串网（降压板 26 个脚错 6 个）；`setNetlist(..., 'Wire')` 会**自己画线**并把板子短接，所以干脆完全不导入网表。
@@ -334,7 +334,7 @@ python -m wish2hw --verify-lcsc
 - **改图：不是不能改，是只能"删了重画"**。实测（`tmp/probe_live.js`，v4.1.126）：业务层 `sch_PrimitiveWire.modify(id,{line})` 返回新几何但读回仍是原坐标（空转）；而业务层 `sch_PrimitiveWire.delete([id])` 返回 `true`、`getAll` 归零、`save()` 后重开仍为 0——**真的会删**。早前"改不了图"的结论测的是源数据层 `remove`（静默失败），结论已修正。
 - **自愈按网络重建，不按单脚修**：在 `U1.1`（SW）上放一个 VOUT 符号，四个 SW 脚会**全部**变成 VOUT——因为信号线是「空名导线 + 同名标签」，同名标签把几条线绑成同一个网络，符号落上去整条网络被改名。所以修复流程是：定位 → 删掉该网络的一切（符号、以它引脚为端点的线、锚在这些点的标签）→ 按规则把该网络每个脚重新铺一遍 → 重新复核，最多 2 轮、没改善就停。`--fault U1.1=VOUT` 可复现：复核 22/26 → 自愈删 18 处、重画 7 处 → **26/26**，重开工程 4 个 SW 脚全对。
 - **网格是 5 单位（0.05in），不是 10**。`autoRouting` 没有网格参数（`ISCH_DocumentAutoRoutingOptions` 只有 `uuids/netlist/designatorDeviceTypeMap`），无法从源头要求它对齐网格——这也是自研布线器存在的直接原因。
-- **换器件不再静默失败（规则推断层）**：`_net_rules` 是「型号字符串匹配模板」，换一颗同类 DC-DC（TPS5430 / MP2315 / SY8205 / LM317）就返回 0 条规则——元件照放、线一条不画，看到的是"放置 10/10 成功"却没接线的板。现在模板为空时改走 `wish2hw/rules_infer.js`：用**引脚功能别名**（`IN|VIN|VI`、`SW|LX|PH`、`FB|VFB|ADJ`、`BST|BOOT`、`GND|VSS|EP`）+ **引脚结构签名**（有自举脚 ⇒ 高边驱动 ⇒ 降压类）+ **立创库拓扑字段**（`Function=降压型` / `Topology=升压式` / `Description`）推断接线。实测换 TPS54302 → 20 条规则、20/20 引脚全对；换 MP2315（库无描述，且有 `VCC`／`AAM` 脚）→ 20/20，两个脚如实留空并说明原因。2026-12-06 又补测三颗全新芯片：TPS563201（自举脚 `VBST`）、MP2307 / SY8205（自举脚 `BS`、散热焊盘 `EXP`）——它们曾因别名表缺项导致「流程报成功但自举电容没接」的静默错误；现在别名表覆盖 `VBST|BS|EXP|FEEDBACK|ONOFF`，真机换 TPS563201 生成 20 条规则、20/20 引脚全对，回读确认 `VBST→BST`、`C_BST→BST/SW`。非标准命名（如 XL1509 的 `OUTPUT` 开关脚）仍明确拒绝，不猜。
+- **换器件不再静默失败（规则推断层）**：`_net_rules` 是「型号字符串匹配模板」，换一颗同类 DC-DC（TPS5430 / MP2315 / SY8205 / LM317）就返回 0 条规则——元件照放、线一条不画，看到的是"放置 10/10 成功"却没接线的板。现在模板为空时改走 `wishcast/rules_infer.js`：用**引脚功能别名**（`IN|VIN|VI`、`SW|LX|PH`、`FB|VFB|ADJ`、`BST|BOOT`、`GND|VSS|EP`）+ **引脚结构签名**（有自举脚 ⇒ 高边驱动 ⇒ 降压类）+ **立创库拓扑字段**（`Function=降压型` / `Topology=升压式` / `Description`）推断接线。实测换 TPS54302 → 20 条规则、20/20 引脚全对；换 MP2315（库无描述，且有 `VCC`／`AAM` 脚）→ 20/20，两个脚如实留空并说明原因。2026-12-06 又补测三颗全新芯片：TPS563201（自举脚 `VBST`）、MP2307 / SY8205（自举脚 `BS`、散热焊盘 `EXP`）——它们曾因别名表缺项导致「流程报成功但自举电容没接」的静默错误；现在别名表覆盖 `VBST|BS|EXP|FEEDBACK|ONOFF`，真机换 TPS563201 生成 20 条规则、20/20 引脚全对，回读确认 `VBST→BST`、`C_BST→BST/SW`。非标准命名（如 XL1509 的 `OUTPUT` 开关脚）仍明确拒绝，不猜。
   - 证据不足时**不猜**：分不清升压降压就要求 `--topology buck|boost|linear`；"线性稳压"与 BOM 里的电感矛盾时直接拒绝（LM2596 的开关脚就叫 `OUTPUT`，按名字会被误判成 LDO）。拒绝发生在**放置元件之前**，不留半成品工程。
   - 别名表刻意不含 `VCC/VDD`：MP2315 的 7 脚叫 `VCC`，是内部 LDO 输出，按 VIN 处理会短到输入轨上。
   - 换芯片后留下的孤儿件（如没有补偿脚时的 `R_COMP/C_COMP`）逐条报出，而不是留给 DRC 去报"悬空"。
@@ -352,8 +352,8 @@ python -m wish2hw --verify-lcsc
 依赖、毫秒级返回，前端拿它决定**弹不弹窗、弹什么**：
 
 ```bash
-python -m wish2hw --preflight "生成usb拓展坞的电路图"
-python -m wish2hw --preflight "12V转3.3V" --json
+python -m wishcast --preflight "生成usb拓展坞的电路图"
+python -m wishcast --preflight "12V转3.3V" --json
 ```
 
 结论分四类，不是"成功/失败"两分：
@@ -382,8 +382,8 @@ HUB 芯片选型、没有差分线布线、没有 ESD 保护规则——**对齐
 全链路验收原本要手工串 6+ 条命令，换人或换模型极易漏步骤。现在一条命令跑完：
 
 ```bash
-python -m wish2hw.accept --level quick --out D:/ai_work/accept   # L0+L1，不碰 EDA
-python -m wish2hw.accept --level full  --out D:/ai_work/accept   # 加真机 L2+L3
+python -m wishcast.accept --level quick --out D:/ai_work/accept   # L0+L1，不碰 EDA
+python -m wishcast.accept --level full  --out D:/ai_work/accept   # 加真机 L2+L3
 ```
 
 | 层 | 内容 | 耗时量级 | 何时跑 |
@@ -402,10 +402,42 @@ python -m wish2hw.accept --level full  --out D:/ai_work/accept   # 加真机 L2+
 **26/26**、DRC 0 fatal 0 error；增量改版只改 `R_FB2`、只动 `FB` 网络；
 重开复核 26/26。
 
+## 配套工具 gild（同一会话桥的第二个入口）
+
+`gild` 原名 `image2pcb`，是把"一张画稿/照片"做成可下单沉金工艺 PCB 的配套工具。
+它存在的意义不只是多一个功能，而是证明这套 EDA 会话桥**不是一次性工程**：
+同一套 `backends.py` / 落图策略 / 自检框架，换一个上游输入即可产出另一类可投板文件。
+
+```bash
+# 一张图 → 只做正面（背面留空）
+python -m gild 图.png --width-mm 50
+
+# 两张图 → 正反各一张，各走自己的分色链路
+python -m gild 正面.png 背面.png --width-mm 50
+
+# 先看四版完整效果图，选定后定版落图（不重算分色）
+python -m gild 图.png --width-mm 50 --variants
+python -m gild --pick 2 --from out/xxx
+```
+
+关键能力（均有真机实测）：异形板框（沿画稿取形，或用实拍照片做透视校正标定）、
+挂孔/长圆槽(G85)/无孔三种悬挂方案、黑金白三色分层、沉金面积按正背合计判 20% 并带五档降级、
+铜层开缝解决 EDA 裁掉内环导致孔洞填实、出厂自检 8~12 项数值判据。
+
+实测记录：正八边形异形板 77.09mm → 12/12 自检通过；两张独立图双面 → 9/9 通过，
+背面铜区域 592.9/601.9mm²（99%）；四版对比定版 → 8/8 通过，铜面积 383.7/414.0mm²（93%）。
+
+依赖 Pillow（不在标准库），装在独立目录，用环境变量指向，不污染主包：
+
+```bash
+# 默认读 D:/ai_work/deps/gild；旧变量 IMAGE2PCB_DEPS 仍兼容
+export GILD_DEPS=/path/to/deps
+```
+
 ## 目录结构
 
 ```
-wish2hw/          # 主包：parser/spec/design/lcsc/bomfile/revise/facts/preflight/accept/router.js/rules_infer.js/verify/backends/cli
+wishcast/          # 主包：parser/spec/design/lcsc/bomfile/revise/facts/preflight/accept/router.js/rules_infer.js/verify/backends/cli
   router.js       # 自研网格对齐布线器（纯函数，EDA 模板内联 + node 单测共用）
   rules_infer.js  # 规则推断层 + facts() 事实导出（纯函数，逐脚归类/AI 提议提示）
   js/             # 外置的 EDA 侧 JS 模板（可静态语法体检，见 tests/check_js_syntax.mjs）
@@ -430,6 +462,12 @@ tests/check_js_syntax.mjs    # EDA 侧 JS 模板语法体检（node，不启动 
 tests/test_router.mjs        # 布线器几何单测（node，不启动 EDA）
 tests/test_rules_infer.mjs   # 规则推断单测（node，喂真实引脚名，不启动 EDA）
 tests/test_facts.mjs         # 事实导出单测（node，逐脚归类/提议提示，不启动 EDA）
+tests/test_gild_preprocess.py # 配套工具 gild 的分色/板框/开缝/多版定版单测（python，不启动 EDA）
+gild/               # 配套工具：图片 → 沉金工艺 PCB（复用同一套会话桥与自检框架）
+  preprocess.py   # 分色、板框、孔/槽、丝印、20% 沉金预算与降级阶梯
+  variants.py     # 四版方案派生、并排对比图、定版复用与冻结参数校验
+  vectorize.py    # 矢量化：绕向判定 + 开缝（解决 EDA 只吃简单多边形）
+  verify.py       # 出厂自检：铜面积/同形/边距/板框闭合/尺寸/挂孔/丝印失败率
 docs/目标验收表.md
 docs/流程复验与优化方案.md
 docs/AI经验闭环方案.md

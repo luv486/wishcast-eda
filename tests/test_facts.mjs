@@ -2,7 +2,7 @@
    不启动 EDA（facts 是纯函数），引脚数据来自真实器件库实测采集。*/
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const INF = require('../wish2hw/rules_infer.js');
+const INF = require('../wishcast/rules_infer.js');
 
 let pass = 0, fail = 0;
 function check(cond, msg) {

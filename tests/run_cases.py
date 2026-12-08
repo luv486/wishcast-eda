@@ -15,10 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wish2hw.backends import MockBackend          # noqa: E402
-from wish2hw.design import bom_total_cost, build_bom, make_plan  # noqa: E402
-from wish2hw.parser import parse_wish              # noqa: E402
-from wish2hw.verify import run_checks              # noqa: E402
+from wishcast.backends import MockBackend          # noqa: E402
+from wishcast.design import bom_total_cost, build_bom, make_plan  # noqa: E402
+from wishcast.parser import parse_wish              # noqa: E402
+from wishcast.verify import run_checks              # noqa: E402
 
 CASES_DIR = ROOT / "tests" / "cases"
 OUT_DIR = ROOT / "out"

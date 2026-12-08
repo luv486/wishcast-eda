@@ -1,9 +1,9 @@
 """命令行入口：一句话需求 -> 设计意图 + 选型 + 校验 + 制造文件。
 
 用法：
-    python -m wish2hw "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒"
-    python -m wish2hw "<需求>" --out out/case01 --backend mock --json
-    python -m wish2hw --probe
+    python -m wishcast "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒"
+    python -m wishcast "<需求>" --out out/case01 --backend mock --json
+    python -m wishcast --probe
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def _parse_fault(text: str | None) -> dict | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="wish2hw", description="许愿式硬件开发：一句话生成可校验的电路设计")
+    ap = argparse.ArgumentParser(prog="wishcast", description="许愿式硬件开发：一句话生成可校验的电路设计")
     ap.add_argument("wish", nargs="?", help="自然语言需求，例如：锂电池供电的555呼吸灯板，Type-C 充电")
     ap.add_argument("--out", default="out", help="输出目录（默认 out）")
     ap.add_argument("--backend", default="mock", choices=["mock", "lceda"], help="EDA 后端")
@@ -152,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.preflight:
         from .preflight import preflight
         if not args.wish:
-            ap.error("--preflight 需要需求文本，例如：python -m wish2hw --preflight \"12V转3.3V\"")
+            ap.error("--preflight 需要需求文本，例如：python -m wishcast --preflight \"12V转3.3V\"")
         res = preflight(args.wish)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -182,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.wish:
-        ap.error("缺少需求文本，例如：python -m wish2hw \"锂电池供电的555呼吸灯板\"")
+        ap.error("缺少需求文本，例如：python -m wishcast \"锂电池供电的555呼吸灯板\"")
 
     spec = parse_wish(args.wish)
     bom = build_bom(spec)

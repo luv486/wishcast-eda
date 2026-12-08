@@ -144,10 +144,10 @@ API 证据来源：api-types.d.ts（pro-api 0.3.99）逐条核对后一次真机
 
 ## 8. 主线接入完成：S5-S7 去占位化（2026-12-06 16:02，真机 E2E PASS）
 
-第七发流程原样搬进生成链路：`wish2hw/js/pcb_stage.js`（外置模板 + 显式占位符，
+第七发流程原样搬进生成链路：`wishcast/js/pcb_stage.js`（外置模板 + 显式占位符，
 残留即报错，与 repair/revise 同一约定）+ `LcedaBackend._run_pcb_stage`。
 
-- **默认输出改变**：`python -m wish2hw "..." --backend lceda` 现在一句话直接产
+- **默认输出改变**：`python -m wishcast "..." --backend lceda` 现在一句话直接产
   `manufacturing/`（gerber.zip + bom.xlsx + pnp.xlsx，嘉立创下单格式）；`--no-pcb` 退回只出原理图
 - 与探针的唯一区别：PCB/板子保留为交付物，不做清理；PCB 失败不回滚原理图，
   verdict=FAILED + 原因如实上报

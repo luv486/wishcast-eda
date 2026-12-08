@@ -145,12 +145,12 @@ const kitRefresh = async () => {
   try { await eda.sch_Document.waitForAllDocsConsistent(); } catch (e) {}
   await sleep(400);
 };
-const kit2 = WISH2HW_REPAIR.makeKit({
+const kit2 = WISHCAST_REPAIR.makeKit({
   eda: eda, base: base, cfg: CFG, out: out,
   pinNetList: pinNetList, ruleNet: ruleNet, PINS: PINS,
   desigOf: function (r) { return r; },
   flagAdded: out.flagAdded, labelAdded: out.labelAdded,
-  router: WISH2HW_ROUTER, refreshDocs: kitRefresh,
+  router: WISHCAST_ROUTER, refreshDocs: kitRefresh,
 });
 let pc = null;
 try { pc = await kit2.check(); }

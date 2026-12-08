@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 PROJECT_UUID = sys.argv[1] if len(sys.argv) > 1 else ""
 OUT_PNG = sys.argv[2] if len(sys.argv) > 2 else "D:/ai_work/tmp/sch_dump/sch.png"
@@ -63,7 +63,7 @@ try {
   for (let k = 0; k < 3 && !file; k++) {
     try {
       file = peelVal(await eda.sch_ManufactureData.getExportDocumentFile(
-        'wish2hw_sch', 'PNG', { theme: 'Black on White', lineWidth: 'Always 1px' },
+        'wishcast_sch', 'PNG', { theme: 'Black on White', lineWidth: 'Always 1px' },
         'Current Schematic Page'));
     } catch (e) { out.exportErr = errStr(e); }
     if (!file) await sleep(1200);

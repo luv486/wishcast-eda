@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 PROJECT_UUID = sys.argv[1] if len(sys.argv) > 1 else "83cdc1dd603c460bb8ee5c3181c4866f"
 OUT_DIR = Path(sys.argv[2] if len(sys.argv) > 2 else "D:/ai_work/tmp/sch_probe_flag3")

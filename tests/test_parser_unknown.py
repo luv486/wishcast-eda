@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wish2hw.parser import parse_wish  # noqa: E402
+from wishcast.parser import parse_wish  # noqa: E402
 
 CASES: list[tuple[str, list[str], str]] = [
     # (需求, 期望的 unknown_terms, 说明)

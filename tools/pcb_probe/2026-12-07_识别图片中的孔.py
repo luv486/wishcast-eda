@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from PIL import Image  # noqa: E402
 
-from image2pcb.holes import detect_holes, draw_candidates  # noqa: E402
+from gild.holes import detect_holes, draw_candidates  # noqa: E402
 
 SRC = Path("D:/ai_work/tmp/2026-12-07_1740_RAILGUN彩图")
 

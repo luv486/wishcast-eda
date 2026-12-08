@@ -1,5 +1,5 @@
 /**
- * wish2hw 原理图布局装箱（纯函数，无 EDA 依赖）
+ * wishcast 原理图布局装箱（纯函数，无 EDA 依赖）
  *
  * 从 backends.py 的 JS 模板里抽出来的：布局是"观感"问题，必须能脱离 EDA 单测，
  * 否则每次调间距都要真机建工程看图，改一次等几分钟。
@@ -14,7 +14,7 @@
  * minX/minY 是外框相对元件原点的偏移（库符号几何给的）。
  * 出参：原地写回 items[].x / .y / .box，并返回 { groups, rowsBottom, centered, warn }。
  */
-var WISH2HW_LAYOUT = (function () {
+var WISHCAST_LAYOUT = (function () {
   'use strict';
 
   function snapTo(v, g) { return Math.round(v / g) * g; }

@@ -1,6 +1,6 @@
 """把斜拍的八角形沉金成品，校正成正投影的八边形素材。
 
-为什么需要：手机实拍是斜视 + 台面背景 + 投影，直接喂给 image2pcb 的后果是
+为什么需要：手机实拍是斜视 + 台面背景 + 投影，直接喂给 gild 的后果是
 板框跟着透视后的八边形走、金/白/黑三色因反光错位。校正后板面是正的八边形，
 尺寸可直接按毫米设定，后续沉金比例才有意义。
 
@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image
 
-DEPS = "D:/ai_work/deps/image2pcb"
+DEPS = "D:/ai_work/deps/gild"
 if DEPS not in sys.path:
     sys.path.insert(0, DEPS)
 

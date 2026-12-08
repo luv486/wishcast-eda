@@ -1,7 +1,7 @@
-"""image2pcb 单测（纯 Python，不碰 EDA）。
+"""gild 单测（纯 Python，不碰 EDA）。
 
-运行：PYTHONPATH="D:/ai_work/projects/jlc-eda-agent;D:/ai_work/deps/image2pcb" \
-      python tests/test_image2pcb_preprocess.py
+运行：PYTHONPATH="D:/ai_work/projects/jlc-eda-agent;D:/ai_work/deps/gild" \
+      python tests/test_gild_preprocess.py
 
 覆盖：
   - 板子几何（边距、挂孔带、板框尺寸）
@@ -21,12 +21,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from image2pcb.geometry import compute_board  # noqa: E402
-from image2pcb.preprocess import (  # noqa: E402
+from gild.geometry import compute_board  # noqa: E402
+from gild.preprocess import (  # noqa: E402
     PreprocessSpec, detect_gold_hue, find_contours, preprocess, shoelace_area,
     try_all_thresholds,
 )
-from image2pcb.verify import verify_gerber  # noqa: E402
+from gild.verify import verify_gerber  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 TMP = Path("D:/ai_work/tmp/i2p_unittest")
@@ -141,7 +141,7 @@ def test_gold_limit_downgrade():
 
 def test_user_holes():
     """用户自定义孔：坐标按画稿 mm 生效，板框反向扩出去兜住孔。"""
-    from image2pcb.geometry import parse_hole
+    from gild.geometry import parse_hole
     img = Image.new("RGB", (200, 200), (0, 0, 0))
     ImageDraw.Draw(img).rectangle((60, 60, 140, 140), fill=(220, 180, 20))
     src = TMP / "hole.png"
@@ -311,7 +311,7 @@ def test_back_preview_not_flipped():
 
 def test_min_feature_filter():
     """低于板厂最小线宽的细线要被形态学开运算滤掉，粗线要保住。"""
-    from image2pcb.preprocess import enforce_min_feature
+    from gild.preprocess import enforce_min_feature
     thin = Image.new("L", (200, 60), 0)
     ImageDraw.Draw(thin).line([(10, 30), (190, 30)], fill=255, width=1)
     out, ratio, k = enforce_min_feature(thin, mm_per_px=0.05, min_feature_mm=0.2)
@@ -338,7 +338,7 @@ def test_contour_area():
 
 def test_keyhole_holes():
     """细线边框/字母 O 这类环形必须保留孔洞，否则会被填成实心大块。"""
-    from image2pcb.vectorize import build_shapes, shoelace, to_keyhole
+    from gild.vectorize import build_shapes, shoelace, to_keyhole
     img = Image.new("L", (300, 300), 0)
     d = ImageDraw.Draw(img)
     d.rectangle((40, 40, 260, 260), fill=255)
@@ -486,7 +486,7 @@ def test_threshold_methods():
     这张图是"黑底白圆"——正是旧版固定阈值会整张判错的形态：
     128 会认为暗部是图案，结果把整片黑底当金，白圆反而没了。
     """
-    from image2pcb import threshold as TH
+    from gild import threshold as TH
 
     img = Image.new("RGB", (240, 240), (16, 16, 16))       # 黑底
     d = ImageDraw.Draw(img)
@@ -547,7 +547,7 @@ def test_polarity_end_to_end():
 
 def test_stroke_modes():
     """描边：only 模式必须把块面压成细线，且线是连通的。"""
-    from image2pcb import stroke as ST
+    from gild import stroke as ST
 
     img = Image.new("RGB", (240, 240), "white")
     d = ImageDraw.Draw(img)
@@ -619,7 +619,7 @@ def test_variants_presets():
     降级会把"块面 21%"偷偷变成"描边 11%"，四版里两版撞成同一张图，
     用户既看不出差异，也看不到自己只超一个点。
     """
-    from image2pcb.variants import build_variants
+    from gild.variants import build_variants
 
     base = PreprocessSpec(source="x.png", width_mm=40)
     vs = build_variants(base, 4)
@@ -635,7 +635,7 @@ def test_variants_presets():
 
 def test_variants_pick_roundtrip():
     """跑两版 -> 选一版：产物搬进最终目录，files 改指新目录，不重算分色。"""
-    from image2pcb.variants import load_result, pick, run_variants
+    from gild.variants import load_result, pick, run_variants
 
     img = Image.new("RGB", (240, 240), "white")
     d = ImageDraw.Draw(img)
@@ -677,7 +677,7 @@ def test_variants_frozen_args():
     """
     from dataclasses import replace as _replace
 
-    from image2pcb.variants import FrozenParam, frozen_args_in, pick, run_variants
+    from gild.variants import FrozenParam, frozen_args_in, pick, run_variants
 
     img = Image.new("RGB", (240, 240), "white")
     ImageDraw.Draw(img).ellipse((40, 40, 200, 200), outline="black", width=6)
@@ -720,7 +720,7 @@ def test_variants_frozen_args():
 
 def test_variants_over_limit_guard():
     """块面必超限时：对比阶段如实标超限，定版拦下来并给边距建议。"""
-    from image2pcb.variants import GoldOverLimit, pick, run_variants
+    from gild.variants import GoldOverLimit, pick, run_variants
 
     img = Image.new("RGB", (240, 240), "white")
     ImageDraw.Draw(img).rectangle((20, 20, 220, 220), fill="black")
@@ -751,7 +751,7 @@ def test_colorize_layers():
     判据来自实拍成品（免费沉金券做的挂件）：黑底 + 金块 + 黑描边。
     白丝印大面积压上去会发灰，所以默认不出丝印。
     """
-    from image2pcb import layers as LY
+    from gild import layers as LY
 
     img = Image.new("L", (160, 160), 240)          # 白底
     d = ImageDraw.Draw(img)
@@ -858,7 +858,7 @@ def test_keyhole_direction_normalized():
     环变成 1249mm² 实心块，铜面积报成设计值的 6.6 倍（整板看着对，
     实际是一块铜板）。这条守住 to_keyhole 的方向归一。
     """
-    from image2pcb.vectorize import _area2, to_keyhole
+    from gild.vectorize import _area2, to_keyhole
 
     outer = [(0, 0), (100, 0), (100, 100), (0, 100)]
     hole = [(20, 20), (60, 20), (60, 60), (20, 60)]     # 与外圈同向（故意）
@@ -886,8 +886,8 @@ def test_contour_board_polygon_bounds():
     外扩是在光栅画布上做的：画布只留 margin 的话膨胀会顶到边，
     轮廓沿画布边缘走成直线，盾形底尖被拉平（板框退化成外接八边形）。
     """
-    from image2pcb.geometry import compute_board
-    from image2pcb.preprocess import contour_board_polygon, dilate_disc
+    from gild.geometry import compute_board
+    from gild.preprocess import contour_board_polygon, dilate_disc
 
     # 圆核膨胀保留尖角：方形核会把直角/尖锐处削成 45° 斜边
     sq = Image.new("L", (60, 60), 0)
@@ -931,7 +931,7 @@ def test_outline_manufacturability():
     所以每个判据都配了正例和反例，防止"把形状画错让判据背锅"。
     """
     import math
-    from image2pcb.outline_check import (check_outline, clean_ring,
+    from gild.outline_check import (check_outline, clean_ring,
                                          find_self_intersection)
 
     def rect(w, h):
@@ -989,8 +989,8 @@ def test_outline_manufacturability():
     assert len(clean_ring(dirty)) == 4, f"应清到 4 点，实测 {clean_ring(dirty)}"
 
     # 简化容差按 mm：同一形状，两种图片分辨率下点数都不该爆炸
-    from image2pcb.geometry import compute_board
-    from image2pcb.preprocess import contour_board_polygon
+    from gild.geometry import compute_board
+    from gild.preprocess import contour_board_polygon
     art_w, art_h = 40.0, 50.0
     geo = compute_board(art_w, art_h, margin=3.0, holes=None,
                         hole_dia=2.0, hole_count=0)
@@ -1093,7 +1093,7 @@ def test_build_shapes_many_parts():
     900 个形状会到几分钟。改成用扫描起点后应在秒级。
     """
     import time as _t
-    from image2pcb.vectorize import build_shapes
+    from gild.vectorize import build_shapes
 
     mask = Image.new("L", (600, 600), 0)
     d = ImageDraw.Draw(mask)
@@ -1123,7 +1123,7 @@ def test_hole_slit():
     105mm² 变成实心金饼，铜面积 424.5→487.8mm²）。开缝后形状是简单多边形，
     EDA 无从裁起。
     """
-    from image2pcb.vectorize import build_shapes, slit_holes
+    from gild.vectorize import build_shapes, slit_holes
 
     # 甜甜圈：外径 60px、内径 24px（环宽 18px，远大于缝宽）
     img = Image.new("L", (120, 120), 0)

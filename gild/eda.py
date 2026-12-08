@@ -1,6 +1,6 @@
 """EDA 落图层：把 preprocess 产物变成沉金露铜 PCB 工程 + Gerber + .epro2。
 
-复用 wish2hw.backends.LcedaBackend 的会话桥（只读复用，不改原项目）。
+复用 wishcast.backends.LcedaBackend 的会话桥（只读复用，不改原项目）。
 
 关键实测结论（2026-12-07 多次真机探针）：
   - headless 会话没有 document，convertImageToComplexPolygon（依赖 DOM 画布）不可用。
@@ -24,9 +24,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wish2hw.backends import LcedaBackend, BackendError  # noqa: E402
+from wishcast.backends import LcedaBackend, BackendError  # noqa: E402
 
-_DEPS = os.environ.get("IMAGE2PCB_DEPS", "D:/ai_work/deps/image2pcb")
+# 目录已随包更名（image2pcb -> gild）；旧变量与旧目录名保留兜底，
+# 避免别人机器上还留着 IMAGE2PCB_DEPS 的脚本一夜失效。
+_DEPS = (os.environ.get("GILD_DEPS") or os.environ.get("IMAGE2PCB_DEPS")
+         or "D:/ai_work/deps/gild")
 if os.path.isdir(_DEPS) and _DEPS not in sys.path:
     sys.path.insert(0, _DEPS)
 
@@ -253,7 +256,7 @@ def write_order_notes(result: PreprocessResult, out_dir: str | Path, report: dic
     out = Path(out_dir).expanduser()
     board = result.board or {}
     lines = [
-        "image2pcb 沉金露铜挂件 — 下单清单",
+        "gild 沉金露铜挂件 — 下单清单",
         "=" * 46,
         f"板子尺寸：{board.get('board_w', 0):.2f} x {board.get('board_h', 0):.2f} mm"
         f"（画稿 {board.get('art_w', 0):.2f} x {board.get('art_h', 0):.2f}，边距 {board.get('margin', 0):.1f}）",
@@ -335,7 +338,7 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
     """落 EDA -> 板框/挂孔 -> Gerber + epro2 -> 自检。"""
     out = Path(out_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    stem = stem or "image2pcb挂件"
+    stem = stem or "gild挂件"
 
     be = backend or LcedaBackend()
     ok, msg = be.available()
@@ -448,7 +451,7 @@ def generate(result: PreprocessResult, out_dir: str | Path, *,
     stamp = time.strftime("%m%d-%H%M")
     cfg = {
         "name": f"i2p_{stem}_{stamp}"[:60],
-        "desc": f"image2pcb {stem} 沉金挂件",
+        "desc": f"gild {stem} 沉金挂件",
         "eproName": f"{stem}_{stamp}_沉金挂件",
         "batches": batches,
         "shapeCount": len(paths_mil),

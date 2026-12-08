@@ -1,10 +1,10 @@
-"""image2pcb CLI — 图片转沉金露铜 PCB 挂件（可直接下单）。
+"""gild CLI — 图片转沉金露铜 PCB 挂件（可直接下单）。
 
 用法：
-  python -m image2pcb <图片路径|URL> [--outline rect|contour] [--width-mm 50]
-  python -m image2pcb <正面图> <背面图>                # 两张图 = 正反双面图案
-  python -m image2pcb <图片> --preview-only            # 只出预览，不碰 EDA
-  python -m image2pcb <图片> --auto-out                # 自动 D 盘目录名
+  python -m gild <图片路径|URL> [--outline rect|contour] [--width-mm 50]
+  python -m gild <正面图> <背面图>                # 两张图 = 正反双面图案
+  python -m gild <图片> --preview-only            # 只出预览，不碰 EDA
+  python -m gild <图片> --auto-out                # 自动 D 盘目录名
 
 背面默认不做：只给一张图时背面是空阻焊（不自动镜像复制）。
 
@@ -27,23 +27,26 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-_DEPS = os.environ.get("IMAGE2PCB_DEPS", "D:/ai_work/deps/image2pcb")
+# 目录已随包更名（image2pcb -> gild）；旧变量与旧目录名保留兜底，
+# 避免别人机器上还留着 IMAGE2PCB_DEPS 的脚本一夜失效。
+_DEPS = (os.environ.get("GILD_DEPS") or os.environ.get("IMAGE2PCB_DEPS")
+         or "D:/ai_work/deps/gild")
 if os.path.isdir(_DEPS) and _DEPS not in sys.path:
     sys.path.insert(0, _DEPS)
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from image2pcb.geometry import (  # noqa: E402
+from gild.geometry import (  # noqa: E402
     DEFAULT_CORNER_RADIUS_MM, DEFAULT_HOLE_DIA_MM, DEFAULT_MARGIN_MM,
     parse_hole, parse_slot,
 )
-from image2pcb.preprocess import PreprocessSpec, preprocess  # noqa: E402
-from image2pcb.verify import verify_to_text  # noqa: E402
+from gild.preprocess import PreprocessSpec, preprocess  # noqa: E402
+from gild.verify import verify_to_text  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="image2pcb", description="图片生成可下单的沉金露铜 PCB 挂件")
+    p = argparse.ArgumentParser(prog="gild", description="图片生成可下单的沉金露铜 PCB 挂件")
     p.add_argument("source", nargs="?", help="本地图片路径或 http(s) URL（正面）")
     p.add_argument("back_source", nargs="?",
                    help="可选的第二张图：背面图案。不给则背面空着（只做正面）")
@@ -242,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.try_all:
-        from image2pcb.preprocess import try_all_thresholds
+        from gild.preprocess import try_all_thresholds
         tm = try_all_thresholds(spec, out)
         print("[0/3] 阈值对比：")
         for k, v in (tm.get("variants") or {}).items():
@@ -253,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"      推荐：--threshold-method {tm.get('chosen') or 'otsu'}")
 
     if args.variants:
-        from image2pcb.variants import run_variants
+        from gild.variants import run_variants
         vm = run_variants(spec, out, args.variants)
         print("[0/3] 多版对比（每版都是完整效果图）：")
         for it in vm.get("variants") or []:
@@ -273,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     if args.pick:
-        from image2pcb.variants import (FrozenParam, GoldOverLimit, frozen_args_in,
+        from gild.variants import (FrozenParam, GoldOverLimit, frozen_args_in,
                                         pick as pick_variant)
         src = Path(args.from_dir).expanduser() if args.from_dir else out
         try:
@@ -326,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print("[2/3] 正在调用 EDA 生成 PCB…")
-    from image2pcb.eda import generate
+    from gild.eda import generate
     report = generate(result, out, stem=stem)
     imgs = report.get("images", {})
     bk = report.get("backImages") or {}
@@ -346,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
 
     delivered = None
     if not args.no_deliver:
-        from image2pcb.deliver import build_deliverable
+        from gild.deliver import build_deliverable
         delivered = build_deliverable(result, out, report, stem)
         print(f"[3/3] 下单包：{delivered}")
     else:

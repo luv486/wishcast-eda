@@ -41,7 +41,7 @@ def build_manifest(result: PreprocessResult, out_dir: str | Path, report: dict) 
             files.append({"name": p.name, "size": p.stat().st_size, "sha256": _sha256(p)})
 
     return {
-        "tool": "image2pcb",
+        "tool": "gild",
         "style": "enig（沉金露铜）",
         "source": Path(result.spec.get("source", "")).name,
         "board_mm": [result.board.get("board_w"), result.board.get("board_h")]

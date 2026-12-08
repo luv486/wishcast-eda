@@ -13,12 +13,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wish2hw.design import build_bom  # noqa: E402
-from wish2hw.parser import parse_wish  # noqa: E402
-from wish2hw.revise import (ReviseError, affected_rules, apply_revision,  # noqa: E402
+from wishcast.design import build_bom  # noqa: E402
+from wishcast.parser import parse_wish  # noqa: E402
+from wishcast.revise import (ReviseError, affected_rules, apply_revision,  # noqa: E402
                             diff_boms, diff_specs, load_baseline,
                             plan_revision, spec_from_dict)
-from wish2hw.spec import DesignSpec  # noqa: E402
+from wishcast.spec import DesignSpec  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -48,7 +48,7 @@ def baseline(spec=None, bom=None, constraints=None):
     bom = bom if bom is not None else build_bom(spec)
     if constraints is not None:
         spec.constraints = constraints
-    d = Path(tempfile.mkdtemp(prefix="wish2hw_revise_"))
+    d = Path(tempfile.mkdtemp(prefix="wishcast_revise_"))
     (d / "spec.json").write_text(json.dumps(spec.to_dict(), ensure_ascii=False), encoding="utf-8")
     (d / "bom_effective.json").write_text(json.dumps(bom, ensure_ascii=False), encoding="utf-8")
     return load_baseline(d)
@@ -152,7 +152,7 @@ check("diff_boms 不比说明字段", diff_boms(b0["bom"], [
     dict(r, reason="新理由") for r in b0["bom"]]) == [])
 check("spec_from_dict 可往返", spec_from_dict(parse_wish(BASE_WISH).to_dict()).power.input_voltage_v == 12.0)
 try:
-    load_baseline(Path(tempfile.mkdtemp(prefix="wish2hw_empty_")))
+    load_baseline(Path(tempfile.mkdtemp(prefix="wishcast_empty_")))
     check("缺基线文件报错", False)
 except ReviseError:
     check("缺基线文件报错", True)

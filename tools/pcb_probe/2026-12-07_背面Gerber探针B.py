@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
 
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 OUT_DIR = "D:/ai_work/tmp/2026-12-07_层定义探针"
 

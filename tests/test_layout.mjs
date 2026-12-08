@@ -2,7 +2,7 @@
  * 原理图布局装箱单测（不依赖 EDA，node 直接跑）
  *   node tests/test_layout.mjs
  *
- * 断言的是 WISH2HW_LAYOUT.pack 的硬契约，不是"大致合理"：
+ * 断言的是 WISHCAST_LAYOUT.pack 的硬契约，不是"大致合理"：
  *   1) 所有落点吸附到网格（否则布线器端点会落在网格外，导线建不出来）
  *   2) 任意两个元件的含引脚外框互不重叠，且同组净空 == gapX、组间净空 >= groupGap
  *   3) 功能组不被拆散（一组要么整组同行，要么整组换行）
@@ -14,8 +14,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, '..', 'wish2hw', 'layout.js'), 'utf8');
-const WISH2HW_LAYOUT = (new Function(src + '\nreturn WISH2HW_LAYOUT;'))();
+const src = fs.readFileSync(path.join(here, '..', 'wishcast', 'layout.js'), 'utf8');
+const WISHCAST_LAYOUT = (new Function(src + '\nreturn WISHCAST_LAYOUT;'))();
 
 const GRID = 5;
 const PAGE = { w: 1169, h: 826 };
@@ -46,7 +46,7 @@ console.log('[1] 网格吸附 / 不重叠 / 净空');
     part('C_V3', 2, 30, 10),
     part('J2', 3, 100, 160),
   ];
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
   check(lay.warn.length === 0, '不应有出图告警，实际: ' + lay.warn.join('; '));
 
   for (const it of lay.items) {
@@ -87,7 +87,7 @@ console.log('[2] 功能组不拆散');
     part('B1', 1, 100, 40), part('B2', 1, 100, 40), part('B3', 1, 100, 40),
     part('C1', 2, 100, 40),
   ];
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
   for (const g of lay.groups) {
     const ys = new Set(g.refs.map((r) => lay.items.find((it) => it.ref === r).box.y1));
     check(ys.size === 1, `组 ${g.grp} 被拆到 ${ys.size} 行`);
@@ -100,7 +100,7 @@ console.log('[2] 功能组不拆散');
 console.log('[3] 居中与出图');
 {
   const items = [part('J1', 0, 120, 200), part('U1', 1, 50, 24), part('J2', 3, 100, 160)];
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
   const x1 = Math.min(...lay.items.map((it) => it.box.x1));
   const x2 = Math.max(...lay.items.map((it) => it.box.x2));
   const y1 = Math.min(...lay.items.map((it) => it.box.y1));
@@ -120,7 +120,7 @@ console.log('[4] 超大组退回逐元件');
 {
   const items = [];
   for (let i = 0; i < 8; i++) items.push(part('U' + i, 1, 200, 60));
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
   check(lay.warn.length === 0, '逐元件装箱后不应出图，实际: ' + lay.warn.join('; '));
   for (let i = 0; i < lay.items.length; i++) {
     for (let j = i + 1; j < lay.items.length; j++) {
@@ -137,8 +137,8 @@ console.log('[4] 超大组退回逐元件');
 console.log('[5] gapX 可配');
 {
   const mk = () => [part('A', 0, 100, 40), part('B', 0, 100, 40)];
-  const tight = WISH2HW_LAYOUT.pack(mk(), PAGE, { grid: GRID, gapX: 110 });
-  const loose = WISH2HW_LAYOUT.pack(mk(), PAGE, { grid: GRID, gapX: 150 });
+  const tight = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID, gapX: 110 });
+  const loose = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID, gapX: 150 });
   const span = (l) => Math.max(...l.items.map((i) => i.box.x2)) - Math.min(...l.items.map((i) => i.box.x1));
   check(span(loose) > span(tight), `gapX 调大后整体宽度应增加：${span(tight)} → ${span(loose)}`);
   const a = loose.items[0], b = loose.items[1];
@@ -151,7 +151,7 @@ console.log('[5] gapX 可配');
 console.log('[6] 默认参数');
 {
   const items = [part('A', 0, 100, 40), part('B', 0, 100, 40)];
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, {});
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, {});
   const g = gapX(lay.items[0], lay.items[1]);
   check(Math.abs(g - 150) <= GRID, `默认 gapX 应为 150，实际 ${g}`);
 }
@@ -167,7 +167,7 @@ console.log('[7] 碎偏移不污染原点');
     { ref: 'R1', grp: 0, w: 33.4, h: 13.2, minX: -16.7, minY: -6.6 },
     { ref: 'R2', grp: 0, w: 33.4, h: 13.2, minX: -16.7, minY: -6.6 },
   ];
-  const lay = WISH2HW_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
   for (const it of lay.items) {
     check(onGrid(it.x) && onGrid(it.y), `${it.ref} 原点被碎偏移带离网格 (${it.x},${it.y})`);
   }

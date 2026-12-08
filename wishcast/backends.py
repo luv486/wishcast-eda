@@ -221,13 +221,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // 接口返回值可能是 {ok, value} 信封，也可能直接是值；统一在这里剥一层
 const peelVal = (r) => (r && typeof r === 'object' && 'value' in r && 'ok' in r) ? r.value : r;
 
-// === 自研布线器（源码见 wish2hw/router.js，与 node 单测共用同一份实现）===
+// === 自研布线器（源码见 wishcast/router.js，与 node 单测共用同一份实现）===
 %ROUTER%
 
 // === 规则推断层（模板认不出的主芯片，按引脚签名 + 库拓扑字段推断）===
 %INFER%
 
-// === 原理图布局装箱（源码见 wish2hw/layout.js，与 tests/test_layout.mjs 共用）===
+// === 原理图布局装箱（源码见 wishcast/layout.js，与 tests/test_layout.mjs 共用）===
 %LAYOUT%
 
 // === 复核 + 自愈（与"修已有工程"链路共用同一份实现）===
@@ -574,7 +574,7 @@ try {
     }
     let ir = null;
     try {
-      ir = WISH2HW_INFER.infer(metas, { topology: (CFG.infer && CFG.infer.topology) || null });
+      ir = WISHCAST_INFER.infer(metas, { topology: (CFG.infer && CFG.infer.topology) || null });
     } catch (e) { out.inferErr = errStr(e); }
     if (!ir) {
       out.error = '规则推断过程抛错：' + (out.inferErr || '未知');
@@ -600,11 +600,11 @@ try {
   // 观感优化（2026-12-06）：元件先按功能组聚拢（0 输入接口+CC 下拉 -> 1 主芯片及周边
   // -> 2 去耦稳压 -> 3 输出连接器），组内紧凑、组间留白，整块内容在图纸可用区内居中。
   // 电气不变：摆位只影响观感，连线仍由 router.js 按引脚实测坐标生成，网表照旧。
-  // 装箱算法本身在 wish2hw/layout.js（纯函数，node 可单测，改间距不用真机看图）。
+  // 装箱算法本身在 wishcast/layout.js（纯函数，node 可单测，改间距不用真机看图）。
   const PG = CFG.page || { w: 1169, h: 826 };
   const snapG = CFG.grid || 5;
   const grpOf = (d) => (d.grp === undefined ? 1 : (Number(d.grp) || 0));
-  const lay = WISH2HW_LAYOUT.pack(
+  const lay = WISHCAST_LAYOUT.pack(
     pending.map((it) => ({ ref: it.d.ref, grp: grpOf(it.d), w: it.w, h: it.h,
                            minX: it.minX, minY: it.minY })),
     PG, { grid: snapG });
@@ -863,7 +863,7 @@ try {
             byNet[it.net].push({ ref: it.ref, pinNumber: it.pinNumber });
           }
           const netsIn = Object.keys(byNet).map((n) => ({ net: n, pins: byNet[n] }));
-          const plan = WISH2HW_ROUTER.planRoutes({
+          const plan = WISHCAST_ROUTER.planRoutes({
             components: geoComps, nets: netsIn,
             grid: CFG.grid || 5, stub: CFG.stub || 20,
             page: CFG.page || { w: 1169, h: 826 },
@@ -1060,11 +1060,11 @@ try {
   out.ruleNets = Array.from(new Set((CFG.netRules || []).map((r) => r.net)));
 
   // ---- 复核 + 自愈（实现见 _REPAIR_JS，与"修已有工程"共用）----
-  const kit = WISH2HW_REPAIR.makeKit({
+  const kit = WISHCAST_REPAIR.makeKit({
     eda: eda, base: base, cfg: CFG, out: out,
     pinNetList: pinNetList, ruleNet: ruleNet, PINS: geoKeep, desigOf: desigOf,
     flagAdded: out.flagAdded, labelAdded: out.labelAdded,
-    router: WISH2HW_ROUTER, refreshDocs: refreshDocs,
+    router: WISHCAST_ROUTER, refreshDocs: refreshDocs,
   });
 
   // 故障注入（自测用，正常运行为 null）：人为在某引脚上放一个别的网络的符号，
@@ -1074,7 +1074,7 @@ try {
       const fp = (geoKeep || []).find((q) => q.ref === CFG.fault.ref &&
         String(q.pinNumber) === String(CFG.fault.pinNumber));
       if (fp) {
-        const fk = WISH2HW_ROUTER.flagKindOf(CFG.fault.net) || 'pwr';
+        const fk = WISHCAST_ROUTER.flagKindOf(CFG.fault.net) || 'pwr';
         await eda.sch_PrimitiveComponent.createNetFlag(
           fk === 'gnd' ? 'Ground' : 'Power', CFG.fault.net, fp.x, fp.y, 270, false);
         out.faultInjected = CFG.fault.ref + '.' + CFG.fault.pinNumber + ' <- ' + CFG.fault.net;
@@ -1187,7 +1187,7 @@ try {
 
   out.stage = 'getBomFile';
   try {
-    const bf = await eda.sch_ManufactureData.getBomFile('wish2hw_bom', 'csv');
+    const bf = await eda.sch_ManufactureData.getBomFile('wishcast_bom', 'csv');
     out.edaBom = bf ? { name: bf.name || null, size: (typeof bf.size === 'number' ? bf.size : null) } : null;
     if (out.edaBom) out.steps.push('getBomFile');
   } catch (e) { out.edaBomErr = String((e && e.message) || e).slice(0, 200); }
@@ -1305,7 +1305,7 @@ class LcedaBackend:
 
     def invoke(self, sid: str, code: str, timeout: int = 120) -> dict[str, Any]:
         """用 --code-file 传源码，规避 Windows ~32KB 命令行长度限制。"""
-        tmp = Path(tempfile.mkdtemp(prefix="wish2hw_js_"))
+        tmp = Path(tempfile.mkdtemp(prefix="wishcast_js_"))
         js_path = tmp / "invoke.js"
         js_path.write_text(code, encoding="utf-8")
         try:
@@ -1776,9 +1776,9 @@ class LcedaBackend:
         unwired = self._unwired_refs(bom, net_rules) if net_rules else []
 
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        friendly = f"wish2hw_{stamp}"
+        friendly = f"wishcast_{stamp}"
         # 工程名仅允许 a-zA-Z0-9-，友好名可含中文
-        proj_name = f"wish2hw-{stamp}".replace("_", "-")
+        proj_name = f"wishcast-{stamp}".replace("_", "-")
 
         # 元件布局不再在这里定坐标：固定列距对宽体符号是失效的
         # （STM32F103C8T6 符号 170×250、OLED 模块更宽，270×160 的格子装不下，
@@ -1808,12 +1808,12 @@ class LcedaBackend:
 
         cfg = {
             "name": friendly,
-            "desc": f"{spec.title}（wish2hw 自动生成）",
+            "desc": f"{spec.title}（wishcast 自动生成）",
             # 用正斜杠：实测 EDA 侧对反斜杠拼接的目录串返回 false，正斜杠稳定可写
             "outDir": out_dir.as_posix(),
             "devices": devices,
             # 接线走「网表注入 + 自研网格对齐布线」：先注入 位号+引脚名 -> 网络名 定住网络归属，
-            # 再读回每个引脚的绝对坐标，由 wish2hw/router.js 算正交折线并逐网络写回。
+            # 再读回每个引脚的绝对坐标，由 wishcast/router.js 算正交折线并逐网络写回。
             # routeMode='auto' 时退回 EDA 的 autoRouting（只用于对照实验）。
             "netRules": net_rules,
             # 推断层：模板规则为空时启用。topology 用来覆盖"证据不足"的情形（buck|boost|linear）
@@ -1832,7 +1832,7 @@ class LcedaBackend:
                 {"name": "bom.csv", "text": self._bom_csv(bom)},
                 {"name": "eda_project.json", "text": json.dumps({
                     "generated_at": stamp,
-                    "generator": "wish2hw",
+                    "generator": "wishcast",
                     "friendly_name": friendly,
                     "project_name": proj_name,
                     "board_type": spec.board_type,

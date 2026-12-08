@@ -2,7 +2,7 @@
    引脚数据来源：lib_Symbol.getGeometry(symUuid).pins 实测采集（EDA v4.1.126，2026-12-06）。*/
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const INF = require('../wish2hw/rules_infer.js');
+const INF = require('../wishcast/rules_infer.js');
 
 let pass = 0, fail = 0;
 function check(cond, msg) {

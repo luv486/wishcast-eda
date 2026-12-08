@@ -18,7 +18,7 @@
  *
  * 纯函数、零 EDA 依赖：EDA 模板内联执行与 tests/test_rules_infer.mjs 共用同一份。
  * ========================================================================== */
-var WISH2HW_INFER = (function () {
+var WISHCAST_INFER = (function () {
   var VIN = 'VIN', GND = 'GND', VOUT = 'VOUT', SW = 'SW', FB = 'FB',
       BST = 'BST', COMP = 'COMP', COMP_MID = 'COMP_RC', EN = 'EN';
 
@@ -453,4 +453,4 @@ var WISH2HW_INFER = (function () {
   return { infer: infer, roleOf: roleOf, hit: hit, ALIAS: ALIAS, _norm: norm, facts: facts };
 })();
 
-if (typeof module !== 'undefined' && module.exports) module.exports = WISH2HW_INFER;
+if (typeof module !== 'undefined' && module.exports) module.exports = WISHCAST_INFER;

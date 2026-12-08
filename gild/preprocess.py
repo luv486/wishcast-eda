@@ -25,8 +25,11 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from urllib.parse import urlparse
 
-# 让 python -m image2pcb 在没装到 site-packages 时也能找到 D 盘依赖
-_DEPS = os.environ.get("IMAGE2PCB_DEPS", "D:/ai_work/deps/image2pcb")
+# 让 python -m gild 在没装到 site-packages 时也能找到 D 盘依赖
+# 目录已随包更名（image2pcb -> gild）；旧变量与旧目录名保留兜底，
+# 避免别人机器上还留着 IMAGE2PCB_DEPS 的脚本一夜失效。
+_DEPS = (os.environ.get("GILD_DEPS") or os.environ.get("IMAGE2PCB_DEPS")
+         or "D:/ai_work/deps/gild")
 if os.path.isdir(_DEPS) and _DEPS not in sys.path:
     sys.path.insert(0, _DEPS)
 
@@ -143,7 +146,7 @@ def load_image(source: str, timeout: float = 20.0) -> tuple[Image.Image, Image.I
     if p.scheme in ("http", "https"):
         if requests is None:
             raise RuntimeError("URL 输入需要 requests；本地路径不需要")
-        resp = requests.get(source, timeout=timeout, headers={"User-Agent": "image2pcb/0.2"})
+        resp = requests.get(source, timeout=timeout, headers={"User-Agent": "gild/0.2"})
         resp.raise_for_status()
         raw = resp.content
         src = f"url:{source}"

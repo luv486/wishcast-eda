@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
 sys.path.insert(0, "D:/ai_work/py_site-packages")
 
-from image2pcb.outline_check import (check_outline, min_neck_width_mm,
+from gild.outline_check import (check_outline, min_neck_width_mm,
                                      find_self_intersection, concave_stats)
 
 

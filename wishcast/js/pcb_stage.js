@@ -297,7 +297,7 @@ const removePours = async () => {
   } catch (e) { out.rollbackErr = errStr(e); return -1; }
 };
 
-// ---- 7) 丝印标注：板名（60mil）+ wish2hw 标识（40mil），顶层丝印层 3 ----
+// ---- 7) 丝印标注：板名（60mil）+ wishcast 标识（40mil），顶层丝印层 3 ----
 // 与布线无关，放在阶梯循环之前创建一次即可。
 const silk = { items: [] };
 if (rect) {
@@ -311,7 +311,7 @@ if (rect) {
     } catch (e) { silk.items.push({ text, ok: false, err: errStr(e) }); }
   };
   await mk(SILK_TITLE, Y1 - 60, 60);
-  await mk('wish2hw', Y0 + 60, 40);
+  await mk('wishcast', Y0 + 60, 40);
 }
 out.silk = silk;
 

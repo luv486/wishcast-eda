@@ -3,7 +3,7 @@
  *   node tests/test_router_ch340.mjs
  *
  * 夹具 tests/fixtures/ch340_payload.json 是真机回读的真实几何（v4.1.126，
- * sch_SourcePin.getGeometry 的 side + bodyBBox），按 wish2hw/layout.js 默认参数
+ * sch_SourcePin.getGeometry 的 side + bodyBBox），按 wishcast/layout.js 默认参数
  * 重排后的布线输入。它锁住的是三个曾经漏掉、且只能靠真板才发现的缺陷：
  *
  *   1) 电源网的"单脚短线"没有登记进 taken → 信号直连直接从电源短线上穿过去
@@ -20,9 +20,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 // ROUTER_JS 覆盖：用来验证"撤掉某处修复后本测试确实会红"，不必改工作区源码
 const routerPath = process.env.ROUTER_JS ||
-  path.join(here, '..', 'wish2hw', 'router.js');
+  path.join(here, '..', 'wishcast', 'router.js');
 const src = fs.readFileSync(routerPath, 'utf8');
-const R = (new Function(src + '\nreturn WISH2HW_ROUTER;'))();
+const R = (new Function(src + '\nreturn WISHCAST_ROUTER;'))();
 const payload = JSON.parse(
   fs.readFileSync(path.join(here, 'fixtures', 'ch340_payload.json'), 'utf8'));
 

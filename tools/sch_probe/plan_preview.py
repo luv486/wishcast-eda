@@ -7,9 +7,9 @@
 用法:
     # 改后（当前工作区 router.js）
     python tools/sch_probe/plan_preview.py <dump.json> --out D:/ai_work/tmp/sch_prev/after.png
-    # 改前（指定另一份 router.js，例如 git show HEAD:wish2hw/router.js > old.js）
+    # 改前（指定另一份 router.js，例如 git show HEAD:wishcast/router.js > old.js）
     python tools/sch_probe/plan_preview.py <dump.json> --router old.js --out .../before.png
-    # 连带重排：用 wish2hw/layout.js 重新装箱后再布线（验证"加大元件间距"的效果）
+    # 连带重排：用 wishcast/layout.js 重新装箱后再布线（验证"加大元件间距"的效果）
     python tools/sch_probe/plan_preview.py <dump.json> --relayout --wish "USB 转串口小板" --out .../relay.png
 
 输出:
@@ -30,7 +30,7 @@ sys.path.insert(0, str(REPO))
 NODE_RUNNER = r"""
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
-const R = (new Function(src + '\nreturn WISH2HW_ROUTER;'))();
+const R = (new Function(src + '\nreturn WISHCAST_ROUTER;'))();
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = R.planRoutes(input);
 process.stdout.write(JSON.stringify(out));
@@ -40,7 +40,7 @@ process.stdout.write(JSON.stringify(out));
 NODE_LAYOUT = r"""
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
-const L = (new Function(src + '\nreturn WISH2HW_LAYOUT;'))();
+const L = (new Function(src + '\nreturn WISHCAST_LAYOUT;'))();
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = L.pack(input.items, input.page, input.opts || {});
 process.stdout.write(JSON.stringify(out));
@@ -69,7 +69,7 @@ def relayout(payload: dict, grp_of: dict, tmp: Path, order: list | None = None,
     顺序同理——真机传给 pack 的是 BOM 顺序（本身就是信号流向），
     dump 的回读顺序是任意的；按 dump 顺序装箱会把流向排反，交叉数就白涨了。
     """
-    layout_js = layout_js or (REPO / "wish2hw" / "layout.js")
+    layout_js = layout_js or (REPO / "wishcast" / "layout.js")
     if order:
         rank = {r: i for i, r in enumerate(order)}
         comps = sorted(payload["components"], key=lambda c: rank.get(c["ref"], 10 ** 6))
@@ -108,9 +108,9 @@ def relayout(payload: dict, grp_of: dict, tmp: Path, order: list | None = None,
 
 def groups_from_wish(wish: str) -> tuple[dict, list]:
     """离线重建 BOM 并用真机的 _dev_group 求分组，返回 ({ref: grp}, BOM 顺序的 ref 列表)。"""
-    from wish2hw.parser import parse_wish
-    from wish2hw.design import build_bom
-    from wish2hw.backends import LcedaBackend
+    from wishcast.parser import parse_wish
+    from wishcast.design import build_bom
+    from wishcast.backends import LcedaBackend
     bom = build_bom(parse_wish(wish))
     return ({b["ref"]: LcedaBackend._dev_group(b) for b in bom},
             [b["ref"] for b in bom])
@@ -381,16 +381,16 @@ def render(plan: dict, payload: dict, out_png: Path, title: str):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("dump")
-    ap.add_argument("--router", default=str(REPO / "wish2hw" / "router.js"))
+    ap.add_argument("--router", default=str(REPO / "wishcast" / "router.js"))
     ap.add_argument("--out", default="D:/ai_work/tmp/sch_prev/plan.png")
     ap.add_argument("--title", default="")
     ap.add_argument("--relayout", action="store_true",
-                    help="用 wish2hw/layout.js 重新装箱后再布线")
+                    help="用 wishcast/layout.js 重新装箱后再布线")
     ap.add_argument("--wish", default="",
                     help="--relayout 时用于重建 BOM 取功能分组（必须与该 dump 同源）")
     ap.add_argument("--gap-x", type=int, default=None, help="覆盖 gapX（默认用 layout.js 的 150）")
     ap.add_argument("--group-gap", type=int, default=None, help="覆盖 groupGap")
-    ap.add_argument("--layout", default=str(REPO / "wish2hw" / "layout.js"))
+    ap.add_argument("--layout", default=str(REPO / "wishcast" / "layout.js"))
     args = ap.parse_args()
 
     dump = json.loads(Path(args.dump).read_text(encoding="utf-8"))

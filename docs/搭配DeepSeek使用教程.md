@@ -9,7 +9,7 @@
 
 ```bash
 cd D:/ai_work/projects/jlc-eda-agent
-python -m wish2hw --probe          # 探 EDA 客户端，输出 ok=true 即可
+python -m wishcast --probe          # 探 EDA 客户端，输出 ok=true 即可
 ```
 
 `--probe` 只看环境，不生成任何东西。看到 `lceda` 相关字段可用，就可以往下走。
@@ -17,7 +17,7 @@ python -m wish2hw --probe          # 探 EDA 客户端，输出 ok=true 即可
 ## 0.5 先问一句"这需求做得了么"（强烈建议先做这步）
 
 ```bash
-python -m wish2hw --preflight "生成usb拓展坞的电路图"
+python -m wishcast --preflight "生成usb拓展坞的电路图"
 ```
 
 `--preflight` 是纯确定性的，秒级返回，不碰 EDA、不建工程。它告诉你三件事：
@@ -80,7 +80,7 @@ DeepSeek 应该输出类似：
 把这行需求复制出来，交给工具：
 
 ```bash
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend mock --out out/my_board
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend mock --out out/my_board
 ```
 
 先用 `mock` 后端——它跑完整流水线但不碰原理图，几秒出结果，用来确认
@@ -100,7 +100,7 @@ python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend mock --out out/
 确认无误后，用 `lceda` 后端真机出图：
 
 ```bash
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/my_board_live
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/my_board_live
 ```
 
 这一步会在嘉立创 EDA 客户端里新建一个工程，输出里会打印工程 UUID 和
@@ -139,7 +139,7 @@ python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda --out out
 DeepSeek 输出的 JSON 存成 `swap.json`，然后：
 
 ```bash
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda \
   --out out/swap_tps54302 --bom swap.json
 ```
 
@@ -160,7 +160,7 @@ python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
 **第 1 步：导出事实**（纯确定性，不猜）
 
 ```bash
-python -m wish2hw --export-facts TPS563201 --out facts/tps563201.json
+python -m wishcast --export-facts TPS563201 --out facts/tps563201.json
 ```
 
 输出示例：
@@ -193,13 +193,13 @@ python -m wish2hw --export-facts TPS563201 --out facts/tps563201.json
 ```
 
 **第 3 步：你来点头**。DeepSeek 的提议只是建议，**不会自动写进工具**。
-你确认合理后，才把新别名手工加进 `wish2hw/rules_infer.js` 的 `ALIAS` 表，
+你确认合理后，才把新别名手工加进 `wishcast/rules_infer.js` 的 `ALIAS` 表，
 并在 `tests/test_rules_infer.mjs` 补一条单测，然后跑：
 
 ```bash
 node tests/test_facts.mjs
 node tests/test_rules_infer.mjs
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda \
   --out out/verify_new --bom <换料文件>
 ```
 
@@ -210,8 +210,8 @@ python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda \
 已经出一版板子，想把 3.3V 改成 5V，不必整板重画：
 
 ```bash
-python -m wish2hw "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/base
-python -m wish2hw "12V输入，5V/500mA稳压输出" --backend lceda \
+python -m wishcast "12V输入，3.3V/500mA稳压输出" --backend lceda --out out/base
+python -m wishcast "12V输入，5V/500mA稳压输出" --backend lceda \
   --out out/rev --revise-from out/base
 ```
 
@@ -261,8 +261,8 @@ USB HUB、以太网等高速差分、电机与恒流驱动、无线射频、音�
 跑一键验收：
 
 ```bash
-python -m wish2hw.accept --level quick --out D:/ai_work/accept   # ~20s，不碰 EDA
-python -m wish2hw.accept --level full  --out D:/ai_work/accept   # ~2min，含真机
+python -m wishcast.accept --level quick --out D:/ai_work/accept   # ~20s，不碰 EDA
+python -m wishcast.accept --level full  --out D:/ai_work/accept   # ~2min，含真机
 ```
 
 它会跑完所有单测、编号回查、mock 端到端、真机基线/改版/重开复核，

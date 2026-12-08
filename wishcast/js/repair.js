@@ -1,4 +1,4 @@
-var WISH2HW_REPAIR = (function () {
+var WISHCAST_REPAIR = (function () {
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   function makeKit(ctx) {

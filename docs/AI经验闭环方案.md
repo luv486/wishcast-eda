@@ -19,7 +19,7 @@
 ```
 ① 事实导出（确定性，已实现）
    真实器件库 → 引脚名 + 库字段 + 符号几何 → facts_<型号>.json
-   python -m wish2hw --export-facts TPS563201 --out facts/tps.json
+   python -m wishcast --export-facts TPS563201 --out facts/tps.json
 
 ② AI 提议（离线，大模型）
    AI 读 facts JSON → 输出结构化规则补丁（不是自己改图）：
@@ -31,12 +31,12 @@
 ③ 闸门验证（自动 + 人工点头）
    · node tests/test_facts.mjs          —— 事实分类单测
    · node tests/test_rules_infer.mjs    —— 规则推断单测（现 59 项）
-   · python -m wish2hw "<需求>" --backend lceda --bom <换料.json>
+   · python -m wishcast "<需求>" --backend lceda --bom <换料.json>
                                         —— 真机生成 + 引脚复核 + DRC
    · 回读网表确认关键脚电气正确（如 U1.6(VBST)→BST、C_BST.2→SW）
 
 ④ 沉淀为代码（经验资产）
-   通过的补丁写回 wish2hw/rules_infer.js 的 ALIAS 表 + tests/ 单测，git 提交。
+   通过的补丁写回 wishcast/rules_infer.js 的 ALIAS 表 + tests/ 单测，git 提交。
    下一次任何人、任何模型换到这颗芯片，都自动覆盖——经验真正"记住"了。
 ```
 
@@ -54,8 +54,8 @@
 - **role / verdict**：拓扑判定与证据、有没有开关脚/自举脚/反馈脚；
 - **proposalHints**：给 AI 的结构化任务清单（`topology` / `alias` 两类）。
 
-实现分层：`wish2hw/rules_infer.js` 的 `facts()` 是纯函数（与在线引擎共用同一份
-别名表，零 EDA 依赖，25 项单测覆盖）；`wish2hw/facts.py` 用会话桥取件取几何，
+实现分层：`wishcast/rules_infer.js` 的 `facts()` 是纯函数（与在线引擎共用同一份
+别名表，零 EDA 依赖，25 项单测覆盖）；`wishcast/facts.py` 用会话桥取件取几何，
 在 JS 侧调用 `facts()` 输出。两次导出同一器件结果完全一致。
 
 ## 四、真机实测（2026-12-06）

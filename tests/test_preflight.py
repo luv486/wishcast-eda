@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wish2hw.preflight import preflight  # noqa: E402
+from wishcast.preflight import preflight  # noqa: E402
 
 # (需求, 期望 verdict, 说明)
 VERDICTS: list[tuple[str, str, str]] = [

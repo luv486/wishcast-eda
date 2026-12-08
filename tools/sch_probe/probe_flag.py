@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "D:/ai_work/projects/jlc-eda-agent")
-from wish2hw.backends import LcedaBackend  # noqa: E402
+from wishcast.backends import LcedaBackend  # noqa: E402
 
 OUT_DIR = Path(sys.argv[1] if len(sys.argv) > 1 else "D:/ai_work/tmp/sch_probe_flag")
 
@@ -39,7 +39,7 @@ try {
   out.stage = 'createProject';
   let uuid = null;
   for (let i = 0; i < 20 && !uuid; i++) {
-    try { uuid = await eda.dmt_Project.createProject('wish2hw_flag_probe', undefined, undefined, undefined, 'flag probe'); }
+    try { uuid = await eda.dmt_Project.createProject('wishcast_flag_probe', undefined, undefined, undefined, 'flag probe'); }
     catch (e) { out.createErr = errStr(e); await sleep(1000); }
   }
   if (!uuid) { out.error = '建工程失败：' + (out.createErr || ''); return out; }

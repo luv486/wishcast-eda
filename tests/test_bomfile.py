@@ -12,10 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wish2hw.bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file  # noqa: E402
-from wish2hw.design import build_bom  # noqa: E402
-from wish2hw.lcsc import coverage  # noqa: E402
-from wish2hw.parser import parse_wish  # noqa: E402
+from wishcast.bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file  # noqa: E402
+from wishcast.design import build_bom  # noqa: E402
+from wishcast.lcsc import coverage  # noqa: E402
+from wishcast.parser import parse_wish  # noqa: E402
 
 PASS = 0
 FAIL = 0

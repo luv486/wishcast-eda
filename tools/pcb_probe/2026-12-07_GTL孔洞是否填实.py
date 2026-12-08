@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from image2pcb.verify import _Layer  # noqa: E402
+from gild.verify import _Layer  # noqa: E402
 
 
 def shoelace(pts) -> float:

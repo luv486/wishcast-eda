@@ -103,7 +103,7 @@ def resistor_part_number(value: str, package: str | None) -> str | None:
 # --------------------------------------------------------------------------
 # 全部经 lib_Device.getByLcscIds 回查确认存在，并核对过 Value / Supplier Footprint。
 # 标注 Basic 的是嘉立创基础库件（贴片免费、成本更低），优先选。
-# 维护方式：改完跑 `python -m wish2hw.lcsc --verify` 复验，避免表与库漂移。
+# 维护方式：改完跑 `python -m wishcast.lcsc --verify` 复验，避免表与库漂移。
 
 RES_LCSC = {
     "0402WGF1002TCE": "C25744",   # 10kΩ 0402 1%   Basic

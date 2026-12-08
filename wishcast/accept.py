@@ -46,7 +46,7 @@ L0_QUICK: list[tuple[str, list[str]]] = [
 ]
 
 L1_ITEMS: list[tuple[str, list[str]]] = [
-    ("立创编号真机回查", [sys.executable, "-m", "wish2hw", "--verify-lcsc"]),
+    ("立创编号真机回查", [sys.executable, "-m", "wishcast", "--verify-lcsc"]),
 ]
 
 
@@ -78,17 +78,17 @@ def _mock_e2e(out_dir: Path) -> dict[str, Any]:
     """mock 后端的端到端冒烟：基线 + 换料 + 增量改版三条路径。"""
     results: list[dict[str, Any]] = []
     base = out_dir / "mock_base"
-    cmd_base = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+    cmd_base = [sys.executable, "-m", "wishcast", "12V输入，3.3V/500mA稳压输出",
                 "--backend", "mock", "--out", str(base)]
     results.append({"name": "mock 基线生成", **_run(cmd_base, ROOT, timeout=120)})
 
     swap = ROOT / "tests" / "bom_tps54302.json"
     if swap.exists():
-        cmd_swap = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+        cmd_swap = [sys.executable, "-m", "wishcast", "12V输入，3.3V/500mA稳压输出",
                     "--backend", "mock", "--out", str(out_dir / "mock_swap"), "--bom", str(swap)]
         results.append({"name": "mock 换料", **_run(cmd_swap, ROOT, timeout=120)})
 
-    cmd_rev = [sys.executable, "-m", "wish2hw", "12V输入，5V/500mA稳压输出",
+    cmd_rev = [sys.executable, "-m", "wishcast", "12V输入，5V/500mA稳压输出",
                "--backend", "mock", "--out", str(out_dir / "mock_rev"),
                "--revise-from", str(base)]
     results.append({"name": "mock 增量改版", **_run(cmd_rev, ROOT, timeout=120)})
@@ -105,7 +105,7 @@ def _live_e2e(out_dir: Path) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     base_dir = out_dir / "live_base"
 
-    cmd_base = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+    cmd_base = [sys.executable, "-m", "wishcast", "12V输入，3.3V/500mA稳压输出",
                 "--backend", "lceda", "--out", str(base_dir)]
     r = _run(cmd_base, ROOT, timeout=900)
     items.append({"name": "真机基线生成", **r})
@@ -126,14 +126,14 @@ def _live_e2e(out_dir: Path) -> dict[str, Any]:
                 break
 
     # 增量改版（复用基线产物，不新建工程）
-    cmd_rev = [sys.executable, "-m", "wish2hw", "12V输入，5V/500mA稳压输出",
+    cmd_rev = [sys.executable, "-m", "wishcast", "12V输入，5V/500mA稳压输出",
                "--backend", "lceda", "--out", str(out_dir / "live_rev"),
                "--revise-from", str(base_dir)]
     items.append({"name": "真机增量改版", **_run(cmd_rev, ROOT, timeout=900)})
 
     # 重开自愈复核（复用同一工程）
     if uuid:
-        cmd_re = [sys.executable, "-m", "wish2hw", "12V输入，3.3V/500mA稳压输出",
+        cmd_re = [sys.executable, "-m", "wishcast", "12V输入，3.3V/500mA稳压输出",
                   "--backend", "lceda", "--out", str(out_dir / "live_repair"),
                   "--project", uuid, "--repair-only"]
         items.append({"name": "重开工程自愈复核", **_run(cmd_re, ROOT, timeout=900)})
@@ -146,7 +146,7 @@ def _live_e2e(out_dir: Path) -> dict[str, Any]:
         "ok": all(i["ok"] for i in items),
         "items": items,
         "project_uuid": uuid,
-        "to_clean": ([f"wish2hw 真机验收工程 {uuid}（需在 EDA 客户端「个人」区手动删除）"]
+        "to_clean": ([f"wishcast 真机验收工程 {uuid}（需在 EDA 客户端「个人」区手动删除）"]
                      if uuid else []),
         "note": "脚本 API 无删除工程的方法，本轮只新建 1 个工程，已尽量复用",
     }
@@ -342,7 +342,7 @@ def run_accept(level: str, out_dir: Path) -> dict[str, Any]:
 def _write_md(report: dict[str, Any], path: Path) -> None:
     lines: list[str] = []
     verdict = "PASS" if report.get("ok") else "FAIL"
-    lines.append(f"# wish2hw 验收报告 — {verdict}")
+    lines.append(f"# wishcast 验收报告 — {verdict}")
     lines.append("")
     lines.append(f"- 验收层级：`{report['level']}`")
     lines.append(f"- 开始时间：{report['started_at']}")
@@ -400,8 +400,8 @@ def _write_md(report: dict[str, Any], path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="wish2hw.accept",
-                                 description="wish2hw 一键验收：分层跑完并输出自描述报告")
+    ap = argparse.ArgumentParser(prog="wishcast.accept",
+                                 description="wishcast 一键验收：分层跑完并输出自描述报告")
     ap.add_argument("--out", default=str(DEFAULT_OUT), help="验收产物目录（默认 D:/ai_work/accept）")
     ap.add_argument("--level", default="quick", choices=["quick", "full"],
                     help="quick=只跑 L0/L1（不碰 EDA）；full=加真机 L2/L3")
