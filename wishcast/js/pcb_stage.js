@@ -71,9 +71,10 @@ if (!pcbUuid) {
     out.boardSource = 'created';
   } catch (e) { out.error = 'createBoard 失败：' + errStr(e); return out; }
 }
+let docTabId = null;   // 覆铜前"落盘重开"要用，提到外层（原来 const 在 try 块里取不到）
 try {
-  const tabId = await eda.dmt_EditorControl.openDocument(pcbUuid);
-  if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId);
+  docTabId = await eda.dmt_EditorControl.openDocument(pcbUuid);
+  if (docTabId) await eda.dmt_EditorControl.waitForDocumentReady(docTabId);
   imported = peelVal(await eda.pcb_Document.importChanges(undefined, true)) || false;
 } catch (e) { out.error = '导入失败：' + errStr(e); return out; }
 out.pcbUuid = pcbUuid;
@@ -939,24 +940,27 @@ const routeOnce = async (pf) => {
 };
 
 // ---- 6) GND 覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
-// 覆铜前清掉「无网络过孔」。
-// 2026-12-08 实测（r12）：DRC 报 8 条 `Copper Region(Filled) to Via/Hole 0mil >= 10mil`，
-// 位置只有 4 个点、成 1mm 见方，obj2 的 id 就是 4 个**没有网络的过孔**——
-// GND 覆铜整片盖过去，必然 0mil。有网络的过孔不会被这样报（同网 0mil 是正常连接）。
-// 无网络过孔没有任何电气作用，删掉只会让板更干净。
+// 无网络过孔：**只统计，不删**。
 //
-// 2026-12-08 22:25 探针（tools/pcb_probe/2026-12-08_2225_无网络过孔来自谁.py）把这条链补全：
-//   · 成品板上 13 个过孔里确实有 4 个 net 为空，id 069f9f1e72f016cce14~17，
-//     坐标 (741.9/781.3, -505.9/-466.5) —— 恰好 1mm 见方的四角；
-//   · 先删这 4 个再覆铜，过孔数不会回到 13 → **不是覆铜生的**，是布线作业留下的；
-//   · 而主流程的 purge 在同一块板上 found=0 —— 说明**清得太早**：
-//     布线作业 completed 之后，过孔登记到文档是滞后的，清的时候还没出现在 getAll() 里。
-// 于是改成「等一等 + 多轮确认」：每轮先睡、再列、再删、再列一次确认真的没了。
-const purgeNetlessVias = async (rounds) => {
-  const r = { found: 0, removed: 0, items: [], rounds: [] };
-  const N = rounds || 3;
+// 这条判据被自己否定过两次，把过程记清楚，免得第三次又绕回去：
+//   ① 12-08 早先（r12）：看到 8 条 `Copper Region(Filled) to Via/Hole 0mil >= 10mil`，
+//      报错位置成 1mm 见方、obj2 指向 4 个 net 为空的过孔，于是判定「铜皮盖住了多余过孔，删掉即可」。
+//   ② 12-08 22:25 探针（..._2225_无网络过孔来自谁.py）：删掉这 4 个孔再覆铜，过孔总数并没有回来，
+//      说明它们不是覆铜产生的；同时主流程里的 purge 在同一块板上 found=0，被判成"清得太早"。
+//   ③ 12-08 22:08 探针（..._2208_重开文档能否让覆铜避让.py）**把②推翻**：
+//      拿一块覆铜被回滚的成品板，新开会话直接覆铜 → DRC **0 条**；
+//      **那 4 个无网络过孔原封不动地留在板上，铜皮自己就绕开了它们。**
+//      ⇒ 所以既不是"孔多余"，也不是"清得太早"。孔一直都在，覆铜本来就能避让，
+//        报 0mil 的是"布线刚结束、灌片与 DRC 看到不同一份几何"的那个瞬间。
+//
+// 由此得出一条更要紧的结论：**这 4 个孔是 Type-C 连接器的机械定位孔，删了连接器就装不上，
+// 钻孔文件也会缺孔。** 之前那句"无网络过孔没有任何电气作用，删掉只会让板更干净"是错的——
+// 它没有电气作用，但有**机械作用**。所以这里只统计用于诊断，绝不删除。
+const inspectNetlessVias = async (rounds, doRemove) => {
+  const r = { found: 0, removed: 0, items: [], rounds: [], policy: doRemove ? 'remove' : 'inspect-only' };
+  const N = rounds || 2;
   for (let i = 0; i < N; i++) {
-    await sleep(i === 0 ? 900 : 600);   // 首轮先等作业把过孔登记完
+    await sleep(i === 0 ? 500 : 400);
     const rd = { attempt: i + 1, total: 0, netless: 0, removed: 0 };
     try {
       const list = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
@@ -974,7 +978,8 @@ const purgeNetlessVias = async (rounds) => {
         if (r.items.length < 12) r.items.push({ id, x, y, net, attempt: i + 1 });
       }
       r.found = Math.max(r.found, rd.netless);
-      if (ids.length) {
+      // 只有显式要求才删（当前没有任何调用点会传 true，保留能力以免以后真要清垃圾孔时又改一遍）
+      if (doRemove && ids.length) {
         peelVal(await eda.pcb_PrimitiveVia.delete(ids));
         await sleep(300);
         rd.removed = ids.length;
@@ -982,9 +987,38 @@ const purgeNetlessVias = async (rounds) => {
       }
     } catch (e) { rd.err = errStr(e); }
     r.rounds.push(rd);
-    if (!rd.netless) break;   // 这一轮就没有无网络过孔 = 干净了
-    if (!rd.removed) break;   // 看得到却删不掉，再轮也没用
+    if (!rd.netless) break;
+    if (!rd.removed) break;   // 不删就没必要多轮，一轮拿到数字即可
   }
+  return r;
+};
+
+// ---- 覆铜前的「落盘 + 重开文档」----
+// 2026-12-08 22:08 探针（tools/pcb_probe/2026-12-08_2208_重开文档能否让覆铜避让.py）实证：
+//   · 拿一块**已经跑完布线、覆铜被回滚**的成品板（e2_1），新开会话直接覆铜 → DRC **0 条**；
+//     板上那 4 个无网络过孔照样被铜皮正确避让；
+//   · 同一会话内 closeDocument → openDocument 重开后再覆铜 → 同样 **0 条**。
+// 这和流水线里"布线刚结束就覆铜 → 恒报 8 条 0mil"形成对照，说明：
+//   **不是孔的问题（孔在，覆铜能避让）、不是参数的问题（pour 的 5/10 是优先级和线宽，不是间距），
+//     而是布线作业刚结束时，灌片用的几何与 DRC 看到的内存几何不是同一份。**
+// 所以覆铜前先把文档落盘并重新打开一次，让两者对齐。代价约 4~6 秒/档，比整片回滚划算。
+const stabilizeDoc = async () => {
+  const r = { tried: true };
+  try {
+    try { peelVal(await eda.pcb_Document.save()); r.saved = true; } catch (e) { r.saveErr = errStr(e); }
+    await sleep(600);
+    if (docTabId) {
+      r.closed = peelVal(await eda.dmt_EditorControl.closeDocument(docTabId));
+      await sleep(1500);
+    }
+    const t = await eda.dmt_EditorControl.openDocument(pcbUuid);
+    r.reopened = !!t;
+    if (t) {
+      docTabId = t;
+      r.ready = peelVal(await eda.dmt_EditorControl.waitForDocumentReady(t));
+    }
+    await sleep(1200);
+  } catch (e) { r.err = errStr(e); }
   return r;
 };
 
@@ -994,7 +1028,8 @@ const pourOnce = async () => {
     pour.skipped = !hasGnd ? 'board has no GND net' : 'no outline rect';
     return pour;
   }
-  pour.netlessVias = await purgeNetlessVias();   // 先清无网络过孔，否则覆铜必报 0mil
+  pour.stabilize = await stabilizeDoc();        // 先落盘重开，让灌片与 DRC 看到同一份几何
+  pour.netlessVias = await inspectNetlessVias(1, false);   // 只统计不删：那是连接器机械孔
   const [X0, Y0, X1, Y1] = rect;
   const polySrc = [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0];
   const targets = COPPER_LAYERS >= 4 ? [1, 2, 15] : [1, 2];
@@ -1057,15 +1092,17 @@ const isPourArtifactOnly = (d) => {
   }
   return n > 0;
 };
+// 覆铜态"只剩覆铜类错"时的兜底修法。
+// 原实现是「清无网络过孔 → 重灌」，已实测无效（..._2225 与 e2_1 三次重灌结果完全一致）。
+// 现在的修法是「落盘重开文档 → 重灌」——依据是 ..._2208 探针：同一块板在新会话/重开文档后
+// 覆铜是 0 条错的，说明重开能让灌片和 DRC 用上同一份几何。pourOnce 内部已含 stabilizeDoc。
 const repairPour = async () => {
   const rep = { tries: [] };
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const t = { attempt: i + 1 };
-    // 有可清的无网络过孔才清（封装内部的那批清不掉，清到 0 就不要浪费轮次）
-    t.purge = await purgeNetlessVias(2);
     t.clearedPours = await removePours();     // 铜皮要重灌，否则拿到的是同一份旧填充
-    t.pour = await pourOnce();
-    await sleep(400);
+    t.pour = await pourOnce();                // 内含 stabilizeDoc + 清记录
+    await sleep(500);
     t.drc = await drcOnce();
     t.ok = isClean(t.drc);
     rep.tries.push(t);
@@ -1338,19 +1375,13 @@ try {
   out.drcAfterSilk = { errors: n, detail: n ? d2 : null };
 } catch (e) { out.drcAfterSilkErr = errStr(e); }
 
-// ---- 8.6) 交付前最后清一次无网络过孔 ----
-// 布线引擎会留下 4 个无网络过孔（1mm 见方的四角）。它们没有任何电气作用，
-// 留在板上就是 4 个多余钻孔，会进 Gerber 钻孔文件。这一步必须在导出之前。
-// 只在"选中的板已经有干净 DRC"时才做，且做完重灌+复查，有错如实记录（不回滚、不阻断）。
+// ---- 8.6) 交付前记一次「无网络过孔」清单（只记录，不删）----
+// 原来这里会把这批孔删掉，理由是"多余钻孔、没有电气作用"。这个理由是错的：
+// 它们是 Type-C 连接器的**机械定位孔**——没有电气作用，但有机械作用，删了连接器装不上。
+// 现在只把清单落进报告，供人工判断是否真有布线垃圾孔。
 try {
-  const fp = await purgeNetlessVias(2);
+  const fp = await inspectNetlessVias(1, false);
   out.finalNetlessPurge = fp;
-  if (fp.removed > 0 && (out.pour || {}).pouredCount > 0) {
-    try { peelVal(await eda.pcb_PrimitivePour.rebuildAllCopperRegions()); await sleep(400); } catch (e) {}
-    const d3 = await drcOnce();
-    out.drcAfterPurge = { errors: (Array.isArray(d3) ? d3 : []).reduce((a, g) => a + (g.count || 0), 0),
-      detail: isClean(d3) ? null : d3 };
-  }
 } catch (e) { out.finalPurgeErr = errStr(e); }
 
 // ---- 9) 制造三件套落盘（Gerber / BOM / 贴片坐标）----
