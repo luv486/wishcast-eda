@@ -24,12 +24,21 @@ def build_manifest(result: PreprocessResult, out_dir: str | Path, report: dict) 
     out = Path(out_dir).expanduser()
     files = []
     for name in ["gerber.zip", "preview.png", "ORDER_NOTES.txt", "verify.json",
-                 "board.json", "preprocess.json", "eda_report.json"]:
+                 "board.json", "preprocess.json", "eda_report.json",
+                 "mask.png", "back_mask.png", "back_keyholes.json", "outline.svg",
+                 "silk_keyholes.json", "silk_mask.png",
+                 "back_silk_keyholes.json", "back_silk_mask.png",
+                 "try_all.png", "try_all.json", "variants.json"]:
         p = out / name
         if p.is_file():
             files.append({"name": name, "size": p.stat().st_size, "sha256": _sha256(p)})
-    for p in sorted(out.glob("*.epro2")):
-        files.append({"name": p.name, "size": p.stat().st_size, "sha256": _sha256(p)})
+    # 只收本次生成的 epro2。同一目录重跑会累积旧工程，
+    # glob("*.epro2") 会把上一次那份也塞进下单包，用户分不清哪个是最新。
+    epro_name = ((report or {}).get("epro2") or {}).get("name")
+    if epro_name:
+        p = out / epro_name
+        if p.is_file():
+            files.append({"name": p.name, "size": p.stat().st_size, "sha256": _sha256(p)})
 
     return {
         "tool": "image2pcb",
@@ -41,7 +50,15 @@ def build_manifest(result: PreprocessResult, out_dir: str | Path, report: dict) 
         "outline": result.spec.get("outline"),
         "holes": result.board.get("hole_positions") if result.board else [],
         "shapes": result.contours,
-        "gold_ratio": round(result.gold_area_px / max(1, result.total_area_px), 4),
+        "gold_ratio": result.spec.get("gold_ratio"),
+        "gold_ratio_total": result.spec.get("gold_ratio_total"),
+        "gold_downgraded": result.spec.get("gold_downgraded"),
+        "gold_max_ratio": result.spec.get("gold_max_ratio"),
+        "back_mode": result.spec.get("back_mode"),
+        "back_shapes": result.spec.get("back_shapes"),
+        "silk_shapes": result.spec.get("silk_shapes"),
+        "colorize": result.spec.get("colorize"),
+        "stroke_mode": (result.spec.get("color_info") or {}).get("stroke", {}).get("mode"),
         "verify_ok": bool((report.get("verify") or {}).get("ok")),
         "warnings": result.warnings,
         "files": files,

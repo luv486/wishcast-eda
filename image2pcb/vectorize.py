@@ -22,8 +22,14 @@ _DIRS8 = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
 
 
 def _label(mask, w: int, h: int, want_fg: bool):
-    """连通域标记。返回 (labels 列表, 每域像素列表, 每域是否触边)。"""
-    px = mask.load()
+    """连通域标记。返回 (labels 列表, 每域像素列表, 每域是否触边)。
+
+    像素用 tobytes() 一次性取出后按字节索引，比 load() 的 PixelAccess 快 3~5 倍。
+    每个域的像素表首元素就是扫描起点（最上最左），下游追边界直接用它当起点，
+    不必再扫全图——旧版没存这个，导致每个连通域都要重扫一遍全图找起点，
+    685 个形状实测吃掉 283 秒。
+    """
+    data = mask.tobytes()
     labels = [0] * (w * h)
     comps: list[list[tuple[int, int]]] = []
     touches_border: list[bool] = []
@@ -32,8 +38,7 @@ def _label(mask, w: int, h: int, want_fg: bool):
             i0 = y0 * w + x0
             if labels[i0]:
                 continue
-            v = px[x0, y0]
-            if (v == 255) != want_fg:
+            if (data[i0] == 255) != want_fg:
                 continue
             cid = len(comps) + 1
             stack = [(x0, y0)]
@@ -49,7 +54,7 @@ def _label(mask, w: int, h: int, want_fg: bool):
                     nx, ny = cx + dx, cy + dy
                     if 0 <= nx < w and 0 <= ny < h:
                         ni = ny * w + nx
-                        if not labels[ni] and ((px[nx, ny] == 255) == want_fg):
+                        if not labels[ni] and ((data[ni] == 255) == want_fg):
                             labels[ni] = cid
                             stack.append((nx, ny))
             comps.append(pix)
@@ -57,19 +62,23 @@ def _label(mask, w: int, h: int, want_fg: bool):
     return labels, comps, touches_border
 
 
-def _trace(labels: list[int], w: int, h: int, cid: int) -> list[tuple[int, int]]:
-    """Moore 邻域跟踪某个连通域的外边界。"""
+def _trace(labels: list[int], w: int, h: int, cid: int,
+           start: tuple[int, int] | None = None) -> list[tuple[int, int]]:
+    """Moore 邻域跟踪某个连通域的外边界。
+
+    start 由调用方给（_label 已记下每域的扫描起点）。不给才退回全图搜索——
+    那个搜索是 O(w*h)，每形状一次，形状一多就是几十秒到几分钟。
+    """
     def inside(x: int, y: int) -> bool:
         return 0 <= x < w and 0 <= y < h and labels[y * w + x] == cid
 
-    # 起点：该域最上、最左的像素
-    start = None
-    for i, lab in enumerate(labels):
-        if lab == cid:
-            start = (i % w, i // w)
-            break
     if start is None:
-        return []
+        for i, lab in enumerate(labels):
+            if lab == cid:
+                start = (i % w, i // w)
+                break
+        if start is None:
+            return []
 
     contour = [start]
     cx, cy = start
@@ -182,7 +191,7 @@ def build_shapes(mask, simplify_tol: float = 1.0, min_area: float = 3.0):
                 break
         if not owner:
             continue
-        ring = _trace(bg_labels, w, h, bi + 1)
+        ring = _trace(bg_labels, w, h, bi + 1, start=pix[0])
         ring = _dedup_close(simplify(ring, simplify_tol))
         if len(ring) >= 4 and abs(shoelace(ring)) >= min_area:
             holes_by_fg.setdefault(owner, []).append(ring)
@@ -190,7 +199,7 @@ def build_shapes(mask, simplify_tol: float = 1.0, min_area: float = 3.0):
     shapes = []
     for ci in range(len(fg_comps)):
         cid = ci + 1
-        ring = _trace(fg_labels, w, h, cid)
+        ring = _trace(fg_labels, w, h, cid, start=fg_comps[ci][0])
         ring = _dedup_close(simplify(ring, simplify_tol))
         if len(ring) < 4 or abs(shoelace(ring)) < min_area:
             continue
@@ -204,11 +213,176 @@ def build_shapes(mask, simplify_tol: float = 1.0, min_area: float = 3.0):
     return shapes
 
 
+def _area2(pts) -> float:
+    """有符号面积 ×2：符号即绕向（图像坐标下顺/逆时针）。"""
+    a = 0.0
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        a += x1 * y2 - x2 * y1
+    return a
+
+
+def slit_holes(mask, width_px: int, fill_max_px: int = 0):
+    """空腔处理：小空腔填实、大空腔开缝。返回 (新掩膜, 开缝数, 填实数)。
+
+    为什么要分档：实测八角盘 164 个封闭空腔里，只有 2 个是真的（1.98 和 103mm²），
+    其余 162 个是阈值噪点（1px 起）。全开缝等于在铜上戳 162 个洞，面积从
+    424.5 掉到 413.4mm²（-2.6%），比孔被填实的问题更糟。小空腔本来就该是铜，
+    填实就好；真正需要开缝的只有巴掌数得过来的几个。
+
+    为什么不再靠 keyhole：EDA 的 createComplexPolygon 只吃简单多边形，自相接触的
+    keyhole 会被它整条裁掉内环——实测八角盘的 GTL 里 103 个区域块每块只剩 1 个
+    D02（一个轮廓），太极的内腔 105mm² 直接变成实心金饼（铜面积 424.5→487.8）。
+    开出一道真缝后，形状本身就是简单多边形，EDA 无从裁起。代价是铜上留一条
+    width_px 宽的暗线（0.2mm 级，肉眼近乎无感）。
+
+    缝走的是**最短路**（BFS），所以落在铜最薄的位置，损失最小。
+    """
+    from PIL import Image
+
+    w, h = mask.size
+    data = bytearray(mask.tobytes())
+    total = w * h
+
+    # 1) 背景连通域：触边的那些是"板外/板内可通外部"的背景，其余才是空腔
+    lab = [0] * total
+    cavities: list[list[int]] = []
+    outside: set[int] = set()
+    next_cid = 0
+    for start in range(total):
+        if data[start] == 255 or lab[start]:
+            continue
+        # 编号不能拿 len(cavities)+1：触边的域不进 cavities，编号会与下一个
+        # 连通域撞号，空腔被当成"外部"，BFS 一步就停（曾经只挖掉 6 个像素）。
+        next_cid += 1
+        cid = next_cid
+        lab[start] = cid
+        stack = [start]
+        pix: list[int] = []
+        touch = False
+        while stack:
+            i = stack.pop()
+            pix.append(i)
+            x = i % w
+            y = i // w
+            if x == 0 or y == 0 or x == w - 1 or y == h - 1:
+                touch = True
+            if x + 1 < w and not lab[i + 1] and data[i + 1] != 255:
+                lab[i + 1] = cid
+                stack.append(i + 1)
+            if x > 0 and not lab[i - 1] and data[i - 1] != 255:
+                lab[i - 1] = cid
+                stack.append(i - 1)
+            if i + w < total and not lab[i + w] and data[i + w] != 255:
+                lab[i + w] = cid
+                stack.append(i + w)
+            if i - w >= 0 and not lab[i - w] and data[i - w] != 255:
+                lab[i - w] = cid
+                stack.append(i - w)
+        if touch:
+            outside.add(cid)
+        else:
+            cavities.append(pix)
+
+    if not cavities:
+        return mask, 0, 0
+
+    par = [-2] * total          # -2 = 未访问 / -1 = 缝的起点
+    carved = 0
+    filled = 0
+    if fill_max_px > 0:
+        keep = []
+        for pix in cavities:
+            if len(pix) <= fill_max_px:
+                for i in pix:
+                    data[i] = 255
+                filled += 1
+            else:
+                keep.append(pix)
+        cavities = keep
+
+    def carve(path: list[int]) -> None:
+        r = max(1, width_px // 2)
+        for i in path:
+            cx, cy = i % w, i // w
+            for dy in range(-r, r + 1):
+                y = cy + dy
+                if y < 0 or y >= h:
+                    continue
+                row = y * w
+                for dx in range(-r, r + 1):
+                    x = cx + dx
+                    if 0 <= x < w:
+                        data[row + x] = 0
+
+    for pix in cavities:
+        # 2) 从空腔边界出发，在铜里走到外部背景（BFS = 最薄的穿越处）
+        touched: list[int] = list(pix)
+        queue: list[int] = []
+        for i in pix:
+            par[i] = -1
+            x = i % w
+            for j, ok in ((i + 1, x + 1 < w), (i - 1, x > 0),
+                          (i + w, True), (i - w, True)):
+                if ok and 0 <= j < total and data[j] == 255 and par[j] == -2:
+                    par[j] = i
+                    touched.append(j)
+                    queue.append(j)
+        hit = -1
+        qi = 0
+        while qi < len(queue):
+            i = queue[qi]
+            qi += 1
+            x = i % w
+            for j, ok in ((i + 1, x + 1 < w), (i - 1, x > 0),
+                          (i + w, i + w < total), (i - w, i - w >= 0)):
+                if not ok or not 0 <= j < total:
+                    continue
+                if data[j] != 255:
+                    if lab[j] in outside:
+                        hit = i
+                        break
+                    continue
+                if par[j] == -2:
+                    par[j] = i
+                    touched.append(j)
+                    queue.append(j)
+            if hit >= 0:
+                break
+        if hit < 0:
+            for i in touched:
+                par[i] = -2
+            continue
+        path = []
+        cur = hit
+        while cur != -1:
+            path.append(cur)
+            cur = par[cur]
+        carve(path)
+        carved += 1
+        # 下一块空腔要重算，否则上一轮的父指针会把新 BFS 拦住
+        for i in touched:
+            par[i] = -2
+
+    if not carved and not filled:
+        return mask, 0, 0
+    return Image.frombytes("L", (w, h), bytes(data)), carved, filled
+
+
 def to_keyhole(shape) -> list[tuple[int, int]]:
-    """外圈 + 每个孔洞一条零宽缝（就近连到外圈），组成单路径 keyhole。"""
+    """外圈 + 每个孔洞一条零宽缝（就近连到外圈），组成单路径 keyhole。
+
+    孔洞必须与外圈**反向**绕，否则 Gerber 的非零环绕规则不会扣减，
+    整块区域被填实（实测盾形描边环被填成 1249mm² 的实心块，铜面积
+    是设计的 6.6 倍）。不能假设轮廓追踪给出的孔洞方向一定相反——
+    统一按有符号面积判，同向才反转。
+    """
     outer = shape["outer"]
     if not outer:
         return []
+    outer_pos = _area2(outer) > 0
     seq: list[tuple[int, int]] = []
     anchors: dict[int, list[list[tuple[int, int]]]] = {}
     for hole in shape.get("holes", []):
@@ -223,9 +397,11 @@ def to_keyhole(shape) -> list[tuple[int, int]]:
     for i, p in enumerate(outer):
         seq.append(p)
         for hole in anchors.get(i, []):
-            # 缝出去 -> 反向绕孔 -> 缝回同一个外圈点
+            same_dir = (_area2(hole) > 0) == outer_pos
+            body = list(reversed(hole[1:])) if same_dir else hole[1:]
+            # 缝出去 -> 绕孔 -> 缝回同一个外圈点
             seq.append(hole[0])
-            seq.extend(reversed(hole[1:]))
+            seq.extend(body)
             seq.append(hole[0])
             seq.append(p)
     # 显式闭合回起点（EDA createPolygon 对未闭合路径会解析失败）
