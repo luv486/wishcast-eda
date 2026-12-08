@@ -21,8 +21,8 @@
 零第三方依赖，仅需 Python 3.10+。
 
 ```bash
-git clone https://github.com/luv486/jialichuang-aifuzhuguajia-shiyan-001.git
-cd jialichuang-aifuzhuguajia-shiyan-001
+git clone https://github.com/luv486/wishcast-eda.git
+cd wishcast-eda
 
 # 1) 一句话生成设计
 python -m wishcast "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒" --out out/demo
