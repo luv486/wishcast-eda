@@ -616,6 +616,10 @@ const flattenDrc = (node, acc, depth) => {
   if (typeof node !== 'object') return acc;
   if (node.errorObjType || node.errorType) {
     const p = (node.explanation && node.explanation.param) || {};
+    // errData 里带的是**图元 id**，这是唯一能"按错找对象"的东西。
+    // 之前只留了 suffix（人读串），等于把线索扔了——封装内部的过孔在流水线运行时
+    // getAll() 读不到（2026-12-09 00:13 实测 found=0），但 DRC 报错里一直有它的 id。
+    const ed = (node.explanation && node.explanation.errData) || {};
     acc.push({
       type: node.errorType || null,
       obj: node.errorObjType || null,           // 如 Slot Region to Track
@@ -623,6 +627,10 @@ const flattenDrc = (node, acc, depth) => {
       layer: node.layer || null,
       obj1: node.obj1 ? (node.obj1.suffix || node.obj1.typeName || null) : null,
       obj2: node.obj2 ? (node.obj2.suffix || node.obj2.typeName || null) : null,
+      type1: ed.obj1Type || null,               // 如 SMD Pad / Via / Board Outline
+      type2: ed.obj2Type || null,
+      id1: ed.obj1 || null,                     // 图元 id，可直接喂给 *.get()
+      id2: ed.obj2 || null,
       minDistance: p.minDistance || null,       // 实测间距
       shouldBe: p.shouldBe || null,             // 规则要求
       pos: node.pos || (node.explanation && node.explanation.errData
@@ -649,6 +657,59 @@ const drcOnce = async () => {
   } catch (e) { return errStr(e); }
 };
 const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
+
+// ---- 4.7) 按 DRC 的图元 id 修「无网络过孔压在焊盘上」----
+// 2026-12-09 00:13 实测教训：赋网络写在 routeOnce 里（布线后 getAll 找无网络过孔）时，
+//   7 个档位全部 `found=0` —— 封装内部的过孔在流水线运行时 getAll() 根本读不到，
+//   而 DRC 报错里明明一直有它的 id。**线索一直在，只是我们没接住。**
+// 所以改成"顺着 DRC 的报错去找对象"：errData.obj1/obj2 直接给 id 和类型，
+//   不依赖 getAll、不依赖图元是否已登记进会话缓存。
+// 只处理这一类：一方是 Via、另一方是 Pad，且 0mil（压住）。
+// 修法是给过孔赋**那个焊盘的网络**——同网络 0mil 是合法连接，
+//   孔就从"压在焊盘上的异物"变成"焊盘上的正常过孔"。
+// 不猜：读不到焊盘网络、或按 id 拿不到对象，一律跳过并记录原因。
+const pickViaPadPair = (e) => {
+  const isVia = (t) => /via/i.test(String(t || ''));
+  const isPad = (t) => /pad/i.test(String(t || ''));
+  if (isVia(e.type1) && isPad(e.type2)) return { viaId: e.id1, padId: e.id2 };
+  if (isPad(e.type1) && isVia(e.type2)) return { viaId: e.id2, padId: e.id1 };
+  return null;
+};
+const fixViaPadNetErrors = async (d) => {
+  const r = { candidates: 0, assigned: 0, skipped: 0, items: [] };
+  if (!Array.isArray(d)) return r;
+  const seen = {};
+  for (const g of d) {
+    for (const e of (g.errors || [])) {
+      const pair = pickViaPadPair(e);
+      if (!pair || !pair.viaId || !pair.padId) continue;
+      if (seen[pair.viaId]) continue;    // 同一个孔可能同时报 Pad to Via / Hole to Via
+      seen[pair.viaId] = 1;
+      r.candidates++;
+      const rec = { err: e.obj, min: e.minDistance, viaId: pair.viaId, padId: pair.padId };
+      try {
+        const pad = await eda.pcb_PrimitivePad.get(pair.padId);
+        let net = null;
+        try { net = pad ? pad.getState_Net() : null; } catch (x) {}
+        rec.padNet = net;
+        if (!net || String(net).trim() === '') {
+          r.skipped++; rec.why = '焊盘没有网络'; r.items.push(rec); continue;
+        }
+        const via = await eda.pcb_PrimitiveVia.get(pair.viaId);
+        if (!via) { r.skipped++; rec.why = '按 id 拿不到过孔对象'; r.items.push(rec); continue; }
+        const a = (typeof via.toAsync === 'function') ? via.toAsync() : via;
+        if (typeof a.setState_Net !== 'function') {
+          r.skipped++; rec.why = '对象无 setState_Net'; r.items.push(rec); continue;
+        }
+        a.setState_Net(String(net));      // 官方示例：toAsync().setState_Net().done()
+        if (typeof a.done === 'function') await a.done();
+        r.assigned++;
+        r.items.push(rec);
+      } catch (err) { r.skipped++; rec.why = errStr(err); r.items.push(rec); }
+    }
+  }
+  return r;
+};
 
 // ---- 4.8) 逃逸段预布：把「引擎出门第一步」替它定下来 ----
 // 依据（2026-12-08 同板双组对照，tools/pcb_probe/2026-12-08_2035_预布逃逸走廊实验.py）：
@@ -912,6 +973,9 @@ const routeOnce = async (pf) => {
       ms: Date.now() - t0 };
   } catch (e) { return { routing: null, err: errStr(e), classes }; }
   if (!routing || routing.state !== 'completed') return { routing, err: 'routing job 未完成', classes };
+
+  // 这里**不能**靠 getAll() 找无网络过孔：封装内部的过孔此刻读不到（2026-12-09 00:13，7 档全 found=0）。
+  // 改由 fixViaPadNetErrors() 顺着 DRC 的图元 id 去修，见 4.7 节。
 
   // 回读验证：参数传进去不等于生效，读回真实图元才算证据
   let routedNets = [], widthVerify = [];
@@ -1204,6 +1268,10 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     }
     let pour = await pourOnce();
     let d = await drcOnce();
+    // 顺着 DRC 的图元 id 修「无网络过孔压在焊盘上」：这个位置不依赖 getAll 能否看到封装内过孔。
+    // 修完必须重查——改的是文档，不重查等于没验。
+    const viaFix = await fixViaPadNetErrors(d);
+    if (viaFix.assigned > 0) { await sleep(600); d = await drcOnce(); }
     let dBefore = null;
     let repaired = null;
     if (!isClean(d) && pour.pouredCount > 0 && isPourArtifactOnly(d)) {
@@ -1227,6 +1295,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
       signal: pf.signal, routed: r.routing.done + '/' + r.routing.total,
       cleared, escape: { made: esc.made, skipped: esc.skipped },
+      viaFix: viaFix || null,       // 按 DRC 图元 id 修「无网络过孔压焊盘」的结果
       pourRepair: repaired ? {
         ok: repaired.ok,
         tries: (repaired.tries || []).map(t => ({
