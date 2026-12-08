@@ -227,6 +227,16 @@ const WIDTH_PROFILES = [
   { name: 'relaxed',  power: 15, powerNeck: 10, signal: 8,  signalNeck: 6 },
   { name: 'engine-default', engineDefault: true },   // 兜底：交还给引擎默认线宽
 ];
+
+// 内核布线器（optimization=1，优先布通率）的两档。
+// 它是「引擎质量」这条轴上的第一个变量，与线宽分级正交：
+// 极速引擎（optimization=2）官方定性就是「布通质量不作为首要目标」，
+// 而 IPCB_AutoRoutingProps.optimization 的默认值正是 1。
+// 代价：engineConfig 不生效，拿不到自定义线宽与间距规则；收益：把决定权交回内核布线器。
+const COMPLETION_PROFILES = [
+  { name: 'completion',        engineDefault: true, opt: 1 },
+  { name: 'completion+escape', engineDefault: true, opt: 1, withEscape: true },
+];
 const buildClasses = (pf) => {
   const cls = [];
   if (railNets.length) cls.push({ name: 'POWER', nets: railNets, width: pf.power, neck: pf.powerNeck, priority: 10 });
@@ -539,7 +549,7 @@ const dumpPads = async () => {
 // 沿线任何一点到槽边 < 12mil 就算被挡。这比「焊盘中心与槽的距离」有用得多——
 // 实测 2026-12-08：4 个定位孔就压在连接器焊盘行内侧，pad 中心到孔边都 >12mil（trappedPads=0），
 // 但走线一出门就撞孔（DRC 报 0~6.8mil）。所以判据必须沿出线方向，不能只看焊盘本身。
-const ESCAPE_LEN_MIL = 200;
+const ESCAPE_RAY_MIL = 200;
 const escapeBlockedPads = async (slots, boardRect) => {
   const list = [];
   if (!slots || !slots.length || !boardRect) return list;
@@ -559,7 +569,7 @@ const escapeBlockedPads = async (slots, boardRect) => {
       if (dn < 1) continue;
       const ux = dx / dn, uy = dy / dn;
       let hit = null;
-      for (let t = 0; t <= ESCAPE_LEN_MIL; t += 5) {
+      for (let t = 0; t <= ESCAPE_RAY_MIL; t += 5) {
         const px = x + ux * t, py = y + uy * t;
         for (const s of slots) {
           const d = boxDist(s.box, px, py);
@@ -625,6 +635,219 @@ const drcOnce = async () => {
 };
 const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
 
+// ---- 4.8) 逃逸段预布：把「引擎出门第一步」替它定下来 ----
+// 依据（2026-12-08 同板双组对照，tools/pcb_probe/2026-12-08_2035_预布逃逸走廊实验.py）：
+//   裸交引擎：4 个错（SMD Pad to Track 2.9mil ×2 + Slot Region to Track 6.8/0.9mil ×2）；
+//   先给 J1 六个有网络焊盘各拉一条 60mil 逃逸段、再以 keep 模式路由：**DRC 归零**，
+//   且引擎耗时 15.2s → 7.0s。
+// 原因是量出来的几何：J1 的 4 个电源焊盘是 51.2×23.6 的长条，彼此只剩 7.9mil 间隙，
+//   CC 焊盘（11.8×51.2）又横插其间。这条走廊窄到放不下任何一条线，引擎只能贴着焊盘硬挤，
+//   于是压出 2.9mil / 0.9mil。把出线方向先定死，引擎从远端接续，就不必再进走廊。
+const STUB_LEN_MIL = 60;
+const STUB_PAD_CLEAR = 8;      // 逃逸段到异网焊盘的距离（与引擎 padClearance 对齐）
+const STUB_SLOT_CLEAR = 12;    // 逃逸段到定位槽的距离（DRC 要求 11.8）
+const STUB_MIN_LEN = 20;       // 短于此不值得预布，交给引擎
+
+let lastEscapeReport = null;
+// 只给「被挤住」的焊盘预布：判据 = 与异网焊盘的边缘间隙 < PINCH_GAP_MIL。
+// 依据（2026-12-08 两轮实测，同一块 555 板）：
+//   ① 只预布 J1 那 6 个 0.5mm 间距焊盘 → DRC 归零、引擎 15.2s→7.0s；
+//   ② 把 44 个焊盘全预布 → 34 个 Clearance，比不布更差。
+// 差别不在「布不布」，而在「给谁布」：0603/U1 那类焊盘间隙 26mil 以上，引擎本来就出得去，
+// 硬塞一条 60mil 短线只是平白多出 44 个障碍。
+const PINCH_GAP_MIL = 12;      // 0.5mm 间距焊盘边间隙 7.9mil；0603 约 30mil
+const STUB_MAX_COUNT = 40;     // 兜底上限，避免病态板面把走线空间塞满
+
+// 焊盘外形 → 几何。两种返回：
+//   { kind:'rect', w, h }  —— 只有宽高，方向待定（由同元件焊盘重叠面积反推）
+//   { kind:'poly', box }   —— 多边形点列本身就在板坐标里，直接给绝对 bbox
+const padGeom = (shape) => {
+  if (!Array.isArray(shape) || !shape.length) return null;
+  const kind = String(shape[0] || '').toUpperCase();
+  if (kind === 'RECT' || kind === 'OVAL' || kind === 'ELLIPSE' || kind === 'OBLONG') {
+    const w = Number(shape[1]), h = Number(shape[2]);
+    return (w > 0 && h > 0) ? { kind: 'rect', w, h } : null;
+  }
+  const nums = [];
+  (function walk(v) {
+    if (typeof v === 'number') { nums.push(v); return; }
+    if (Array.isArray(v)) for (const x of v) walk(x);
+  })(shape[1]);
+  if (nums.length < 4) return null;
+  const xs = [], ys = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) { xs.push(nums[i]); ys.push(nums[i + 1]); }
+  return { kind: 'poly',
+    box: [Math.min.apply(null, xs), Math.min.apply(null, ys),
+          Math.max.apply(null, xs), Math.max.apply(null, ys)] };
+};
+// 点到轴对齐矩形外部的距离（点在矩形内为 0）
+const boxGap = (box, x, y) => {
+  const dx = Math.max(box[0] - x, 0, x - box[2]);
+  const dy = Math.max(box[1] - y, 0, y - box[3]);
+  return Math.hypot(dx, dy);
+};
+const boxGapBox = (a, b) => Math.hypot(
+  Math.max(b[0] - a[2], 0, a[0] - b[2]), Math.max(b[1] - a[3], 0, a[1] - b[3]));
+const overlapArea = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]))
+                          * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+const segPtDist = (ax, ay, bx, by, px, py) => {
+  const vx = bx - ax, vy = by - ay;
+  const L2 = vx * vx + vy * vy;
+  let t = L2 > 0 ? ((px - ax) * vx + (py - ay) * vy) / L2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+};
+
+// 给每个有网络的焊盘预布一条直出段，但**只给被挤住的那些**。
+// 方向按优先级试四个（主轴朝板心 → 次轴朝板心 → 两个反向），每个采样点都要过三道校验：
+// 到异网焊盘 ≥8mil、到定位槽 ≥12mil、到已布异网逃逸段 ≥7mil；不出板框。
+// 走不到 20mil 就跳过——预布的意义是「给引擎一个干净的起点」，不是「多画几根线」。
+const preRouteEscapes = async (pf) => {
+  const rep = { pads: 0, pinched: 0, made: 0, skipped: 0, items: [], swapComps: [] };
+  if (!rect) { rep.skipped = -1; return rep; }
+  // 按元件遍历：既拿到位号，也拿到「同元件焊盘」用于方向推断
+  const comps = [];
+  try {
+    const list = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    for (const c of list) {
+      let ref = null, pid = null;
+      try { ref = c.getState_Designator(); } catch (e) {}
+      try { pid = c.getState_PrimitiveId(); } catch (e) {}
+      if (!ref || pid == null) continue;
+      let pins = [];
+      try { pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || []; } catch (e) { continue; }
+      const pads = [];
+      for (const q of pins) {
+        let net = null, x = null, y = null, shape = null;
+        try { net = q.getState_Net(); } catch (e) {}
+        try { x = Number(q.getState_X()); } catch (e) {}
+        try { y = Number(q.getState_Y()); } catch (e) {}
+        try { shape = q.getState_Pad(); } catch (e) {}
+        if (!isFinite(x) || !isFinite(y)) continue;
+        const g = padGeom(shape);
+        if (!g) continue;
+        pads.push({ net: net || null, x, y, g });
+      }
+      if (pads.length) comps.push({ ref, pads });
+    }
+  } catch (e) { rep.err = errStr(e); return rep; }
+
+  // RECT 焊盘的 [w,h] 可能是「未旋转的宽高」。实测 Type-C 的 CC 焊盘报 [11.8, 51.2]，
+  // 但几何上是 x 向 51.2 / y 向 11.8（0.5mm 间距 + 相邻焊盘不重叠可反推）。
+  // 判据：两种解释里，同元件焊盘盒互相重叠面积更小的那个才对——错的那种必然让相邻焊盘重叠。
+  const mkBox = (p, swap) => p.g.kind === 'poly' ? p.g.box
+    : (swap
+      ? [p.x - p.g.h / 2, p.y - p.g.w / 2, p.x + p.g.h / 2, p.y + p.g.w / 2]
+      : [p.x - p.g.w / 2, p.y - p.g.h / 2, p.x + p.g.w / 2, p.y + p.g.h / 2]);
+  const all = [];
+  for (const c of comps) {
+    let ovA = 0, ovB = 0;
+    for (let i = 0; i < c.pads.length; i++) {
+      for (let j = i + 1; j < c.pads.length; j++) {
+        ovA += overlapArea(mkBox(c.pads[i], false), mkBox(c.pads[j], false));
+        ovB += overlapArea(mkBox(c.pads[i], true), mkBox(c.pads[j], true));
+      }
+    }
+    const swap = ovB < ovA;
+    if (swap) rep.swapComps.push(c.ref);
+    for (const p of c.pads) all.push({ ref: c.ref, net: p.net, x: p.x, y: p.y, box: mkBox(p, swap) });
+  }
+  rep.pads = all.length;
+
+  // 被挤住 = 与最近的异网焊盘边缘间隙 < PINCH_GAP_MIL
+  const targets = [];
+  for (const p of all) {
+    if (!p.net) continue;          // 无网络焊盘不参与布线，预布没有意义
+    let gap = Infinity;
+    for (const q of all) {
+      if (q === p || !q.net || q.net === p.net) continue;
+      const g = boxGapBox(p.box, q.box);
+      if (g < gap) gap = g;
+    }
+    if (gap < PINCH_GAP_MIL) targets.push(p);
+  }
+  rep.pinched = targets.length;
+
+  const cx = (rect[0] + rect[2]) / 2, cy = (rect[1] + rect[3]) / 2;
+  const made = [];
+  for (const p of targets) {
+    if (made.length >= STUB_MAX_COUNT) break;
+    // 线宽要先定：校验间距必须把「线宽的一半」算进去。
+    // 2026-12-08 实测教训：上一版按固定 8mil 校验，但 VBUS 预布段是 20mil 宽，
+    // 实际边到边只有 8−10=−2mil，DRC 报 SMD Pad to Track 3.3mil（要求 ≥6）——
+    // 那 2 条残余错误就是这么来的，不是引擎的问题。
+    const w = pf.engineDefault
+      ? (RAIL_RE.test(p.net) ? 20 : 10)
+      : (GROUND_RE.test(p.net) ? 10 : (RAIL_RE.test(p.net) ? pf.power : pf.signal));
+    const half = w / 2;
+    const toCx = cx >= p.x ? 1 : -1, toCy = cy >= p.y ? 1 : -1;
+    const cands = Math.abs(cx - p.x) >= Math.abs(cy - p.y)
+      ? [[toCx, 0], [0, toCy], [0, -toCy], [-toCx, 0]]
+      : [[0, toCy], [toCx, 0], [-toCx, 0], [0, -toCy]];
+    // 四个方向全量评估后取「能走最长」的那个，而不是第一个走通的。
+    // 0.5mm 间距焊盘往窄间距方向也能走出 8~20mil，先到先得就会选它，
+    // 于是预布段贴着邻脚出线，反而制造新的 SMD Pad to Track。宁可短、宁可换方向。
+    let placed = null;
+    for (const cd of cands) {
+      const ux = cd[0], uy = cd[1];
+      if (!ux && !uy) continue;
+      let len = 0;
+      for (let t = 8; t <= STUB_LEN_MIL; t += 2) {
+        const ex = p.x + ux * t, ey = p.y + uy * t;
+        if (ex < rect[0] + 12 || ex > rect[2] - 12 || ey < rect[1] + 12 || ey > rect[3] - 12) break;
+        let bad = false;
+        for (const q of all) {
+          if (q === p || (q.net && q.net === p.net)) continue;
+          if (boxGap(q.box, ex, ey) < STUB_PAD_CLEAR + half) { bad = true; break; }
+        }
+        if (!bad) {
+          for (const s of slotGeom.slots) {
+            if (boxGap(s.box, ex, ey) < STUB_SLOT_CLEAR + half) { bad = true; break; }
+          }
+        }
+        if (!bad) {
+          for (const m of made) {
+            if (m.net === p.net) continue;
+            if (segPtDist(m.x0, m.y0, m.x1, m.y1, ex, ey) < 7 + half) { bad = true; break; }
+          }
+        }
+        if (bad) break;
+        len = t;
+      }
+      if (len >= STUB_MIN_LEN && (!placed || len > placed.len)) placed = { ux, uy, len };
+    }
+    if (!placed) { rep.skipped++; continue; }
+    const x1 = p.x + placed.ux * placed.len, y1 = p.y + placed.uy * placed.len;
+    try {
+      const ln = peelVal(await eda.pcb_PrimitiveLine.create(p.net, 1, p.x, p.y, x1, y1, w, false));
+      if (ln) {
+        rep.made++;
+        made.push({ net: p.net, x0: p.x, y0: p.y, x1, y1 });
+        rep.items.push({ ref: p.ref, net: p.net, from: [+p.x.toFixed(1), +p.y.toFixed(1)],
+          to: [+x1.toFixed(1), +y1.toFixed(1)], w, len: placed.len });
+      } else { rep.skipped++; }
+    } catch (e) { rep.skipped++; rep.lastErr = errStr(e); }
+  }
+  lastEscapeReport = rep;
+  return rep;
+};
+
+// 清空铜（走线 + 过孔），保留焊盘与丝印：预布段与引擎重布都以「干净板」为起点
+const clearCopper = async () => {
+  const r = { lines: 0, vias: 0 };
+  try {
+    const ids = (peelVal(await eda.pcb_PrimitiveLine.getAll()) || [])
+      .map(l => l.getState_PrimitiveId()).filter(Boolean);
+    if (ids.length) { peelVal(await eda.pcb_PrimitiveLine.delete(ids)); r.lines = ids.length; }
+  } catch (e) { r.lineErr = errStr(e); }
+  try {
+    const ids = (peelVal(await eda.pcb_PrimitiveVia.getAll()) || [])
+      .map(v => v.getState_PrimitiveId()).filter(Boolean);
+    if (ids.length) { peelVal(await eda.pcb_PrimitiveVia.delete(ids)); r.vias = ids.length; }
+  } catch (e) { r.viaErr = errStr(e); }
+  return r;
+};
+
 // ---- 5) 自动布线（作业模型）：ULTRA_FAST(2) + 45 度 + engineConfig 线宽分级 ----
 // 提交语义：几何只在作业 completed 时提交，必须轮询到 completed 才能往下走。
 const routeOnce = async (pf) => {
@@ -634,18 +857,29 @@ const routeOnce = async (pf) => {
   // 分级档 20mil 电源线在 Type-C 附近无解，引擎硬穿（13 条 Clearance，含 Track-to-Via 0mil）；
   // 同一块板退回引擎默认（全 10mil）只剩 5 条。分级是"更好"的尝试，不能变成"必须"。
   const classes = pf.engineDefault ? null : buildClasses(pf);
+  // 优化目标：2=极速（前端 RSI 引擎），1=优先布通率（内核布线器），0=优先速度。
+  // 官方原话对极速模式的定性是「追求速度优先，**布通质量与可调性不作为首要目标**」，
+  // 而 IPCB_AutoRoutingProps.optimization 的默认值就是 1（布通率）。
+  // 我们此前一直固定 2，这也是「总差最后几个焊盘没连上」的直接原因之一。
+  // 注意：engineConfig 只在 optimization=2 时生效，其它目标下官方会忽略它——
+  // 所以 completion 档拿不到自定义线宽，这是它的代价，也正是它的意义（把决定权交回内核）。
+  const opt = (pf.opt === undefined) ? 2 : pf.opt;
   const props = {
-    optimization: 2,
+    optimization: opt,
     cornerStyle: 0,
-    existingPrimitiveMode: 'remove',   // 重布时推倒旧走线
+    // 必须是 keep：预布的逃逸段要在引擎跑完后仍在。
+    // remove 会把它们一起推倒，等于白布（2026-12-08 实测对照里 A/B 两组的唯一差别就是这一项）。
+    existingPrimitiveMode: 'keep',
   };
   // 间距规则对所有档位都传（含 engine-default 兜底档）：这一项与线宽无关，
   // 只是把引擎自己的下限抬到「DRC 基准 + 余量」，避免它把过孔压在规则边上。
-  props.engineConfig = {
-    layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
-    rules: ENGINE_RULES,
-  };
-  if (classes) props.engineConfig.classes = classes;
+  if (opt === 2) {
+    props.engineConfig = {
+      layers: enabledSignal.map((id) => ({ id, use: 'signal' })),
+      rules: ENGINE_RULES,
+    };
+    if (classes) props.engineConfig.classes = classes;
+  }
   let routing = null;
   try {
     const handle = await eda.pcb_Document.startAutoRouting(props);
@@ -691,12 +925,44 @@ const routeOnce = async (pf) => {
 };
 
 // ---- 6) GND 覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
+// 覆铜前清掉「无网络过孔」。
+// 2026-12-08 实测（r12）：DRC 报 8 条 `Copper Region(Filled) to Via/Hole 0mil >= 10mil`，
+// 打开原文看一眼就明白——位置只有 4 个点、间隔恰好 0.1mm，obj2 是 "-"（没有第二个对象）。
+// 也就是说：4 个**没有网络的过孔**叠在一处，GND 覆铜整片盖过去，必然 0mil。
+// 有网络的过孔不会被这样报（同网 0mil 是正常的连接），所以判据就是 net 为空。
+// 无网络过孔没有任何电气作用，删掉只会让板更干净。
+const purgeNetlessVias = async () => {
+  const r = { found: 0, removed: 0, items: [] };
+  try {
+    const list = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    const ids = [];
+    for (const v of list) {
+      let net = null, x = null, y = null, id = null;
+      try { net = v.getState_Net(); } catch (e) {}
+      try { x = v.getState_X(); } catch (e) {}
+      try { y = v.getState_Y(); } catch (e) {}
+      try { id = v.getState_PrimitiveId(); } catch (e) {}
+      if (net !== null && String(net).trim() !== '') continue;
+      r.found++;
+      if (id != null) ids.push(id);
+      if (r.items.length < 12) r.items.push({ id, x, y, net });
+    }
+    if (ids.length) {
+      peelVal(await eda.pcb_PrimitiveVia.delete(ids));
+      await sleep(300);
+      r.removed = ids.length;
+    }
+  } catch (e) { r.err = errStr(e); }
+  return r;
+};
+
 const pourOnce = async () => {
   const pour = { regions: [], pouredCount: 0, pouredLayers: [], rolled_back: false };
   if (!(hasGnd && rect)) {
     pour.skipped = !hasGnd ? 'board has no GND net' : 'no outline rect';
     return pour;
   }
+  pour.netlessVias = await purgeNetlessVias();   // 先清无网络过孔，否则覆铜必报 0mil
   const [X0, Y0, X1, Y1] = rect;
   const polySrc = [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0];
   const targets = COPPER_LAYERS >= 4 ? [1, 2, 15] : [1, 2];
@@ -753,11 +1019,22 @@ const drawSilk = async (r) => {
 // ---- 8) 布局轮 × 线宽阶梯 × 覆铜 × DRC ----
 // 第 1 轮跑完整阶梯（质量优先）；后续轮只跑实测最有希望的两档（省时间）：
 // engine-default 实测 4~5 个错、relaxed 次之；strict/standard 的分级反而让引擎无解（13 个错）。
+// 档位顺序：先裸布（引擎自己出线），全挂之后才上「预布逃逸段」的两档。
+// 为什么放在最后而不是替代裸布——2026-12-08 五连跑实测：把预布设成默认后，
+// 最优档错误数从 2~4 涨到 8~18，因为逃逸段本身也是障碍，在自动布局挤出来的板面上
+// 反而堵住了引擎本来能走的路。放到梯队末尾，最差也只是白跑一次，不会比现状更差。
+// 档位顺序 = 「先便宜、先有希望」：命中即停。
+// 实测（2026-12-08，555+Type-C）：relaxed 5 错 < engine-default 12 < standard 17 = strict 17，
+// 而 standard 与 strict 每档错误完全一致（同样的 17 条），所以第一轮不再重复跑 standard。
+// 内核布线器两档排在极速档之后：它可能很慢，只在极速档全部失败时才值得花钱。
+const pickProfile = (name) => WIDTH_PROFILES.filter(pf => pf.name === name)[0];
 const profilesForRound = (round) => {
-  if (round === 1) return WIDTH_PROFILES;
-  const byName = {};
-  for (const pf of WIDTH_PROFILES) byName[pf.name] = pf;
-  return [byName['relaxed'], byName['engine-default']].filter(Boolean);
+  const relaxEsc = Object.assign({}, pickProfile('relaxed'), { name: 'relaxed+escape', withEscape: true });
+  if (round === 1) {
+    return [pickProfile('relaxed'), pickProfile('engine-default'), relaxEsc]
+      .concat(COMPLETION_PROFILES, [pickProfile('strict')]);
+  }
+  return [pickProfile('relaxed'), pickProfile('engine-default')].concat([COMPLETION_PROFILES[0]]);
 };
 
 const tStart = Date.now();
@@ -796,9 +1073,16 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const attempts = [];
   let roundChosen = null;
   for (const pf of profilesForRound(round)) {
+    // 每一档都从干净板开始：清铜 → （可选）预布逃逸段 → 交引擎接续。
+    // keep 模式配合手动清铜，等价于原来的 remove，但多出了「保留预布段」这个能力。
+    const cleared = await clearCopper();
+    const esc = pf.withEscape
+      ? await preRouteEscapes(pf)
+      : { made: 0, skipped: 0, pinched: 0 };
     const r = await routeOnce(pf);
     if (!r.routing || r.routing.state !== 'completed') {
-      attempts.push({ profile: pf.name, error: r.err || 'routing 未完成' });
+      attempts.push({ profile: pf.name, error: r.err || 'routing 未完成',
+        cleared, escape: { made: esc.made, skipped: esc.skipped } });
       continue;
     }
     let pour = await pourOnce();
@@ -818,6 +1102,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     const errBefore = (Array.isArray(dBefore) ? dBefore : []).reduce((a, g) => a + (g.count || 0), 0);
     attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
       signal: pf.signal, routed: r.routing.done + '/' + r.routing.total,
+      cleared, escape: { made: esc.made, skipped: esc.skipped },
       rolled_back: pour.rolled_back, drcErrors: errCount, drc: d,
       drcErrorsBeforeRollback: pour.rolled_back ? errBefore : null,
       drcBeforeRollback: dBefore });
@@ -841,6 +1126,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
 }
 
 out.bbox = bbox;
+out.escapeStubs = lastEscapeReport;         // 预布逃逸段（网络/起止/线宽）：DRC 干净与否先看这里
 out.slotHazards = slotHazards;              // 旧路：带 SLOT 孔的焊盘（pad 号 + 宽高）
 out.slotHazardsPadHole = slotHazards.length;
 out.slotGeom = slotGeom;                    // 新路：封装源码 layerId=12 的 FILL + 刚体拟合
