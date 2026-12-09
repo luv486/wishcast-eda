@@ -145,11 +145,38 @@ const doAutoLayout = async () => {
 const padBBox = async () => {
   try {
     const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
-    const xs = pads.map(p => p.x).filter(v => typeof v === 'number');
-    const ys = pads.map(p => p.y).filter(v => typeof v === 'number');
+    const xs = [], ys = [];
+    let n = 0;
+    for (const p of pads) {
+      const x = (typeof p.x === 'number') ? p.x : null;
+      const y = (typeof p.y === 'number') ? p.y : null;
+      if (x === null || y === null) continue;
+      n++;
+      // 必须取焊盘**外沿**，不能只取中心。
+      // 2026-12-09 实测（tools/pcb_probe/2026-12-09_1730_焊盘外沿bbox与最小边距.py）：
+      //   电感 L1 的焊盘 118.1×216.5mil、rot=90 → 轴对齐半宽 108.25mil，
+      //   中心 970.9 的外沿是 862.65，而「中心+100mil」的框左边是 870.9，
+      //   差 −8.25mil ⇒ DRC 报 `Board Outline to SMD Pad 0mil >= 11.8mil`，
+      //   报错对象的 id 与这两个焊盘逐一对上。
+      //   改按外沿算后（边距仍 100mil）同一块板 DRC 直接清零，框 24.80×20.86 → 27.83×21.47mm。
+      // 代价是框比原来大一圈，但这圈本来就在板外——旧框是压着焊盘的，不能算"省面积"。
+      let w = 0, h = 0, rot = 0, raw = null;
+      try { raw = p.getState_Pad(); } catch (e) {}
+      try { rot = p.getState_Rotation(); } catch (e) {}
+      if (Array.isArray(raw)) {
+        // 实测形状为 [kind, w, h, ...]；RECT 的 w/h 是未旋转尺寸，必须自己按 rot 换轴
+        w = Number(raw[1]) || 0;
+        h = (raw.length > 2 ? Number(raw[2]) : 0) || w;
+      } else if (typeof raw === 'number') { w = h = raw; }
+      const a = ((Number(rot) || 0) * Math.PI) / 180;
+      const hw = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
+      const hh = (Math.abs(Math.sin(a)) * w + Math.abs(Math.cos(a)) * h) / 2;
+      xs.push(x - hw, x + hw);
+      ys.push(y - hh, y + hh);
+    }
     if (!xs.length) return null;
     return { x0: Math.min(...xs), y0: Math.min(...ys),
-             x1: Math.max(...xs), y1: Math.max(...ys), pads: pads.length };
+             x1: Math.max(...xs), y1: Math.max(...ys), pads: n };
   } catch (e) { out.bboxErr = errStr(e); return null; }
 };
 
