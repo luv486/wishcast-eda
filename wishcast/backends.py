@@ -2061,6 +2061,20 @@ class LcedaBackend:
         pour = res.get("pour") or {}
         if pour.get("rolled_back") and res.get("verdict") == "PASS":
             res["note"] = "覆铜后 DRC 未清零，已自动回滚覆铜并复查通过——降级为无覆铜可投板"
+        # 覆铜面数要单独判：verdict 只看「DRC 清零 + 文件齐」，丢一层地平面这两条都还能满足
+        # （没铜就不会有铜的间距冲突）。2026-12-09 实测 k2 板出现过顶层铺上、底层 0 个铜皮区段，
+        # 而 DRC 仍是 0、verdict 仍是 PASS —— 所以必须在这里如实说，不能靠 verdict 兜底。
+        try:
+            want = int(res.get("copperLayers") or 2)
+            got_layers = sorted({int(v) for v in (pour.get("pouredLayers") or []) if v is not None})
+            got = len(got_layers) if got_layers else int(pour.get("pouredCount") or 0)
+            if res.get("verdict") == "PASS" and got < want:
+                msg = (f"GND 覆铜只有 {got}/{want} 面（地平面不完整；DRC 仍为 0，"
+                       f"因为没铜就不会报间距冲突）")
+                res["note"] = ((res.get("note") or "") + "；" + msg).strip("；")
+                res["pourIncomplete"] = {"want": want, "got": got, "layers": got_layers}
+        except Exception:
+            pass
         # 结构约束核对（需求里写了"尺寸不超过 WxH"才有值）
         sl = res.get("sizeLimit") or {}
         if sl and sl.get("actualMm"):

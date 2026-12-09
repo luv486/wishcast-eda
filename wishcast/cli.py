@@ -318,6 +318,11 @@ def main(argv: list[str] | None = None) -> int:
             # 线宽分级：分类结果 + 布线后回读的真实线宽（传参不等于生效，回读才算证据）
             rec["pcb_width_classes"] = pcb.get("widthClasses")
             rec["pcb_width_verify"] = pcb.get("widthVerify")
+            # 丝印：位号/1 脚标记的逐条坐标与跳过原因。可核对，不是"已标注"一句结论。
+            rec["pcb_silk"] = pcb.get("silk")
+            # 覆铜：逐层是否真的生成铜区域。pouredCount 是"铜区域块数"不是层数，
+            # 一层被走线切碎会产生多块，所以要连 pouredLayers 一起留。
+            rec["pcb_pour"] = pcb.get("pour")
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "wire_ids"):
@@ -591,7 +596,18 @@ def main(argv: list[str] | None = None) -> int:
                     lay = pcb.get("layout") or {}
                     rt = pcb.get("routing") or {}
                     pour = pcb.get("pour") or {}
-                    silk_items = (pcb.get("silk") or {}).get("items") or []
+                    silk = pcb.get("silk") or {}
+                    silk_items = silk.get("items") or []
+                    # 统计口径：位号覆盖率（placed/compN），不是"items 里有没有 ok 字段"。
+                    # 2026-12-09 之前按 `i.get('ok')` 统计，而新结构里 items 只在创建成功后
+                    # 才入列、并没有 ok 字段，于是 19 条全建成却报「0/19」。
+                    silk_note = f"位号 {silk.get('placed', 0)}/{silk.get('compN', 0)}"
+                    if silk.get("pin1"):
+                        silk_note += f" +1脚 {silk['pin1']}"
+                    if silk.get("pin1Miss"):
+                        silk_note += f"（{silk['pin1Miss']} 个未标）"
+                    if silk.get("skipped"):
+                        silk_note += f" · 跳过 {len(silk['skipped'])}"
                     mfg = pcb.get("mfg") or {}
                     drc_p = pcb.get("drc")
                     if pcb.get("verdict") == "SIMULATED":
@@ -601,12 +617,20 @@ def main(argv: list[str] | None = None) -> int:
                         mfg_ok = sum(1 for k in ("gerber", "bom", "pnp") if (mfg.get(k) or {}).get("saved"))
                         lay_note = f"{pcb.get('copperLayers', 2)} 层" if pcb.get("copperLayers", 2) != 2 else "2 层"
                         rb = " · 覆铜已回滚（DRC 不清零，降级无覆铜）" if (pour.get("rolled_back")) else ""
+                        # pouredCount 是"铜区域块数"不是面数：一层被走线切碎会产生多块，
+                        # 所以面数要从 pouredLayers 去重算。2026-12-09 实测出现过 1/2 面。
+                        _pl = [v for v in (pour.get("pouredLayers") or []) if v is not None]
+                        _pn = len({int(v) for v in _pl}) if _pl else pour.get("pouredCount")
+                        pour_note = (f"GND 覆铜 {_pn}/{pcb.get('copperLayers', 2)} 面"
+                                     f"（{pour.get('pouredCount')} 块）")
                         print(f"PCB 阶段：通过（{lay_note}）—— 布局 {lay.get('state')}/{lay.get('progress')}%"
                               f" · 布线 {rt.get('done')}/{rt.get('total')} 网络"
-                              f" · GND 覆铜 {pour.get('pouredCount')} 面"
-                              f" · 丝印 {sum(1 for i in silk_items if i.get('ok'))}/{len(silk_items)}"
+                              f" · {pour_note}"
+                              f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        if pcb.get("note"):
+                            print(f"  ! {pcb.get('note')}")
                         wc = pcb.get("widthClasses") or {}
                         wv = pcb.get("widthVerify") or []
                         if wc or wv:

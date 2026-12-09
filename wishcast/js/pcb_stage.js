@@ -142,37 +142,46 @@ const doAutoLayout = async () => {
   return { job, state, progress, err: null };
 };
 
+// 单个焊盘/引脚图元的**外沿**轴对齐 bbox。
+// 必须取外沿，不能只取中心。
+// 2026-12-09 实测（tools/pcb_probe/2026-12-09_1730_焊盘外沿bbox与最小边距.py）：
+//   电感 L1 的焊盘 118.1×216.5mil、rot=90 → 轴对齐半宽 108.25mil，
+//   中心 970.9 的外沿是 862.65，而「中心+100mil」的框左边是 870.9，
+//   差 −8.25mil ⇒ DRC 报 `Board Outline to SMD Pad 0mil >= 11.8mil`，
+//   报错对象的 id 与这两个焊盘逐一对上。
+//   改按外沿算后（边距仍 100mil）同一块板 DRC 直接清零，框 24.80×20.86 → 27.83×21.47mm。
+// 代价是框比原来大一圈，但这圈本来就在板外——旧框是压着焊盘的，不能算"省面积"。
+// 同一份算法两处用（板框 / 丝印避让），不复制粘贴：改错一处就两处一起错，比不一致好。
+const edgeBoxOf = (p) => {
+  let x = null, y = null, rot = 0, raw = null;
+  try { x = (typeof p.x === 'number') ? p.x : p.getState_X(); } catch (e) {}
+  try { y = (typeof p.y === 'number') ? p.y : p.getState_Y(); } catch (e) {}
+  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  try { rot = Number(p.getState_Rotation()) || 0; } catch (e) {}
+  try { raw = p.getState_Pad(); } catch (e) {}
+  let w = 0, h = 0;
+  if (Array.isArray(raw)) {
+    // 实测形状为 [kind, w, h, ...]；RECT 的 w/h 是未旋转尺寸，必须自己按 rot 换轴
+    w = Number(raw[1]) || 0;
+    h = (raw.length > 2 ? Number(raw[2]) : 0) || w;
+  } else if (typeof raw === 'number') { w = h = raw; }
+  const a = (rot * Math.PI) / 180;
+  const hw = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
+  const hh = (Math.abs(Math.sin(a)) * w + Math.abs(Math.cos(a)) * h) / 2;
+  return { x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh };
+};
+
 const padBBox = async () => {
   try {
     const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
     const xs = [], ys = [];
     let n = 0;
     for (const p of pads) {
-      const x = (typeof p.x === 'number') ? p.x : null;
-      const y = (typeof p.y === 'number') ? p.y : null;
-      if (x === null || y === null) continue;
+      const b = edgeBoxOf(p);
+      if (!b) continue;
       n++;
-      // 必须取焊盘**外沿**，不能只取中心。
-      // 2026-12-09 实测（tools/pcb_probe/2026-12-09_1730_焊盘外沿bbox与最小边距.py）：
-      //   电感 L1 的焊盘 118.1×216.5mil、rot=90 → 轴对齐半宽 108.25mil，
-      //   中心 970.9 的外沿是 862.65，而「中心+100mil」的框左边是 870.9，
-      //   差 −8.25mil ⇒ DRC 报 `Board Outline to SMD Pad 0mil >= 11.8mil`，
-      //   报错对象的 id 与这两个焊盘逐一对上。
-      //   改按外沿算后（边距仍 100mil）同一块板 DRC 直接清零，框 24.80×20.86 → 27.83×21.47mm。
-      // 代价是框比原来大一圈，但这圈本来就在板外——旧框是压着焊盘的，不能算"省面积"。
-      let w = 0, h = 0, rot = 0, raw = null;
-      try { raw = p.getState_Pad(); } catch (e) {}
-      try { rot = p.getState_Rotation(); } catch (e) {}
-      if (Array.isArray(raw)) {
-        // 实测形状为 [kind, w, h, ...]；RECT 的 w/h 是未旋转尺寸，必须自己按 rot 换轴
-        w = Number(raw[1]) || 0;
-        h = (raw.length > 2 ? Number(raw[2]) : 0) || w;
-      } else if (typeof raw === 'number') { w = h = raw; }
-      const a = ((Number(rot) || 0) * Math.PI) / 180;
-      const hw = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
-      const hh = (Math.abs(Math.sin(a)) * w + Math.abs(Math.cos(a)) * h) / 2;
-      xs.push(x - hw, x + hw);
-      ys.push(y - hh, y + hh);
+      xs.push(b.x0, b.x1);
+      ys.push(b.y0, b.y1);
     }
     if (!xs.length) return null;
     return { x0: Math.min(...xs), y0: Math.min(...ys),
@@ -1203,21 +1212,305 @@ const repairPour = async () => {
   return rep;
 };
 
-// ---- 7) 丝印：最终板框确定后才建（重试会重复叠字），顶层丝印层 3 ----
+// ---- 7) 丝印：最终板框确定后才建（重试会重复叠字）----
+// 位号是"能不能自己焊"的分界线：没有位号，贴片时只能对着坐标文件在屏幕上找位置。
+// 2026-12-09 之前这里只画两行**居中**文字（板名 + wishcast）——不但没有位号，
+// "居中"还会横穿整板压住器件。现在改为：逐器件标位号 + ≥3 脚器件标 1 脚，板名最后找空位。
+//
+// 三条实测约束（tools/pcb_probe/2026-12-09_1755_丝印位号可读性探针.py）：
+//   1. pcb_PrimitiveString 只有状态字段，**没有 bbox 可回读** → 文字宽度只能按字数估（0.62×字号/ASCII）；
+//   2. 丝印层不参与 DRC（丝印压焊盘永远 0 报错）→ 避让必须自己算，不能指望 DRC 兜底；
+//   3. 嘉立创丝印最小字高 0.8mm(≈32mil)、最小笔画 0.15mm(≈6mil) → 字号不能再小。
+// 器件几何来源（探针 2026-12-09_1805）：getAllPinsByPrimitiveId(pid) 返回的 pin 对象**本身就是焊盘**，
+// 直接带 x/y/rotation/pad，且 primitiveId 与全局焊盘一致（sameId=True），不需要坐标匹配。
+const SILK_FS = 32;      // 字高 32mil ≈ 0.8mm，工艺下限
+const SILK_LW = 6;       // 笔画 6mil ≈ 0.15mm，工艺下限
+const SILK_GAP = 14;     // 位号与本器件焊盘的最小间隙
+const SILK_INSET = 20;   // 丝印不许越过板框内侧 20mil
+const SILK_DOT = 12;     // 1 脚标记方块边长（12mil 见方，比字小得多，能塞进 DFN 角落）
+
+const silkW = (text, fs) => {
+  let w = 0;
+  for (let i = 0; i < text.length; i++) w += (text.charCodeAt(i) > 255 ? 1.0 : 0.62) * fs;
+  return Math.max(fs, w);
+};
+const silkBox = (cx, cy, text, fs, rot) => {
+  let w = silkW(text, fs), h = fs * 1.15;
+  if (rot) { const t = w; w = h; h = t; }   // 竖排时占位宽高互换
+  return { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
+};
+const boxHit = (a, b) => !(a.x1 <= b.x0 || a.x0 >= b.x1 || a.y1 <= b.y0 || a.y0 >= b.y1);
+// 两个框的最近距离（重叠算 0）。用来衡量器件周围有多挤，决定谁先放位号。
+// 注意别和上面那个 boxGap(box,x,y)（点到框）搞混，那个是预布逃逸段用的。
+const boxToBox = (a, b) => {
+  const dx = Math.max(a.x0 - b.x1, b.x0 - a.x1, 0);
+  const dy = Math.max(a.y0 - b.y1, b.y0 - a.y1, 0);
+  return Math.hypot(dx, dy);
+};
+const fitText = (text, fs, maxW) => {
+  let s = '';
+  for (let i = 0; i < text.length; i++) {
+    if (silkW(s + text[i], fs) > maxW) break;
+    s += text[i];
+  }
+  return s;
+};
+// 过孔也用方框避让：丝印油墨压到孔上会进孔/糊字，人画的板同样会避开
+const viaBox = (v) => {
+  let x = null, y = null, d = 24;
+  try { x = (typeof v.x === 'number') ? v.x : v.getState_X(); } catch (e) {}
+  try { y = (typeof v.y === 'number') ? v.y : v.getState_Y(); } catch (e) {}
+  try { const dd = v.getState_Diameter(); if (typeof dd === 'number' && dd > 0) d = dd; } catch (e) {}
+  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  return { x0: x - d / 2, y0: y - d / 2, x1: x + d / 2, y1: y + d / 2 };
+};
+
 const drawSilk = async (r) => {
-  const silk = { items: [] };
+  const silk = { items: [], placed: 0, pin1: 0, skipped: [], obs: 0 };
   if (!r) return silk;
   const [X0, Y0, X1, Y1] = r;
-  const cx = (X0 + X1) / 2;
-  const mk = async (text, y, fontSize) => {
+
+  // 障碍物：全部焊盘 + 全部过孔
+  const obs = [];
+  try {
+    const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+    for (const p of pads) { const b = edgeBoxOf(p); if (b) obs.push(b); }
+  } catch (e) { silk.padErr = errStr(e); }
+  try {
+    const vias = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    for (const v of vias) { const b = viaBox(v); if (b) obs.push(b); }
+  } catch (e) { silk.viaErr = errStr(e); }
+  silk.obs = obs.length;
+
+  const used = [];
+  const free = (box) => {
+    if (box.x0 < X0 + SILK_INSET || box.x1 > X1 - SILK_INSET) return false;
+    if (box.y0 < Y0 + SILK_INSET || box.y1 > Y1 - SILK_INSET) return false;
+    for (const o of obs) if (boxHit(box, o)) return false;
+    for (const o of used) if (boxHit(box, o)) return false;
+    return true;
+  };
+  const put = async (layer, cx, cy, text, fs, mirror, tag, rot) => {
     try {
       const t = peelVal(await eda.pcb_PrimitiveString.create(
-        3, cx, y, text, 'default', fontSize, 6, 5, 0, false, 0, false, false));
-      silk.items.push({ text, ok: !!t });
-    } catch (e) { silk.items.push({ text, ok: false, err: errStr(e) }); }
+        layer, cx, cy, text, 'default', fs, SILK_LW, 5, Number(rot) || 0, false, 0, !!mirror, false));
+      if (!t) { silk.skipped.push({ text, tag, why: 'create 返回空' }); return false; }
+      used.push(silkBox(cx, cy, text, fs, rot));
+      silk.items.push({ text, tag, layer, x: +cx.toFixed(1), y: +cy.toFixed(1), fs, rot: Number(rot) || 0 });
+      return true;
+    } catch (e) { silk.skipped.push({ text, tag, why: errStr(e) }); return false; }
   };
-  await mk(SILK_TITLE, Y1 - 60, 60);
-  await mk('wishcast', Y0 + 60, 40);
+  // 1 脚标记：丝印层实心小方块（Fill）。用 Fill 而不是线，是因为 PrimitiveLine 在非铜层会崩
+  // （探针实录 §6）；用方块而不是文字，是因为 DFN/QFN 角落只放得下 12mil 量级的东西。
+  const putDot = async (layer, cx, cy, box, tag) => {
+    try {
+      const S = SILK_DOT / 2;
+      const poly = eda.pcb_MathPolygon.createPolygon(
+        [cx - S, cy - S, 'L', cx + S, cy - S, cx + S, cy + S, cx - S, cy + S, cx - S, cy - S]);
+      const f = peelVal(await eda.pcb_PrimitiveFill.create(layer, poly, '', 0, 6, false));
+      if (!f) { silk.skipped.push({ tag, why: 'Fill create 返回空' }); return false; }
+      used.push(box);
+      silk.items.push({ text: '1脚', tag, layer, x: +cx.toFixed(1), y: +cy.toFixed(1), dot: SILK_DOT });
+      return true;
+    } catch (e) { silk.skipped.push({ tag, why: errStr(e) }); return false; }
+  };
+
+  // ---- 位号 + 1 脚标记：逐器件 ----
+  let comps = [];
+  try { comps = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || []; } catch (e) { silk.compErr = errStr(e); }
+  silk.compN = comps.length;
+  const jobs = [];
+  for (const c of comps) {
+    let ref = '', layer = 1, pid = null;
+    try { ref = String(c.getState_Designator() || ''); } catch (e) {}
+    try { layer = Number(c.getState_Layer()) || 1; } catch (e) {}
+    try { pid = c.getState_PrimitiveId(); } catch (e) {}
+    if (!ref || !pid) { silk.skipped.push({ ref: ref || null, tag: 'ref', why: '无位号或 id' }); continue; }
+    const sl = (layer === 2) ? 4 : 3;   // 底层器件位号放底层丝印，并镜像
+    const mir = (layer === 2);
+
+    let pins = [];
+    try { pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || []; } catch (e) {}
+
+    // 器件本体 ≈ 引脚外沿并集（没有引脚就退到锚点）
+    let B = null;
+    for (const q of pins) {
+      const b = edgeBoxOf(q);
+      if (!b) continue;
+      B = B ? { x0: Math.min(B.x0, b.x0), y0: Math.min(B.y0, b.y0),
+                x1: Math.max(B.x1, b.x1), y1: Math.max(B.y1, b.y1) } : b;
+    }
+    if (!B) {
+      let ax = null, ay = null;
+      try { ax = c.getState_X(); ay = c.getState_Y(); } catch (e) {}
+      if (typeof ax !== 'number' || typeof ay !== 'number') {
+        silk.skipped.push({ ref, tag: 'ref', why: '无几何' }); continue;
+      }
+      B = { x0: ax, y0: ay, x1: ax, y1: ay };
+    }
+    // 周边 200mil 内的障碍数：越多越挤
+    const crowd = obs.filter(o => !boxHit(o, B) && boxToBox(o, B) <= 200).length;
+    jobs.push({ ref, sl, mir, pins, B, crowd });
+  }
+  // 位号是贪心放置：先放的会占掉后来者的位置。实测同一块板 R_PU1/R_PU2 相邻，
+  // 只调候选数量时"谁先放谁标上、另一个就没位置"——所以按拥挤度降序，越挤越先放。
+  jobs.sort((a, b) => b.crowd - a.crowd);
+  silk.crowdOrder = jobs.slice(0, 6).map(j => j.ref + ':' + j.crowd);
+
+  for (const jb of jobs) {
+    const ref = jb.ref, sl = jb.sl, mir = jb.mir, pins = jb.pins, B = jb.B;
+    const cx = (B.x0 + B.x1) / 2, cy = (B.y0 + B.y1) / 2;
+    const w = silkW(ref, SILK_FS), h = SILK_FS * 1.15;
+    // 候选顺序：先近后远，先主方向后斜角。
+    // 为什么要有"更远"的档：0402 密集排列时（R_PU1/R_PU2 相邻、周围全是焊盘），
+    // 14mil 间隙的上下左右四个位置会全撞，只能往外让；让到 3 倍距离也远好过不标。
+    const cands = [
+      [cx, B.y0 - SILK_GAP - h / 2],
+      [cx, B.y1 + SILK_GAP + h / 2],
+      [B.x1 + SILK_GAP + w / 2, cy],
+      [B.x0 - SILK_GAP - w / 2, cy],
+      [cx, B.y0 - SILK_GAP - h * 1.9],
+      [cx, B.y1 + SILK_GAP + h * 1.9],
+      [B.x1 + SILK_GAP + w / 2, cy - h * 1.3],
+      [B.x0 - SILK_GAP - w / 2, cy + h * 1.3],
+      [cx, B.y0 - SILK_GAP - h * 3.2],
+      [cx, B.y1 + SILK_GAP + h * 3.2],
+      [B.x1 + SILK_GAP + w / 2, cy + h * 1.3],
+      [B.x0 - SILK_GAP - w / 2, cy - h * 1.3],
+    ];
+    let ok = false;
+    // 先横排（12 个位置），全撞再整套竖排重来一遍。
+    // 竖排不是凑数：0402 并排时横排一定放不下，而竖排占的形状不同，往往一次就进。
+    // 人画的板也有大量竖排位号，不属于"不规范"。
+    for (const r of [0, 90]) {
+      for (const cd of cands) {
+        if (!free(silkBox(cd[0], cd[1], ref, SILK_FS, r))) continue;
+        ok = await put(sl, cd[0], cd[1], ref, SILK_FS, mir, 'ref', r);
+        if (ok) { if (r) silk.rotated = (silk.rotated || 0) + 1; break; }
+      }
+      if (ok) break;
+    }
+    // 兜底：以器件中心为圆心环形扫描。
+    // 上面 24 个候选全都"正对着器件"（贴着上下左右），密集排列时它们会连成一片被占，
+    // 而真正空着的地方通常在斜角或稍远处。实测 R_PU1 就在 0402 阵列里，
+    // 预设方向 24 个全被"别的器件的位号"占住，扫一圈才找到缝。
+    if (!ok) {
+      for (const r of [0, 90]) {
+        for (let rad = 50; rad <= 170 && !ok; rad += 20) {
+          for (let ang = 0; ang < 360 && !ok; ang += 30) {
+            const a = (ang * Math.PI) / 180;
+            const px = cx + rad * Math.cos(a), py = cy + rad * Math.sin(a);
+            if (!free(silkBox(px, py, ref, SILK_FS, r))) continue;
+            ok = await put(sl, px, py, ref, SILK_FS, mir, 'ref', r);
+            if (ok && r) silk.rotated = (silk.rotated || 0) + 1;
+          }
+        }
+        if (ok) break;
+      }
+    }
+    if (ok) silk.placed++;
+    else {
+      // 失败要说清是"出界"还是"撞焊盘"还是"撞已放文字"——只说"放不下"等于没说。
+      const st = { out: 0, pad: 0, txt: 0, none: 0 };
+      for (const r of [0, 90]) {
+        for (const cd of cands) {
+          const box = silkBox(cd[0], cd[1], ref, SILK_FS, r);
+          if (box.x0 < X0 + SILK_INSET || box.x1 > X1 - SILK_INSET ||
+              box.y0 < Y0 + SILK_INSET || box.y1 > Y1 - SILK_INSET) { st.out++; continue; }
+          if (obs.some(o => boxHit(box, o))) { st.pad++; continue; }
+          if (used.some(o => boxHit(box, o))) { st.txt++; continue; }
+          st.none++;
+        }
+      }
+      silk.skipped.push({ ref, tag: 'ref',
+        why: `预设 ${cands.length * 2} 位：出界 ${st.out} / 撞焊盘 ${st.pad} / 撞位号 ${st.txt} / 空但未放 ${st.none}；环形扫描 96 位也未找到` });
+    }
+
+    // 1 脚标记：≥3 脚才有意义（两脚件看外形就能分辨方向）。
+    // 用 12×12mil 实心方块，不用 "1" 字：
+    //   DFN/QFN 的 1 脚在角上，旁边焊盘间隙只有 20mil 量级，32mil 的字实测 16 个候选全撞、
+    //   加了斜角也进不去（探针 2026-12-09_1830）；12mil 方块塞得进，而且这就是行业惯例
+    //   （QFN/DFN 的 1 脚在丝印上就是一个点）。方块在丝印层可用已实测（同探针 fillTest）。
+    let hasP1 = false, p1okDone = false;
+    if (pins.length >= 3) {
+      let p1 = null;
+      for (const q of pins) {
+        let num = null;
+        try { num = String(q.getState_PadNumber()); } catch (e) {}
+        if (num === '1') { p1 = q; hasP1 = true; break; }
+      }
+      const b1 = p1 ? edgeBoxOf(p1) : null;
+      if (b1) {
+        const mx = (b1.x0 + b1.x1) / 2, my = (b1.y0 + b1.y1) / 2;
+        const base = Math.max(b1.x1 - b1.x0, b1.y1 - b1.y0) / 2;
+        const mc = [];
+        // 沿"远离器件中心"的对角方向排第一：DFN/QFN 的 1 脚在角上，四个正方向
+        // 都被相邻焊盘挡住，只有跳出封装斜角才放得下。
+        const dx = mx - cx, dy = my - cy;
+        const ln = Math.hypot(dx, dy) || 1;
+        const ux = dx / ln, uy = dy / ln;
+        for (const k of [0.8, 1.4, 2.2, 3.2, 4.4]) {
+          const d = base + 10 * k;
+          mc.push([mx + ux * d, my + uy * d]);
+        }
+        for (const k of [1, 1.8, 2.8]) {
+          const d = base + 10 * k;
+          mc.push([mx, b1.y0 - d], [mx, b1.y1 + d], [b1.x0 - d, my], [b1.x1 + d, my]);
+        }
+        for (const cd of mc) {
+          const box = { x0: cd[0] - SILK_DOT / 2, y0: cd[1] - SILK_DOT / 2,
+                        x1: cd[0] + SILK_DOT / 2, y1: cd[1] + SILK_DOT / 2 };
+          if (!free(box)) continue;
+          if (await putDot(sl, cd[0], cd[1], box, 'pin1')) { silk.pin1++; p1okDone = true; break; }
+        }
+        if (!p1okDone) silk.pin1Miss = (silk.pin1Miss || 0) + 1;
+      } else {
+        silk.pin1Miss = (silk.pin1Miss || 0) + 1;
+      }
+    }
+    // 逐器件留痕：引脚数 / 有没有 1 脚 / 1 脚标上没有。位号放上了但 1 脚没标上，
+    // 靠这三项区分"封装里根本没有 1 号脚"和"有 1 号脚但放不下"——否则只能猜。
+    (silk.detail = silk.detail || []).push({ ref, pins: pins.length, p1: hasP1, p1ok: !!p1okDone });
+  }
+
+  // ---- 板名 / 署名：位号先占位，板名最后找空位（压焊盘宁可不放）----
+  // 用**左对齐**（alignMode=2 左中），不用居中（5）：
+  // 实测（2026-12-09_1850 探针 + Gerber 反推）纯 ASCII 位号的 CENTER 锚点是准的，
+  // 但中文混合串不是 —— 板名「12V转3.3V稳压+OLED+I2C」按 CENTER 放会右移 45mil，
+  // 因为 EDA 内部算的宽度（481mil）比实际笔画跨度（571mil）小。
+  // 左对齐没有这个歧义：锚点就是左边，宽度我自己算（中文字符按 1.0×字号，实测误差 0.5%）。
+  const banner = async (text, fs, tag) => {
+    const maxW = (X1 - X0) - 2 * SILK_INSET;
+    const t2 = fitText(String(text || ''), fs, maxW);
+    if (!t2) { silk.skipped.push({ text, tag, why: '板宽放不下' }); return false; }
+    const w = silkW(t2, fs), h = fs * 1.15;
+    const cands = [];
+    for (let k = 0; k < 3; k++) {
+      const cy = Y1 - SILK_INSET - h / 2 - k * h * 1.6;
+      cands.push([X0 + SILK_INSET, cy], [(X0 + X1) / 2 - w / 2, cy], [X1 - SILK_INSET - w, cy]);
+    }
+    for (let k = 0; k < 2; k++) {
+      const cy = Y0 + SILK_INSET + h / 2 + k * h * 1.6;
+      cands.push([X0 + SILK_INSET, cy], [(X0 + X1) / 2 - w / 2, cy], [X1 - SILK_INSET - w, cy]);
+    }
+    for (const cd of cands) {
+      const box = { x0: cd[0], y0: cd[1] - h / 2, x1: cd[0] + w, y1: cd[1] + h / 2 };
+      if (!free(box)) continue;
+      try {
+        const t = peelVal(await eda.pcb_PrimitiveString.create(
+          3, cd[0], cd[1], t2, 'default', fs, SILK_LW, 2, 0, false, 0, false, false));
+        if (!t) { silk.skipped.push({ text: t2, tag, why: 'create 返回空' }); return false; }
+        used.push(box);
+        silk.items.push({ text: t2, tag, layer: 3, x: +cd[0].toFixed(1), y: +cd[1].toFixed(1),
+                          fs, rot: 0, align: 'left' });
+        return true;
+      } catch (e) { silk.skipped.push({ text: t2, tag, why: errStr(e) }); return false; }
+    }
+    silk.skipped.push({ text: t2, tag, why: '板内无空位' });
+    return false;
+  };
+  await banner(SILK_TITLE, 40, 'title');
+  await banner('wishcast', 32, 'brand');
   return silk;
 };
 
