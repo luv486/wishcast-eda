@@ -272,10 +272,42 @@ const ENGINE_RULES = {
   clearance: DRC_BASE_MIL + 1,    // 7：普通铜到铜
   padClearance: DRC_BASE_MIL + 2, // 8：焊盘间隙（引擎在多边形焊盘旁会少算零点几 mil）
   viaPadGap: DRC_BASE_MIL + 2,    // 8：过孔到焊盘（实测最常被引擎压到 5.7mil 的就是这一项）
+  // 钻孔到钻孔：DRC 要求 11.8mil，这里给 12。**必须显式给**——
+  // 不给的时候引擎会在同一坐标打两个孔（Hole to Hole 0mil），而这条错足以让
+  // 整个标准线宽档落选（2026-12-10 实测：std-grid/relaxed 各剩这 1 条，最后退到
+  // completion 交付 8.82/9.54mil）。事后删孔风险更大：其中一个是封装自带的
+  // via-in-pad（id 带后缀），删掉它会连爆 7 条 Track/Hole/Pad to Via。
+  holeToHole: DRC_BASE_MIL + 6,   // 12
   via: { d: 23.62, h: 11.81 },
 };
 
+// ---- 标准线宽档（「吸附」的目标集合与验收判据）----
+// 嘉立创常见整数 mil 档。人画的板都落在这个网格上（RA6E2：8 主走线 / 15·20·25·30 电源，
+// 7 档；ESP32S31：3.5~23 共 9 档）。我们此前出现的 8.82 / 9.54mil = 0.224 / 0.2423mm
+// 不在网格里，也不在板上的 DRC 规则表里（规则只有 0.254 与 0.127mm 两档）。
+const WIDTH_GRID_MIL = [5, 6, 8, 10, 12, 15, 20, 25, 30];
+const ON_GRID_TOL = 0.05;   // mil：回读值有浮点尾巴，按 0.05 容差判归档
+// 判归档必须只有一处实现：探针、CLI 验收、单测都调它，
+// 各写一份表达式就会出现"测试说在网格上、线上说不在"的分裂。
+const isOnWidthGrid = (mil) => WIDTH_GRID_MIL.some(g => Math.abs(Number(mil) - g) <= ON_GRID_TOL);
+
+// 标准档用**档数组**而不是单值：引擎拿到 [20,15,10] 会首选 20，走不下才逐级降，
+// 既保住设计意图，又不至于为了一根 20mil 硬穿。
+// 2026-12-10 同板三组实测（tools/pcb_probe/2026-12-10_2035_线宽三组对照_引擎吃不吃.py）：
+//   A width:10/neck:5       → 回读 10(206 段)+5(6 段)，8.82/9.54 消失，DRC 1
+//   B width:20/neck:15      → 回读 20(46)+15(4)+10+8，DRC 2（含 1 条未连通）
+//   C widths:[20,15,10]     → 回读 20(79)+15+10+8+5，DRC 1
+// ⇒ classes 一直是生效的；8.82/9.54 的唯一来源是 completion 档把 classes 传成 null，
+//   让引擎自己造了 0.224/0.2423mm。所以「线宽分级从未生效」不是引擎不吃，是我们主动关了。
+const STANDARD_WIDTHS = {
+  power: [20, 15, 10],
+  signal: [10, 8],
+  ground: [10, 8],
+};
+
 const WIDTH_PROFILES = [
+  // 标准档排最前：命中即停，交付出来的线宽天然落在网格上，不需要事后改线。
+  { name: 'std-grid', widths: STANDARD_WIDTHS },
   { name: 'strict',   power: 20, powerNeck: 15, signal: 10, signalNeck: 8 },
   { name: 'standard', power: 20, powerNeck: 12, signal: 10, signalNeck: 8 },
   { name: 'relaxed',  power: 15, powerNeck: 10, signal: 8,  signalNeck: 6 },
@@ -293,9 +325,30 @@ const COMPLETION_PROFILES = [
 ];
 const buildClasses = (pf) => {
   const cls = [];
-  if (railNets.length) cls.push({ name: 'POWER', nets: railNets, width: pf.power, neck: pf.powerNeck, priority: 10 });
-  if (sigNets.length) cls.push({ name: 'SIGNAL', nets: sigNets, width: pf.signal, neck: pf.signalNeck });
-  if (gndNets.length) cls.push({ name: 'GROUND', nets: gndNets, width: 10, neck: 8 });
+  // widths 形态：档数组优先于 width（api-types：`widths` 内部降序，优先于 `width`）。
+  // neck 给最低档，等于把"引擎自降到更低"也钉死——否则它会给出 5mil 那种细线。
+  const addW = (name, nets, widths, priority) => {
+    if (!nets.length || !widths || !widths.length) return;
+    const arr = widths.slice().sort((a, b) => b - a);
+    const c = { name, nets, widths: arr, width: arr[0], neck: arr[arr.length - 1] };
+    if (priority) c.priority = priority;
+    cls.push(c);
+  };
+  const addN = (name, nets, width, neck, priority) => {
+    if (!nets.length) return;
+    const c = { name, nets, width, neck };
+    if (priority) c.priority = priority;
+    cls.push(c);
+  };
+  if (pf.widths) {
+    addW('POWER', railNets, pf.widths.power, 10);
+    addW('SIGNAL', sigNets, pf.widths.signal);
+    addW('GROUND', gndNets, pf.widths.ground);
+  } else {
+    addN('POWER', railNets, pf.power, pf.powerNeck, 10);
+    addN('SIGNAL', sigNets, pf.signal, pf.signalNeck);
+    addN('GROUND', gndNets, 10, 8);
+  }
   return cls;
 };
 
@@ -750,6 +803,117 @@ const fixViaPadNetErrors = async (d) => {
   return r;
 };
 
+// ---- 4.7b) 修叠孔（Hole to Hole 0mil）----
+// 2026-12-10 同布局三档对照（tools/pcb_probe/2026-12-10_2110_同布局三档PK.py）：
+//   std-grid 与 relaxed 都只剩 **1 条** 错，而且是同一对 GND 过孔：
+//   `Hole to Hole 0mil / 需 >= 11.8mil`；completion 档 0 错。
+//   ⇒ 极速引擎（opt=2）会在同一坐标打两个过孔，内核布线器不会。
+//   这条错与线宽毫无关系，却足以让标准档整档落选，最后退到 completion 交付 8.82/9.54mil。
+//   换句话说：**不是标准线宽布不干净，而是叠孔这条硬伤把标准档一起枪毙了。**
+// 修法：同网络、同坐标（0mil）的两孔删掉一个。电气上完全等价——另一个孔仍连着，
+//   多出来的那个只是重复钻孔，删掉让钻孔文件更干净。
+// 判据不猜：两孔必须同网络；网络不同 = 跨网叠孔（另有成因），一律跳过并记原因。
+// ⚠ 2026-12-10 实测**否决了"自动删孔"**，保留判据只做诊断：
+//   两孔里带后缀的 19 位 id（`00941d77d928f9bbe39`）是 U1 EPAD 上的 via-in-pad，
+//   删掉之后 DRC 从 1 条炸成 7 条（Track to Via / Hole to Track / Via to Via /
+//   SMD Pad to Via 全 0mil），而且封装上的孔无法原地恢复——那块工程直接报废。
+//   另一个孔才是引擎自己打的，但 DRC 报错里两孔的先后顺序不稳定，靠 id 形态猜不可靠。
+//   ⇒ 删孔这条路的收益（省 1 条 DRC）远小于风险（毁封装）。改成只诊断，
+//     防叠孔交给 ENGINE_RULES.holeToHole 从源头拦（见 4.5 节规则）。
+const STACKED_VIA_AUTO_FIX = false;
+//
+// ⚠ 间距字段是**带单位的字符串**（实测 `"0mil"`，不是数字 0）。
+//   第一版写 `Number(e.minDistance) === 0`，Number("0mil") = NaN → 判据永不命中，
+//   真机表现为 `candidates=0, removed=0, skipped=0`（一个候选都没有，也不报错）——
+//   又是一次"不抛异常的静默失效"。必须 parseFloat，且 NaN 要显式拒绝。
+const STACKED_VIA_TOL = 0.5;   // mil：0mil 是理想值，引擎偶发烧成 0.1 这种小数
+// 叠孔判据单独成函数：它是"要不要报出来"的判据，必须能被单测直接点验
+// （tests/check_stacked_via.mjs），不能埋在循环里。
+// 命中条件三件都要成立：规则是 Hole to Hole、实测间距 ≈0、两个不同的图元 id。
+const numOf = (v) => {
+  const n = parseFloat(String(v == null ? '' : v));
+  return Number.isFinite(n) ? n : null;
+};
+const pickStackedViaPair = (e) => {
+  if (!e || !/hole\s*to\s*hole/i.test(String(e.obj || ''))) return null;
+  const dist = numOf(e.minDistance);
+  if (dist === null || Math.abs(dist) > STACKED_VIA_TOL) return null;
+  const a = e.id1 ? String(e.id1) : null;
+  const b = e.id2 ? String(e.id2) : null;
+  if (!a || !b || a === b) return null;
+  return { a, b };
+};
+
+const fixStackedVias = async (d) => {
+  const r = { candidates: 0, removed: 0, skipped: 0, items: [] };
+  if (!Array.isArray(d)) return r;
+  const seen = {};
+  for (const g of d) {
+    for (const e of (g.errors || [])) {
+      const pair = pickStackedViaPair(e);
+      if (!pair) continue;
+      const ids = [pair.a, pair.b];
+      const key = ids.slice().sort().join('|');
+      if (seen[key]) continue;      // 同一对孔可能被多条规则重复报
+      seen[key] = 1;
+      r.candidates++;
+      const rec = { err: e.obj, min: e.minDistance, ids };
+      try {
+        const objs = [];
+        for (const id of ids) {
+          const v = await eda.pcb_PrimitiveVia.get(id);
+          if (!v) { objs.push({ id, got: false }); continue; }
+          objs.push({ id, got: true,
+            net: (function () { try { return v.getState_Net(); } catch (x) { return null; } })(),
+            x: (function () { try { return v.getState_X(); } catch (x) { return null; } })(),
+            y: (function () { try { return v.getState_Y(); } catch (x) { return null; } })(),
+            hole: (function () { try { return v.getState_HoleDiameter(); } catch (x) { return null; } })(),
+            dia: (function () { try { return v.getState_Diameter(); } catch (x) { return null; } })() });
+        }
+        rec.vias = objs;
+        const real = objs.filter(o => o.got);
+        if (real.length < 2) {
+          r.skipped++; rec.why = '有孔按 id 取不到（多为封装内孔），不动';
+          r.items.push(rec); continue;
+        }
+        const na = String(real[0].net || ''), nb = String(real[1].net || '');
+        if (na !== nb) {
+          r.skipped++; rec.why = `两孔网络不同（${na || '空'}/${nb || '空'}），删任一都会断开`;
+          r.items.push(rec); continue;
+        }
+        // 删哪一个：优先删**标准 16 位 hex id**（引擎自己打的孔），保留带后缀的。
+        // 实测（2026-12-10）`00941d77d928f9bbe39` 这种 19 位 id 是封装内的 via-in-pad，
+        // 删掉它之后 DRC 从 1 条错炸成 7 条（Track to Via / SMD Pad to Via / Hole to Via 全 0mil）。
+        // 两个都是标准 id（或都不是）时删后一个。
+        const isStdId = (id) => /^[0-9a-f]{16}$/i.test(String(id));
+        const mixed = isStdId(real[0].id) !== isStdId(real[1].id);
+        const victim = mixed ? (isStdId(real[0].id) ? real[0].id : real[1].id) : real[1].id;
+        rec.pick = mixed ? 'std-hex-id' : 'second';
+        rec.wouldRemove = victim;
+        if (!STACKED_VIA_AUTO_FIX) {
+          // 只诊断：把"本可以删哪个"记下来，供人工判断；不动板。
+          r.skipped++;
+          rec.why = '自动删孔已停用（删错会毁封装，见 4.7b 的实测），仅报告';
+          r.items.push(rec); continue;
+        }
+        const nBefore = (peelVal(await eda.pcb_PrimitiveVia.getAll()) || []).length;
+        const ok = await eda.pcb_PrimitiveVia.delete([victim]);
+        await sleep(300);
+        const nAfter = (peelVal(await eda.pcb_PrimitiveVia.getAll()) || []).length;
+        rec.viaCount = { before: nBefore, after: nAfter };
+        // 数量必须真的减 1，否则 delete 静默没生效——删了个寂寞比删错更隐蔽
+        if (ok === false || nAfter !== nBefore - 1) {
+          r.skipped++; rec.why = `delete 未生效（${nBefore} → ${nAfter}）`;
+          r.items.push(rec); continue;
+        }
+        r.removed++; rec.removed = victim; rec.net = na;
+        r.items.push(rec);
+      } catch (err) { r.skipped++; rec.why = errStr(err); r.items.push(rec); }
+    }
+  }
+  return r;
+};
+
 // ---- 4.8) 逃逸段预布：把「引擎出门第一步」替它定下来 ----
 // 依据（2026-12-08 同板双组对照，tools/pcb_probe/2026-12-08_2035_预布逃逸走廊实验.py）：
 //   裸交引擎：4 个错（SMD Pad to Track 2.9mil ×2 + Slot Region to Track 6.8/0.9mil ×2）；
@@ -1016,30 +1180,63 @@ const routeOnce = async (pf) => {
   // 这里**不能**靠 getAll() 找无网络过孔：封装内部的过孔此刻读不到（2026-12-09 00:13，7 档全 found=0）。
   // 改由 fixViaPadNetErrors() 顺着 DRC 的图元 id 去修，见 4.7 节。
 
-  // 回读验证：参数传进去不等于生效，读回真实图元才算证据
-  let routedNets = [], widthVerify = [];
+  // 回读验证：参数传进去不等于生效，读回真实图元才算证据。
+  // 除了「有哪些线宽」，这里还算两件事：
+  //   ① 长度加权占比 —— 段数会被碎线带偏（20mil 主干是 1 段，8mil 补线也是 1 段）；
+  //   ② 落在标准档（WIDTH_GRID_MIL）之外的长度占比 —— **这就是「吸附」的验收数字**。
+  //      它不是另造的指标：产出线宽本就该天然落在网格上，跑出去就是没吸附住。
+  let routedNets = [], widthVerify = [], widthGrid = null;
   try {
     const lines = peelVal(await eda.pcb_PrimitiveLine.getAll()) || [];
     const byNet = {};
+    const hist = {};            // mil -> { segs, lenMil }
+    let totalSegs = 0, totalLenMil = 0, offSegs = 0, offLenMil = 0;
     for (const l of lines) {
       let net = null, w = null;
       try { net = l.getState_Net(); } catch (e) {}
       try { w = l.getState_LineWidth(); } catch (e) {}
       if (net == null || w == null) continue;
+      const wid = Math.round(Number(w) * 100) / 100;
+      let lenMil = 0;
+      try {
+        const x1 = l.getState_StartX(), y1 = l.getState_StartY();
+        const x2 = l.getState_EndX(), y2 = l.getState_EndY();
+        lenMil = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+      } catch (e) { lenMil = 0; }
       if (!byNet[net]) byNet[net] = {};
-      byNet[net][w] = (byNet[net][w] || 0) + 1;
+      byNet[net][wid] = (byNet[net][wid] || 0) + 1;
+      if (!hist[wid]) hist[wid] = { segs: 0, lenMil: 0 };
+      hist[wid].segs++; hist[wid].lenMil += lenMil;
+      totalSegs++; totalLenMil += lenMil;
+      if (!isOnWidthGrid(wid)) {
+        offSegs++; offLenMil += lenMil;
+      }
     }
     routedNets = Object.keys(byNet).sort();
     widthVerify = routedNets.map(n => ({
       net: n, widths: Object.keys(byNet[n]).map(Number).sort((a, b) => a - b),
       segs: Object.values(byNet[n]).reduce((a, b) => a + b, 0) }));
+    const rows = Object.keys(hist).map(Number).sort((a, b) => b - a).map(mil => ({
+      mil, segs: hist[mil].segs,
+      lenMm: +(hist[mil].lenMil * 0.0254).toFixed(1),
+      pct: totalLenMil > 0 ? +((hist[mil].lenMil / totalLenMil) * 100).toFixed(1) : 0,
+      onGrid: isOnWidthGrid(mil),
+    }));
+    widthGrid = {
+      gridMil: WIDTH_GRID_MIL, rows, totalSegs,
+      totalLenMm: +(totalLenMil * 0.0254).toFixed(1),
+      offGridSegs: offSegs,
+      offGridLenMm: +(offLenMil * 0.0254).toFixed(1),
+      offGridPct: totalLenMil > 0 ? +((offLenMil / totalLenMil) * 100).toFixed(1) : 0,
+      offGridWidths: rows.filter(r => !r.onGrid).map(r => r.mil),
+    };
   } catch (e) { out.widthVerifyErr = errStr(e); }
 
   routing.total = needNets.length || nets.length;
   routing.done = needNets.filter(n => routedNets.includes(n)).length;
   routing.success = true;
   routing.unrouted = needNets.filter(n => !routedNets.includes(n));
-  return { routing, widthVerify, classes, err: null };
+  return { routing, widthVerify, widthGrid, classes, err: null };
 };
 
 // ---- 6) GND 覆铜（两段式：Pour 边框 → rebuildAllCopperRegions 灌铜）----
@@ -1529,13 +1726,16 @@ const drawSilk = async (r) => {
 // 而 standard 与 strict 每档错误完全一致（同样的 17 条），所以第一轮不再重复跑 standard。
 // 内核布线器两档排在极速档之后：它可能很慢，只在极速档全部失败时才值得花钱。
 const pickProfile = (name) => WIDTH_PROFILES.filter(pf => pf.name === name)[0];
+// std-grid 排第一：它是唯一能交付"线宽落在标准档"的档，且 2026-12-10 实测实现
+// 11/11 布通、DRC 1 条。它不干净时立刻退到历史最优的 relaxed，代价只是多试一档。
 const profilesForRound = (round) => {
   const relaxEsc = Object.assign({}, pickProfile('relaxed'), { name: 'relaxed+escape', withEscape: true });
   if (round === 1) {
-    return [pickProfile('relaxed'), pickProfile('engine-default'), relaxEsc]
+    return [pickProfile('std-grid'), pickProfile('relaxed'), pickProfile('engine-default'), relaxEsc]
       .concat(COMPLETION_PROFILES, [pickProfile('strict')]);
   }
-  return [pickProfile('relaxed'), pickProfile('engine-default')].concat([COMPLETION_PROFILES[0]]);
+  return [pickProfile('std-grid'), pickProfile('relaxed'), pickProfile('engine-default')]
+    .concat([COMPLETION_PROFILES[0]]);
 };
 
 // ---- 4.8) 去耦电容重定位：把旁路电容挪到它服务的 IC 电源脚旁 ----
@@ -1872,6 +2072,10 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     // 修完必须重查——改的是文档，不重查等于没验。
     const viaFix = await fixViaPadNetErrors(d);
     if (viaFix.assigned > 0) { await sleep(600); d = await drcOnce(); }
+    // 叠孔：与线宽无关，却会让整个标准线宽档落选（见 4.7b 的实测）。
+    // 放在 viaFix 之后：给过孔赋网络可能改变孔与孔的判定前提，先修完再动叠孔。
+    const stackFix = await fixStackedVias(d);
+    if (stackFix.removed > 0) { await sleep(600); d = await drcOnce(); }
     let dBefore = null;
     let repaired = null;
     if (!isClean(d) && pour.pouredCount > 0 && isPourArtifactOnly(d)) {
@@ -1898,9 +2102,13 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     const errCount = (Array.isArray(d) ? d : []).reduce((a, g) => a + (g.count || 0), 0);
     const errBefore = (Array.isArray(dBefore) ? dBefore : []).reduce((a, g) => a + (g.count || 0), 0);
     attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
-      signal: pf.signal, routed: r.routing.done + '/' + r.routing.total,
+      signal: pf.signal, signalNeck: pf.signalNeck,
+      routed: r.routing.done + '/' + r.routing.total,
       cleared, escape: { made: esc.made, skipped: esc.skipped },
       viaFix: viaFix || null,       // 按 DRC 图元 id 修「无网络过孔压焊盘」的结果
+      stackFix: stackFix || null,   // 叠孔（Hole to Hole 0mil）删重复孔的结果
+      // 这一档交付时的线宽分布：档位赢不赢，最后要看它把线布成了什么样
+      widthGrid: r.widthGrid || null,
       pourRepair: repaired ? {
         ok: repaired.ok,
         tries: (repaired.tries || []).map(t => ({
@@ -2077,11 +2285,15 @@ out.layout = { round: chosenRound.round, sizeMm: chosenRound.sizeMm,
   pourMissing: pourMissingOf(chosen) };
 out.widthClasses = { profile: chosen.pf.name, railNets, sigNets, gndNets,
   classes: chosen.r.classes
-    ? chosen.r.classes.map(c => ({ name: c.name, width: c.width, neck: c.neck, count: c.nets.length }))
+    ? chosen.r.classes.map(c => ({ name: c.name, widths: c.widths || null,
+        width: c.width, neck: c.neck, count: c.nets.length }))
     : null,
   note: chosen.pf.engineDefault ? '兜底档：未做线宽分级，按引擎默认线宽布线' : null };
 out.routing = chosen.r.routing;
 out.widthVerify = chosen.r.widthVerify;
+// 吸附验收：全板线宽的长度加权分布 + 偏离标准档的占比。
+// 这是"线宽分级到底有没有生效"的唯一硬证据——参数与 classes 都只是输入。
+out.widthGrid = chosen.r.widthGrid;
 out.pour = chosen.pour;
 out.pourRepaired = !!chosen.pourRepaired;   // true = 覆铜靠"清无网络过孔 + 重灌"救回来的
 // 结构约束核对：需求里没写上限就是 null（不假装达标）

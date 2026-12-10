@@ -334,6 +334,10 @@ def main(argv: list[str] | None = None) -> int:
             # 线宽分级：分类结果 + 布线后回读的真实线宽（传参不等于生效，回读才算证据）
             rec["pcb_width_classes"] = pcb.get("widthClasses")
             rec["pcb_width_verify"] = pcb.get("widthVerify")
+            # 吸附验收：长度加权分布 + 偏离标准档占比（网格 5/6/8/10/12/15/20/25/30mil）
+            rec["pcb_width_grid"] = pcb.get("widthGrid")
+            # 逐档留痕：每档试出来的线宽分布都记下来，才说得清"为什么最后是这一档"
+            rec["pcb_width_attempts"] = pcb.get("widthAttempts")
             # 丝印：位号/1 脚标记的逐条坐标与跳过原因。可核对，不是"已标注"一句结论。
             rec["pcb_silk"] = pcb.get("silk")
             # 覆铜：逐层是否真的生成铜区域。pouredCount 是"铜区域块数"不是层数，
@@ -692,8 +696,12 @@ def main(argv: list[str] | None = None) -> int:
                                 print(f"  ! {pcb['decouplingDisabled']}")
                         wc = pcb.get("widthClasses") or {}
                         wv = pcb.get("widthVerify") or []
+                        wg = pcb.get("widthGrid") or {}
                         if wc or wv:
-                            cls = " / ".join(f"{c.get('name')} {c.get('width')}mil×{c.get('count')}网"
+                            _fmt_cls = lambda c: (
+                                f"{c.get('name')} {'/'.join(str(x) for x in c['widths'])}mil"
+                                if c.get("widths") else f"{c.get('name')} {c.get('width')}mil")
+                            cls = " / ".join(f"{_fmt_cls(c)}×{c.get('count')}网"
                                              for c in (wc.get("classes") or []))
                             # 回读实测：电源轨最窄线宽必须 ≥15mil，信号 8~10mil
                             rails = set(wc.get("railNets") or [])
@@ -705,6 +713,24 @@ def main(argv: list[str] | None = None) -> int:
                                   f"（{cls or '未分类'}）"
                                   f" · 回读实测 电源轨最窄 {min(rail_w) if rail_w else '—'}mil"
                                   f" / 信号最窄 {min(sig_w) if sig_w else '—'}mil")
+                            # 吸附验收：长度加权（段数会被碎线带偏，一根主干和一段补线都算 1 段）
+                            rows = [r for r in (wg.get("rows") or []) if r.get("lenMm")]
+                            if rows:
+                                top = rows[:5]
+                                print("  · 线宽分布（按长度）："
+                                      + " · ".join(f"{r['mil']}mil {r['pct']}%({r['lenMm']}mm)"
+                                                   for r in top))
+                                off = wg.get("offGridPct")
+                                offw = wg.get("offGridWidths") or []
+                                if off is None:
+                                    pass
+                                elif off <= 0.5:
+                                    print(f"  · 吸附：偏离标准档 {off}%（{wg.get('offGridLenMm')}mm）"
+                                          f" —— 全部落在 {'/'.join(str(g) for g in wg.get('gridMil') or [])}mil 网格上")
+                                else:
+                                    print(f"  ! 吸附：偏离标准档 {off}%（{wg.get('offGridLenMm')}mm），"
+                                          f"非标准值 {', '.join(str(w) for w in offw)}mil"
+                                          f"（引擎自造，非本流程声明）")
                             att = pcb.get("widthAttempts") or []
                             if len(att) > 1:
                                 print(f"  · 线宽阶梯：共试 {len(att)} 档 —— "
