@@ -173,6 +173,14 @@ def measure(out_dir: Path) -> dict:
 
     # --- Gerber 优先：第三方工程（路线2 的原料）根本没有 eda_project.json，
     # 所以板框/孔/走线一律先从制造文件取，JSON 只作交叉校验与补充。
+    #
+    # 口径警告（实测）：Gerber 的 G01 绘制 = 走线 **+ 覆铜填充线**。
+    # decouple_v6 报 832.98mm，其中 512.18mm 是宽度 8mil（0.2032mm）的覆铜填充，
+    # 真走线只有 305.94mm（由 .epru 数据模型侧核对）。所以：
+    #   - trace_mm 只能做「同一导出流程」的相对比较，绝对不能跨板比绝对值
+    #     （铺铜面积一变，这个数就变），更不能当成"走线是否冗余"的判据；
+    #   - 要走线真值请用 tools/epru_measure.py（读 .epro2 数据模型）。
+    caveats = []
     gz = out_dir / "manufacturing" / "gerber.zip"
     if not gz.exists():
         res["why"]["gerber"] = f"缺 {gz}"
@@ -293,6 +301,18 @@ def measure(out_dir: Path) -> dict:
     M["nets_done"] = nets.get("done")
     if M["nets"] and M["trace_mm"]:
         M["mm_per_net"] = round(M["trace_mm"] / M["nets"], 1)
+
+    if total_trace:
+        fill = sum(v for k, v in hist_all.items() if float(k) <= 0.2032 + 1e-6)
+        if fill and fill / max(total_trace, 1e-9) > 0.05:
+            caveats.append(
+                f"trace_mm 含覆铜填充线：{fill:.1f}/{total_trace:.1f}mm（{fill / total_trace * 100:.0f}%）"
+                f"是 {0.2032 / 0.0254:.0f}mil 填充，真走线用 tools/epru_measure.py")
+    if M.get("via_count") and M.get("pth_count") is not None:
+        caveats.append(
+            f"过孔/通孔件可能共刀：Via 文件 {M['via_count']} 孔，"
+            f"按刀具相减后 pth_count={M['pth_count']} 可能少算，需 .epro2 核对")
+    res["caveats"] = caveats
     return res
 
 
@@ -350,6 +370,8 @@ def print_report(a: dict, b: dict | None = None) -> None:
     print()
     for k, v in a.get("why", {}).items():
         print(f"  ! {k}: {v}")
+    for c in a.get("caveats") or []:
+        print(f"  ⚠ {c}")
 
 
 def main() -> int:
