@@ -1553,6 +1553,14 @@ class LcedaBackend:
             elif "SHT30" in part:
                 rules += [(ref, "SDA", SDA), (ref, "SCL", SCL),
                           (ref, "VDD", VCC3), (ref, "VSS", GND)]
+            elif ref.startswith("C_MCU"):
+                # 主控去耦电容：一端 3V3、一端地。
+                # 这两条规则此前一直缺失（2026-12-10 探针实测），后果不是"少接两根线"：
+                # 电容焊盘在 PCB 侧完全没有网络，布局引擎不知道它归谁，只能随机摆，
+                # 去耦等于没有。而 pin_check 46/46 校验的是引脚名对不对、
+                # DRC 校验的是间距，**两者都看不见"这颗件悬空"**。
+                # 只有 _unwired_refs 能发现，而它当时只印了一句警告、不阻断。
+                rules += [(ref, "1", VCC3), (ref, "2", GND)]
         if "R_PU1" in refs:
             rules += [("R_PU1", "1", SDA), ("R_PU1", "2", VCC3),
                       ("R_PU2", "1", SCL), ("R_PU2", "2", VCC3)]
@@ -1601,6 +1609,24 @@ class LcedaBackend:
                      "引脚名照器件库里的真实名字写（同名芯片不同符号也可能写成 IN/VIN、RST/RESET）")
         lines.append("  3) 先看选型与参数对不对：加 --backend mock，它会跑完整流水线但不碰原理图")
         return "\n".join(lines)
+
+    @staticmethod
+    def _decoupling_pairs(bom: list[dict[str, Any]]) -> dict[str, str]:
+        """设计阶段声明的去耦配对：{电容位号: 被服务的 IC 位号}。
+
+        为什么必须声明：3V3 上同时挂 MCU 和传感器是常态，PCB 侧从网表反推
+        「这颗 100nF 是给谁的」几乎必然多义——2026-12-10 实测 k2 板 6 颗电容
+        按「网上只有唯一 IC」推断，0 颗能配对，全部卡在「多义」。
+        而选型时就知道了：加 C_MCU1 的理由就是「主控去耦」。
+        把这份意图带进 PCB 阶段，比在几何上猜可靠。
+        """
+        out: dict[str, str] = {}
+        for b in bom:
+            ref = str(b.get("ref") or "")
+            for_ref = str(b.get("for") or b.get("for_ref") or "").strip()
+            if ref.startswith("C") and for_ref:
+                out[ref] = for_ref
+        return out
 
     @staticmethod
     def _unwired_refs(bom: list[dict[str, Any]], rules: list[dict[str, Any]]) -> list[str]:
@@ -1879,7 +1905,8 @@ class LcedaBackend:
                 result["pcb"] = self._run_pcb_stage(
                     sid, result["projectUuid"], result["schematicUuid"],
                     out_dir, friendly, pcb_layers, pcb_rounds,
-                    max_size_mm=(spec.constraints or {}).get("board_size_mm"))
+                    max_size_mm=(spec.constraints or {}).get("board_size_mm"),
+                    decoupling_pairs=self._decoupling_pairs(bom))
         finally:
             self.close_session(sid)
 
@@ -2007,7 +2034,8 @@ class LcedaBackend:
 
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
                        out_dir: Path, title: str, copper_layers: int = 2,
-                       rounds: int = 3, max_size_mm: list | None = None) -> dict[str, Any]:
+                       rounds: int = 3, max_size_mm: list | None = None,
+                       decoupling_pairs: dict | None = None) -> dict[str, Any]:
         """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
 
         实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
@@ -2035,6 +2063,8 @@ class LcedaBackend:
             "%BUDGET_MS%": str(int(os.environ.get("WISHCAST_PCB_BUDGET_MS", 720_000))),
             # 结构约束：需求里写了"尺寸不超过 30x25mm"才有值，否则 null（不臆造上限）
             "%MAX_SIZE_MM%": json.dumps(max_size_mm) if max_size_mm else "null",
+            # 设计阶段声明的去耦配对（电容 → 被服务的 IC）。空字典时 PCB 侧退回网表推断。
+            "%DECOUPLING_PAIRS%": json.dumps(decoupling_pairs or {}, ensure_ascii=False),
         })
         try:
             # 布局作业 ~3 分钟/轮 + 布线 900s 内部上限；多轮时整体放宽
@@ -2064,6 +2094,8 @@ class LcedaBackend:
         # 覆铜面数要单独判：verdict 只看「DRC 清零 + 文件齐」，丢一层地平面这两条都还能满足
         # （没铜就不会有铜的间距冲突）。2026-12-09 实测 k2 板出现过顶层铺上、底层 0 个铜皮区段，
         # 而 DRC 仍是 0、verdict 仍是 PASS —— 所以必须在这里如实说，不能靠 verdict 兜底。
+        # 借鉴 PCB-Agent-Teams draw-pcb 的同一条结论：「漏一面不会有任何报错，
+        # 沉默 ≠ 铺对了」，唯一核验是拿 (net, layer) 清单逐条对账。
         try:
             want = int(res.get("copperLayers") or 2)
             got_layers = sorted({int(v) for v in (pour.get("pouredLayers") or []) if v is not None})
@@ -2073,6 +2105,23 @@ class LcedaBackend:
                        f"因为没铜就不会报间距冲突）")
                 res["note"] = ((res.get("note") or "") + "；" + msg).strip("；")
                 res["pourIncomplete"] = {"want": want, "got": got, "layers": got_layers}
+                # verdict 跟着降级：PASS 的含义是「可投板且功能完整」。缺一层地平面意味着
+                # 回流路径与屏蔽不完整，不该和完整板同标签。用独立档位而不是 FAIL——
+                # 板子确实能下单、能通电，只是质量降了一档，如实说比一刀切更有用。
+                res["verdict"] = "PASS_WITH_WARNING"
+                res["quality"] = {
+                    "grade": "DEGRADED",
+                    "reasons": ["pour_incomplete"],
+                    "detail": {"want": want, "got": got},
+                }
+            elif res.get("verdict") == "PASS" and pour.get("rolled_back"):
+                # 回滚 = 一片铜都没有，比缺一面更差，同样不能算完整 PASS
+                res["verdict"] = "PASS_WITH_WARNING"
+                res["quality"] = {
+                    "grade": "DEGRADED",
+                    "reasons": ["pour_rolled_back"],
+                    "detail": {"rolled_back": True},
+                }
         except Exception:
             pass
         # 结构约束核对（需求里写了"尺寸不超过 WxH"才有值）

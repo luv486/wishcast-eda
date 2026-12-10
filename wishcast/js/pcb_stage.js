@@ -107,6 +107,9 @@ try {
 // 槽间距只从 0.4mil 涨到 2.9mil，离要求的 11.8mil 差得远。
 const MAX_LAYOUT_ROUNDS = %MAX_ROUNDS%;
 const TOTAL_BUDGET_MS = %BUDGET_MS%;
+// 为了「GND 地平面缺一面」额外重抽布局的次数上限。只博一次：
+// 缺面多由布线碎片导致，换摆放有概率拿到完整两面，但系统性缺失多抽也无解。
+const POUR_RETRY_MAX = 1;
 
 // 结构约束：需求里写了"尺寸不超过 30x25mm"才有值（[长边, 短边]，mm），否则 null。
 // 官方挑战目标里的"结构约束"落到这里：autoLayout 给出的板框是随机的，
@@ -1535,10 +1538,275 @@ const profilesForRound = (round) => {
   return [pickProfile('relaxed'), pickProfile('engine-default')].concat([COMPLETION_PROFILES[0]]);
 };
 
+// ---- 4.8) 去耦电容重定位：把旁路电容挪到它服务的 IC 电源脚旁 ----
+// 同行（PCB-Agent-Teams draw-pcb）把这一项当硬验收：去耦 pad-to-pad ≤2mm，
+// 且不能 <0.5mm——再小就破了阻焊 web 的下限，DRC 直接报 solder_mask_bridge。
+// 他们的配对来自人工声明（decoupling_pairs），理由写得很直白：「按 net 猜会配错 IC」。
+// 我们没有声明入口，所以只在**配对唯一**时动手：某个电源网上除这颗电容外只挂着一个
+// IC 的引脚 → 无歧义；挂多个就跳过并记原因。宁可少挪，也不猜。
+const DECOUPLE_MAX_MIL = 79;    // 2mm：去耦到 IC 电源脚的硬上限
+const DECOUPLE_MIN_MIL = 20;    // 0.5mm：阻焊 web 下限，比这更近做不出来
+const DECOUPLE_GAP_MIL = 35;    // 落位目标间距（焊盘外沿到电容外沿），落在上下限中间
+
+const isGndNet = (n) => /GND/i.test(String(n || ''));
+// 位号是功能命名（C_IN / C_MCU1 / R_FB1 / U1），不是 C1/R1 这种序号。
+// 判据必须允许「首字母 + 数字或下划线」，否则一个都匹配不上（2026-12-10 实测：
+// 用 /^C\d/ 时 6 颗电容全被漏掉，candidates=0）。同时排除 CN1 / CON1 这类连接器。
+const isIcRef = (r) => /^(U|IC)([\d_]|$)/i.test(String(r || ''));
+const isCapRef = (r) => /^C([\d_]|$)/i.test(String(r || ''));
+
+// 设计阶段声明的去耦配对：{ "C_MCU1": "U3", ... }
+// 为什么必须声明、不能从网表反推：3V3 上同时挂 MCU 和传感器是常态，
+// 「电源网上只有唯一 IC」这个判据在真实板子上几乎不成立——
+// 2026-12-10 实测 k2 板 6 颗电容按推断 0 颗能配对，全卡在「多义」。
+// 而原理图本来就是我们生成的，加电容时就知道它是给谁的，没有理由再猜一次。
+const DECLARED_PAIRS = (() => {
+  try {
+    const raw = '%DECOUPLING_PAIRS%';
+    if (!raw || raw.indexOf('%') === 0) return {};
+    return JSON.parse(raw) || {};
+  } catch (e) { return {}; }
+})();
+
+const placeDecouplingCaps = async () => {
+  const rep = { candidates: 0, placed: 0, skipped: [], pairs: [], moved: [] };
+  // 原板框（挪之前）与「允许扩板」：
+  // 挪到原框外会让 padBBox 变大、板框跟着长（实测 k2 板为挪一颗 C_IN 宽了 1.83mm）。
+  // 需求写了尺寸上限时，宁可这颗电容不挪，也不能把板子撑出约束。
+  let originBox = null;
+  try { originBox = await padBBox(); } catch (e) {}
+  const allowGrow = !MAX_SIZE_MM;
+  rep.allowGrow = allowGrow;
+  try {
+    const comps = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    const info = [];
+    for (const c of comps) {
+      let ref = '', pid = null, ax = null, ay = null;
+      try { ref = String(c.getState_Designator() || ''); } catch (e) {}
+      try { pid = c.getState_PrimitiveId(); } catch (e) {}
+      try { ax = c.getState_X(); ay = c.getState_Y(); } catch (e) {}
+      if (!ref || !pid) continue;
+      let pins = [];
+      try { pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || []; } catch (e) {}
+      let box = null;
+      for (const q of pins) {
+        const e = edgeBoxOf(q);
+        if (!e) continue;
+        box = box ? { x0: Math.min(box.x0, e.x0), y0: Math.min(box.y0, e.y0),
+                      x1: Math.max(box.x1, e.x1), y1: Math.max(box.y1, e.y1) } : e;
+      }
+      info.push({ ref, pid, pins, box, ax, ay, comp: c });
+    }
+    if (info.length < 2) return rep;
+
+    const users = {};
+    for (const c of info) {
+      for (const p of c.pins) {
+        let n = '';
+        try { n = String(p.getState_Net() || ''); } catch (e) {}
+        if (!n) continue;
+        (users[n] = users[n] || []).push(c.ref);
+      }
+    }
+    const byRef = {};
+    for (const c of info) byRef[c.ref] = c;
+
+    for (const c of info) {
+      if (!isCapRef(c.ref)) continue;
+      // 形状不符要说清楚，不能静默跳过——上次就是静默 continue 掩盖了正则写错
+      if (c.pins.length !== 2 || !c.box) {
+        rep.skipped.push({ ref: c.ref, why: `形状不符：pins=${c.pins.length} 有几何=${!!c.box}` });
+        continue;
+      }
+      rep.candidates++;
+      const nets = c.pins.map(p => { try { return String(p.getState_Net() || ''); } catch (e) { return ''; } });
+      const gi = nets.findIndex(isGndNet);
+      if (gi < 0) { rep.skipped.push({ ref: c.ref, why: '两端都不是 GND，不像去耦电容' }); continue; }
+      const vnet = nets[gi === 0 ? 1 : 0];
+      if (!vnet) { rep.skipped.push({ ref: c.ref, why: '电源端无网络' }); continue; }
+      // 配对来源：① 设计阶段声明（首选，无歧义）② 网表推断（只认唯一 IC）
+      const declared = DECLARED_PAIRS[c.ref];
+      let icRefs = [];
+      if (declared) {
+        icRefs = [String(declared)];
+        (rep.declared = rep.declared || []).push({ cap: c.ref, ic: String(declared) });
+      } else {
+        icRefs = [...new Set((users[vnet] || []).filter(r => r !== c.ref && isIcRef(r)))];
+        if (icRefs.length === 0) {
+          rep.skipped.push({ ref: c.ref, why: `网络 ${vnet} 上没有 IC 引脚（连接器/电源入口），无需去耦` });
+          continue;
+        }
+        if (icRefs.length > 1) {
+          rep.skipped.push({ ref: c.ref, refs: icRefs,
+            why: `网络 ${vnet} 上挂了 ${icRefs.length} 个 IC，配对不唯一且无设计声明——不猜` });
+          continue;
+        }
+      }
+      const ic = byRef[icRefs[0]];
+      if (!ic) {
+        rep.skipped.push({ ref: c.ref, why: `声明的目标 ${icRefs[0]} 不在板上` });
+        continue;
+      }
+      // 目标脚不是"第一个匹配的电源脚"，而是**所有**该网络的脚：
+      // U3 的 3V3 有 7/9/24/36/48 五个，而 C_MCU1/C_MCU2 两颗都要贴它。
+      // 只认第一个的话，第二颗一定被第一颗占位（实测就是这么失败的）。
+      const matchTargets = [];
+      for (const p of ic.pins) {
+        let n = '';
+        try { n = String(p.getState_Net() || ''); } catch (e) {}
+        if (n !== vnet) continue;
+        const b = edgeBoxOf(p);
+        if (b) matchTargets.push(b);
+      }
+      if (!matchTargets.length) {
+        rep.skipped.push({ ref: c.ref, why: `${ic.ref} 上没有 ${vnet} 网络的焊盘` });
+        continue;
+      }
+
+      // 已经达标就别动。挪动有代价（板框变大、可能挤到邻居），能不动就不动；
+      // 用**最靠近目标的那颗焊盘**量，不用整颗电容的 bbox——0402 两端焊盘间距 40mil 量级，
+      // 拿整体 bbox 去算会把焊盘到焊盘的距离算错，判「已达标」就是误判。
+      let curGap = Infinity;
+      for (const tb0 of matchTargets) {
+        for (const q of c.pins) {
+          const qb = edgeBoxOf(q);
+          if (qb) curGap = Math.min(curGap, boxToBox(qb, tb0));
+        }
+      }
+      if (curGap >= DECOUPLE_MIN_MIL && curGap <= DECOUPLE_MAX_MIL) {
+        rep.placed++;
+        rep.already = (rep.already || 0) + 1;
+        rep.pairs.push({ cap: c.ref, ic: ic.ref, net: vnet,
+          padGapMil: +curGap.toFixed(0), dir: 'keep', moved: false });
+        continue;
+      }
+
+      const ccx = (c.box.x0 + c.box.x1) / 2, ccy = (c.box.y0 + c.box.y1) / 2;
+      const cw = (c.box.x1 - c.box.x0) / 2, ch = (c.box.y1 - c.box.y0) / 2;
+      // 间距分档：35mil 是首选，挤不下就往外让，但不越过 2mm 的硬上限。
+      // 只给一档时实测 C_IN 四个方向全被占——不是没位置，是没找够。
+      const dirs = [
+        { dx: 0, dy: -1, dir: 'up' }, { dx: 0, dy: 1, dir: 'down' },
+        { dx: -1, dy: 0, dir: 'left' }, { dx: 1, dy: 0, dir: 'right' },
+      ];
+      const gaps = [DECOUPLE_GAP_MIL, 46, 57, 68, DECOUPLE_MAX_MIL - 10];
+      // 不压别的器件：12mil 是丝印/工艺余量，也给布线留一点缝
+      const blocker = (b) => {
+        for (const o of info) {
+          if (o.ref === c.ref || !o.box) continue;
+          if (boxHit({ x0: b.x0 - 12, y0: b.y0 - 12, x1: b.x1 + 12, y1: b.y1 + 12 }, o.box)) return o.ref;
+        }
+        return null;
+      };
+      // 电源脚按「离电容当前最近」排序：贴最近的那个脚，走线最短
+      const scored = matchTargets.map(tb0 => {
+        let g = Infinity;
+        for (const q of c.pins) {
+          const qb = edgeBoxOf(q);
+          if (qb) g = Math.min(g, boxToBox(qb, tb0));
+        }
+        return { tb: tb0, g };
+      }).sort((a, b) => a.g - b.g);
+
+      let pick = null;
+      for (const st of scored) {
+        const tb = st.tb;
+        const tx = (tb.x0 + tb.x1) / 2, ty = (tb.y0 + tb.y1) / 2;
+        const tw = (tb.x1 - tb.x0) / 2, th = (tb.y1 - tb.y0) / 2;
+        for (const g of gaps) {
+          for (const dv of dirs) {
+            // dv 是「从目标焊盘往外走」的单位向量；用焊盘半尺寸 + 电容半尺寸 + 间距算落点
+            const half = (Math.abs(dv.dx) ? tw : th) + (Math.abs(dv.dx) ? cw : ch) + g;
+            const cd = { x: tx + dv.dx * half, y: ty + dv.dy * half, dir: dv.dir, gap: g, tb };
+            const nb = { x0: cd.x - cw, y0: cd.y - ch, x1: cd.x + cw, y1: cd.y + ch };
+            const who = blocker(nb);
+            if (who) { (rep.blocked = rep.blocked || []).push({ ref: c.ref, dir: dv.dir, gap: g, by: who }); continue; }
+            pick = Object.assign({}, cd, { nb });
+            break;
+          }
+          if (pick) break;
+        }
+        if (pick) break;   // 这个电源脚放得下就不试下一个
+      }
+      if (!pick) { rep.skipped.push({ ref: c.ref, why: '所有电源脚 × 四方向 × 五档间距都被别的器件占住' }); continue; }
+      const tb = pick.tb;
+
+      // 实测 pad-to-pad（焊盘外沿到电容外沿），不是中心距
+      const padGap = pick.dir === 'up' ? (tb.y0 - pick.nb.y1)
+        : pick.dir === 'down' ? (pick.nb.y0 - tb.y1)
+        : pick.dir === 'left' ? (tb.x0 - pick.nb.x1)
+        : (pick.nb.x0 - tb.x1);
+      if (padGap > DECOUPLE_MAX_MIL || padGap < DECOUPLE_MIN_MIL) {
+        rep.skipped.push({ ref: c.ref,
+          why: `落位后 pad-to-pad ${padGap.toFixed(0)}mil 不在 ${DECOUPLE_MIN_MIL}~${DECOUPLE_MAX_MIL} 区间` });
+        continue;
+      }
+      // 有尺寸约束时不许为去耦扩板：用户写了"不超过 35x30"，就不能因为挪电容把框撑出去。
+      // 挪到原板框外会让 padBBox 变大 → 板框跟着长（实测 k2 板为挪一颗 C_IN 宽了 1.83mm）。
+      if (!allowGrow && originBox) {
+        if (pick.nb.x0 < originBox.x0 || pick.nb.x1 > originBox.x1
+            || pick.nb.y0 < originBox.y0 || pick.nb.y1 > originBox.y1) {
+          rep.skipped.push({ ref: c.ref, why: '落点超出原板框（有尺寸约束，不为去耦扩板）' });
+          continue;
+        }
+      }
+      const dx = pick.x - ccx, dy = pick.y - ccy;
+      try {
+        const a = (typeof c.comp.toAsync === 'function') ? c.comp.toAsync() : c.comp;
+        if (typeof a.setState_X !== 'function') {
+          rep.skipped.push({ ref: c.ref, why: '对象无 setState_X（只读句柄，无法移动）' });
+          continue;
+        }
+        a.setState_X(c.ax + dx);
+        a.setState_Y(c.ay + dy);
+        if (typeof a.done === 'function') await a.done();
+        // 回读确认：传参不等于生效。挪没挪动以画布上的坐标为准。
+        let nx = null, ny = null;
+        try {
+          const back = peelVal(await eda.pcb_PrimitiveComponent.get(c.pid));
+          const one = Array.isArray(back) ? back[0] : back;
+          if (one) { nx = one.getState_X(); ny = one.getState_Y(); }
+        } catch (e) {}
+        const ok = (typeof nx === 'number' && Math.abs(nx - (c.ax + dx)) < 1.0
+                 && typeof ny === 'number' && Math.abs(ny - (c.ay + dy)) < 1.0);
+        if (!ok) {
+          rep.skipped.push({ ref: c.ref, why: `setState 未生效（回读 ${nx},${ny} 期望 ${(c.ax + dx).toFixed(1)},${(c.ay + dy).toFixed(1)}）` });
+          continue;
+        }
+        rep.placed++;
+        rep.pairs.push({ cap: c.ref, ic: ic.ref, net: vnet, padGapMil: +padGap.toFixed(0),
+                         dir: pick.dir, moved: true });
+        rep.moved.push({ ref: c.ref, from: [+Number(c.ax).toFixed(1), +Number(c.ay).toFixed(1)],
+                         to: [+Number(nx).toFixed(1), +Number(ny).toFixed(1)] });
+      } catch (e) { rep.skipped.push({ ref: c.ref, why: 'setState 失败: ' + errStr(e) }); }
+    }
+  } catch (e) { rep.err = errStr(e); }
+  return rep;
+};
+
 const tStart = Date.now();
 const rounds = [];
 let chosen = null;
+let best = null;           // keep-best：全局最好的一轮，不等于最后一轮
+let pourRetry = 0;         // 为「地平面缺面」额外重抽的次数
 let sizeFallback = null;   // 布通了但超尺寸：留作兜底，别让整块板丢掉
+let decouplingOn = true;   // 去耦重定位开关：发现它导致布不通就立刻关掉并留痕
+
+// ---- 轮次择优（keep-best）----
+// 借鉴 PCB-Agent-Teams draw-pcb：收敛失败时取最好的一轮，**不取最后一轮**。
+// 他们用 (hard_fail, hpwl) 排序；我们的"好"按三个档次：先硬约束（尺寸），
+// 再地平面完整度，最后板面积。缺一面铜排在任何面积优势之前——
+// 2026-12-09 实测同一份 BOM 两面齐全只有 4/5，一面的板照样 PASS，
+// 因为没铜就不会有铜的间距冲突，DRC 兜不住。
+const pourMissingOf = (c) => {
+  const got = new Set((((c || {}).pour || {}).pouredLayers || [])
+    .filter(v => v !== null && v !== undefined).map(Number)).size;
+  return Math.max(0, COPPER_LAYERS - got);
+};
+const candScore = (c) => {
+  const a = (c.sizeMm && c.sizeMm[0] && c.sizeMm[1]) ? c.sizeMm[0] * c.sizeMm[1] : 1e9;
+  return (c.sizeOk ? 0 : 1e9) + pourMissingOf(c) * 1e6 + a;
+};
 for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const tRound = Date.now();
   if (round > 1) {
@@ -1550,6 +1818,18 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     rounds.push({ round, layout: lay, error: '自动布局未完成：' + lay.state,
       ms: Date.now() - tRound });
     break;   // 布局本身跑不动，换轮没意义
+  }
+  // 去耦重定位必须在板框之前：挪完焊盘位置变了，框要按挪完的算，
+  // 否则会框出一个装不下电容的板（或者白留一圈边）。
+  let dec = null;
+  if (decouplingOn) {
+    // 布局任务报 completed 不等于锚点坐标已结算。读旧坐标会把电容"挪到旧位置上再加偏移"，
+    // 结果是乱跑且不报错——所以先给画布一点时间。
+    await sleep(400);
+    dec = await placeDecouplingCaps();
+    dec.round = round;
+    (out.decoupling = out.decoupling || []).push(dec);
+    if (dec.placed > 0) await sleep(500);   // 等画布结算，免得后面 padBBox 读到挪之前的坐标
   }
   bbox = await padBBox();
   const ol = await drawOutline(bbox);
@@ -1608,6 +1888,11 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       dBefore = d;
       pour.remainingPoured = await removePours();
       pour.rolled_back = true;
+      // 铜被删了，pouredLayers 就不能再当「现有面数」用——留着会让 CLI 报出
+      // 「2/2 面」而板上其实一片铜都没有。曾经铺过的另存一栏留档。
+      pour.rolledBackLayers = (pour.pouredLayers || []).slice();
+      pour.pouredLayers = [];
+      pour.pouredCount = 0;
       d = await drcOnce();
     }
     const errCount = (Array.isArray(d) ? d : []).reduce((a, g) => a + (g.count || 0), 0);
@@ -1650,14 +1935,57 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const keepoutRemoved = await removeKeepouts(keepouts);
   if (keepoutRemoved) out.keepoutsRemoved = (out.keepoutsRemoved || 0) + keepoutRemoved;
   if (roundChosen) {
-    if (sizeOk) { chosen = roundChosen; break; }      // 布通且满足尺寸上限：收工
-    if (!sizeFallback) sizeFallback = roundChosen;    // 布通了但超尺寸，留作兜底继续抽布局
+    roundChosen.round = round;
+    roundChosen.layState = lay.state;        // 布局任务状态：CLI 摘要要显示，别报 None
+    roundChosen.layProgress = lay.progress;
+    roundChosen.pourMissing = pourMissingOf(roundChosen);
+    roundChosen.score = candScore(roundChosen);
+    // 回填到本轮摘要：每轮各铺了哪几面，是判断「缺面是随机还是系统性」的唯一凭据
+    const rr = rounds[rounds.length - 1];
+    if (rr && rr.round === round) {
+      rr.pourLayers = (roundChosen.pour.pouredLayers || []).slice();
+      rr.pourMissing = roundChosen.pourMissing;
+      rr.score = roundChosen.score;
+    }
+    if (!best || roundChosen.score < best.score) best = roundChosen;
+    // 尺寸达标 + 地平面齐全：这一轮没有可挑的，收工（保持原有的快速收敛）
+    if (roundChosen.sizeOk && roundChosen.pourMissing === 0) { chosen = best; break; }
+    // 尺寸达标但缺面：给一次额外机会。缺面是布局/布线碎片导致的，不能靠调参修，
+    // 只能换一种摆放去博——但只博一次，系统性的单面缺失多抽也拿不到，别把时间烧光。
+    if (roundChosen.sizeOk && roundChosen.pourMissing > 0) {
+      if (pourRetry >= POUR_RETRY_MAX) { chosen = best; break; }
+      pourRetry++;
+      out.pourRetryUsed = pourRetry;
+    }
+    if (!roundChosen.sizeOk && !sizeFallback) sizeFallback = roundChosen;
+  }
+  // 去耦重定位的代价检查：挪完布不通 → 下一轮起停用（保护布通率）。
+  // 注意别把"同时发生"当因果：每轮的布局是随机重抽的，这一轮失败也可能是布局本身坏。
+  // 真因果要「同一布局、挪 / 不挪各布一次」的 A/B，成本翻倍，目前没做——
+  // 所以措辞只说事实（本轮挪了几颗、没布通、已停用），不写结论。
+  if (!roundChosen && decouplingOn && dec && dec.placed > 0) {
+    decouplingOn = false;
+    out.decouplingDisabled = `第 ${round} 轮挪了 ${dec.placed} 颗去耦电容后布线未通过，`
+      + `后续轮次停用重定位。注意：这一轮换了布局，失败不一定是重定位造成的；`
+      + `要判定因果需同一布局下挪/不挪各布一次（A/B），目前未做。`;
   }
   if (Date.now() - tStart > TOTAL_BUDGET_MS) { out.budgetExceeded = true; break; }
 }
 // 抽了所有轮都没抽到尺寸达标的布局：用"能布通"的那次交差，但如实标记超尺寸。
 // 宁可交付一块超尺寸的可用板，也不要交付一块尺寸达标但布不通的板。
-if (!chosen && sizeFallback) { chosen = sizeFallback; out.sizeFallbackUsed = true; }
+// 抽完所有轮：取全局最好的一轮，而不是最后一轮。
+// 原逻辑是「第一个布通且尺寸达标的就 break」，等于把运气当结果；
+// 现在即便中途通过了，只要缺面还会再抽，最后统一按 score 择优。
+if (!chosen) {
+  if (best) {
+    chosen = best;
+    out.bestRound = best.round;
+    if (!best.sizeOk) out.sizeFallbackUsed = true;
+  } else if (sizeFallback) {
+    chosen = sizeFallback;
+    out.sizeFallbackUsed = true;
+  }
+}
 
 out.bbox = bbox;
 out.escapeStubs = lastEscapeReport;         // 预布逃逸段（网络/起止/线宽）：DRC 干净与否先看这里
@@ -1672,7 +2000,8 @@ out.layoutRounds = rounds;
 // 每轮摘要：板框尺寸 + 布局指纹 + 结论，用来证明"重试确实换了布局"而不是同一布局跑三遍
 out.layoutAttempts = rounds.map(r => ({ round: r.round, sizeMm: r.sizeMm,
   fingerprint: r.fingerprint, slotCount: r.slotCount, trappedPads: r.trappedPads,
-  escapeBlocked: r.escapeBlocked,
+  escapeBlocked: r.escapeBlocked, pourLayers: r.pourLayers || null,
+  pourMissing: (r.pourMissing === undefined ? null : r.pourMissing),
   verdict: r.verdict, bestErrors: r.bestErrors, ms: r.ms }));
 // 兼容旧字段：按轮次展平的阶梯明细（放最后一轮）
 out.widthAttempts = rounds.length ? (rounds[rounds.length - 1].attempts || []) : [];
@@ -1733,9 +2062,19 @@ if (!chosen) {
   return out;
 }
 
-const chosenRound = rounds[rounds.length - 1];
+// 报告里的「用了哪一轮」必须是真正交付的那一轮。
+// 原写法取 rounds[rounds.length-1]（最后一轮），一旦择优选中中间轮就会报错轮次，
+// 连带的 fingerprint 也是别人的——排查时会拿错布局去比对。
+const chosenRound = rounds.find(r => r.round === chosen.round) || rounds[rounds.length - 1];
 out.layout = { round: chosenRound.round, sizeMm: chosenRound.sizeMm,
-  fingerprint: chosenRound.fingerprint, retries: rounds.length - 1 };
+  fingerprint: chosenRound.fingerprint, retries: rounds.length - 1,
+  bestRound: best ? best.round : chosenRound.round,
+  // CLI 摘要读这两个字段。改了 layout 的结构却漏掉它们，界面上就变成「布局 None/None%」
+  // ——照样 PASS，只是摘要里少一行，很容易被忽略。
+  state: (chosen && chosen.layState) || (chosenRound && chosenRound.layout ? chosenRound.layout.state : null),
+  progress: (chosen && chosen.layProgress != null) ? chosen.layProgress
+    : (chosenRound && chosenRound.layout ? chosenRound.layout.progress : null),
+  pourMissing: pourMissingOf(chosen) };
 out.widthClasses = { profile: chosen.pf.name, railNets, sigNets, gndNets,
   classes: chosen.r.classes
     ? chosen.r.classes.map(c => ({ name: c.name, width: c.width, neck: c.neck, count: c.nets.length }))
@@ -1753,6 +2092,12 @@ out.sizeLimit = MAX_SIZE_MM ? {
   fallbackUsed: !!out.sizeFallbackUsed,
 } : null;
 out.drc = chosen.drc;
+// 去耦数据必须**绑定到交付的那一轮**。实测（out/decouple_v3）：第 1 轮挪了 2 颗但布线失败，
+// 第 2 轮停用重定位后布通并交付——若直接报 out.decoupling 最后一项，
+// 等于告诉用户"已挪到 IC 旁"，而交付的板上其实没挪。这类"报数不是交付物"的坑
+// 在丝印 0/19、覆铜 2/2 上都踩过，这里一次做对。
+out.decouplingChosen = (out.decoupling || []).find(d => d.round === chosen.round) || null;
+out.decouplingRound = chosen.round;
 
 // ---- 8.5) 丝印（只建一次）+ 丝印后 DRC 复查 ----
 // 原流程是"先丝印后 DRC"，丝印是参与检查的。本轮把丝印挪到选定之后，所以补一次复查：

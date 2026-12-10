@@ -308,7 +308,23 @@ def main(argv: list[str] | None = None) -> int:
                 rec = {}
         rec["project_uuid"] = artifacts["project_uuid"]
         rec["schematic_uuid"] = artifacts.get("schematic_uuid")
+        # 悬空器件：有接线规则没覆盖到的位号。它们的焊盘在 PCB 侧**无网络**——
+        # 不是"少接两根线"，而是布局引擎不知道它归谁、只能随机摆，功能等于没有。
+        # pin_check 校验的是引脚名对不对、DRC 校验的是间距，两者都看不见这个洞；
+        # _unwired_refs 一直是算出来的，但只印了一句警告、不参与结论（2026-12-10 实测
+        # k2 板 3 颗悬空仍然 verdict=PASS）。这里把它接进结论，改的是同一个 dict，
+        # 后面打印与落盘读到的是同一份，不会出现"打印说降级、JSON 说 PASS"。
+        _unwired = artifacts.get("unwired_refs") or []
         pcb = artifacts.get("pcb")
+        if isinstance(pcb, dict) and _unwired and pcb.get("verdict") in ("PASS", "PASS_WITH_WARNING"):
+            pcb["verdict"] = "PASS_WITH_WARNING"
+            q = dict(pcb.get("quality") or {})
+            q["grade"] = "DEGRADED"
+            q["reasons"] = list(dict.fromkeys((q.get("reasons") or []) + ["unwired_refs"]))
+            q.setdefault("detail", {})["unwired_refs"] = _unwired
+            pcb["quality"] = q
+            pcb["note"] = ((pcb.get("note") or "") + f"；{len(_unwired)} 颗器件焊盘无网络"
+                           f"（{', '.join(_unwired)}），功能缺失但 DRC 查不出来").strip("；")
         if isinstance(pcb, dict):
             rec["pcb_uuid"] = pcb.get("pcbUuid")
             rec["pcb_verdict"] = pcb.get("verdict")
@@ -323,6 +339,15 @@ def main(argv: list[str] | None = None) -> int:
             # 覆铜：逐层是否真的生成铜区域。pouredCount 是"铜区域块数"不是层数，
             # 一层被走线切碎会产生多块，所以要连 pouredLayers 一起留。
             rec["pcb_pour"] = pcb.get("pour")
+            # 降级原因：verdict 只给一个词，具体缺什么在这里（缺面 / 回滚 / 超尺寸）
+            rec["pcb_quality"] = pcb.get("quality")
+            # 布局择优留痕：每轮铺了哪几面、最后用的是哪一轮
+            rec["pcb_layout"] = pcb.get("layout")
+            rec["pcb_layout_rounds"] = pcb.get("layoutAttempts")
+            # 去耦重定位：配对、落位坐标、跳过原因。这是"布局里注入了电路意图"的唯一证据，
+            # 只报"已优化"等于没有证据。decouplingChosen 是交付那一轮的，decoupling 是全部轮次。
+            rec["pcb_decoupling"] = pcb.get("decoupling")
+            rec["pcb_decoupling_chosen"] = pcb.get("decouplingChosen")
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "wire_ids"):
@@ -612,7 +637,7 @@ def main(argv: list[str] | None = None) -> int:
                     drc_p = pcb.get("drc")
                     if pcb.get("verdict") == "SIMULATED":
                         print(f"PCB 阶段：模拟（mock 不做真实布局/布线）")
-                    elif pcb.get("verdict") == "PASS":
+                    elif pcb.get("verdict") in ("PASS", "PASS_WITH_WARNING"):
                         drc_ok = isinstance(drc_p, list) and all(not g.get("count") for g in drc_p)
                         mfg_ok = sum(1 for k in ("gerber", "bom", "pnp") if (mfg.get(k) or {}).get("saved"))
                         lay_note = f"{pcb.get('copperLayers', 2)} 层" if pcb.get("copperLayers", 2) != 2 else "2 层"
@@ -623,7 +648,12 @@ def main(argv: list[str] | None = None) -> int:
                         _pn = len({int(v) for v in _pl}) if _pl else pour.get("pouredCount")
                         pour_note = (f"GND 覆铜 {_pn}/{pcb.get('copperLayers', 2)} 面"
                                      f"（{pour.get('pouredCount')} 块）")
-                        print(f"PCB 阶段：通过（{lay_note}）—— 布局 {lay.get('state')}/{lay.get('progress')}%"
+                        # 「通过」不能含糊：缺地平面/覆铜回滚的板照样下单、照样通电，
+                        # 但不该和完整板共用一个词。降级时在标题上直接标出来。
+                        _q = pcb.get("quality") or {}
+                        _deg = (_q.get("grade") == "DEGRADED") or (pcb.get("verdict") == "PASS_WITH_WARNING")
+                        _head = "通过（降级）" if _deg else "通过"
+                        print(f"PCB 阶段：{_head}（{lay_note}）—— 布局 {lay.get('state')}/{lay.get('progress')}%"
                               f" · 布线 {rt.get('done')}/{rt.get('total')} 网络"
                               f" · {pour_note}"
                               f" · 丝印 {silk_note}"
@@ -631,6 +661,35 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 制造文件 {mfg_ok}/3{rb}")
                         if pcb.get("note"):
                             print(f"  ! {pcb.get('note')}")
+                        # 去耦重定位：配对、距离、跳过原因。只报「已优化」等于没证据，
+                        # 所以逐对列出 cap→ic 和 pad-to-pad 实测值。
+                        # 只报**交付那一轮**的去耦结果。报别的轮等于虚报：
+                        # 实测 v3 第 1 轮挪了 2 颗但布线失败，交付的是第 2 轮（未挪）。
+                        _d = pcb.get("decouplingChosen")
+                        if pcb.get("decoupling") and not _d:
+                            print(f"  去耦：交付的第 {pcb.get('decouplingRound')} 轮未做重定位"
+                                  f"（前几轮做过但未布通，已停用）")
+                        if _d:
+                            _pairs = _d.get("pairs") or []
+                            _sk = _d.get("skipped") or []
+                            _mv = [p for p in _pairs if p.get("moved")]
+                            _keep = [p for p in _pairs if p.get("moved") is False]
+                            if _pairs:
+                                # 「已达标」和「挪过」必须分开说：把没动的也报成"挪了"，
+                                # 等于把"本来就对"算成"我改对了"，是虚报。
+                                _head = f"去耦：{len(_mv)} 颗重定位"
+                                if _keep:
+                                    _head += f"，{len(_keep)} 颗已达标未动"
+                                print(f"  {_head} —— " + "、".join(
+                                    f"{p['cap']}→{p['ic']}({p['padGapMil']}mil"
+                                    f"{'，已挪' if p.get('moved') else ''})"
+                                    for p in _pairs))
+                            else:
+                                print(f"  去耦：0 颗可落位（候选 {_d.get('candidates')} 颗）")
+                            for s in _sk[:4]:
+                                print(f"    · {s.get('ref')} 跳过：{s.get('why')}")
+                            if pcb.get("decouplingDisabled"):
+                                print(f"  ! {pcb['decouplingDisabled']}")
                         wc = pcb.get("widthClasses") or {}
                         wv = pcb.get("widthVerify") or []
                         if wc or wv:
@@ -652,15 +711,14 @@ def main(argv: list[str] | None = None) -> int:
                                       + " → ".join(f"{a.get('profile')}"
                                                    f"{'✓' if isinstance(a.get('drc'), list) and all(not g.get('count') for g in a['drc']) else '✗'}"
                                                    for a in att))
-                        if pcb.get("note"):
-                            print(f"  · {pcb['note']}")
                         print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")
                     else:
                         print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")
                         print("  原理图已正常交付；PCB 可重跑（不回滚原理图）")
         if artifacts and artifacts.get("unwired_refs"):
             print(f"  ! 有 {len(artifacts['unwired_refs'])} 颗器件没有任何网络规则，"
-                  f"会悬空在原理图上：{', '.join(artifacts['unwired_refs'])}")
+                  f"焊盘在 PCB 上无网络 = 功能缺失（不是「少接两根线」，"
+                  f"DRC 与引脚校验都查不出来）：{', '.join(artifacts['unwired_refs'])}")
         if backend_note:
             # 诊断类提示是多行的（换器件时给三条出路），逐行缩进才看得清
             first, *rest = str(backend_note).splitlines()

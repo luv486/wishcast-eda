@@ -221,8 +221,13 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
         bom.append({"ref": "U3", "value": "STM32F103C8T6", "part": "STM32F103C8T6",
                     "package": "LQFP-48", "qty": 1, "unit_price": PRICE["STM32F103C8T6"],
                     "kind": "ic", "reason": "需要 I2C 主控驱动外设"})
-        bom.append(_cap("100nF", 10.0, "C_MCU1", 3.3))
-        bom.append(_cap("100nF", 10.0, "C_MCU2", 3.3))
+        for _r in ("C_MCU1", "C_MCU2"):
+            _c = _cap("100nF", 10.0, _r, 3.3)
+            # 声明这颗电容服务谁：PCB 阶段据此把它挪到 U3 电源脚 2mm 内。
+            # 不声明的话 3V3 上同时挂着 MCU 和传感器，PCB 侧无法判断该贴哪个，
+            # 只能不挪（2026-12-10 实测：不声明时 6 颗电容 0 颗能配对）。
+            _c["for"] = "U3"
+            bom.append(_c)
     if "display_oled" in fns:
         bom.append({"ref": "DS1", "value": "SSD1306-0.96", "part": "0.96 寸 OLED I2C",
                     "package": "MODULE", "qty": 1, "unit_price": PRICE["SSD1306-0.96"],
