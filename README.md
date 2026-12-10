@@ -432,6 +432,38 @@ python -m wishcast.accept --level full  --out D:/ai_work/accept   # 加真机 L2
 **26/26**、DRC 0 fatal 0 error；增量改版只改 `R_FB2`、只动 `FB` 网络；
 重开复核 26/26。
 
+## 板子度量尺（`tools/measure_board.py`）
+
+“像不像人画的”原本只有主观分。这把尺子把它拆成可复算的数，全部从落盘产物取：
+
+```bash
+python tools/measure_board.py out/decouple_v6                 # 单块板
+python tools/measure_board.py out/decouple_v6 --baseline out/silk_v2   # 带 Δ
+python tools/measure_board.py --all out                       # 批量，看浮动
+```
+
+| 指标 | 来源 | 第三方工程可用 |
+|---|---|---|
+| 板框 / 板面积 | GKO 板框层实测，`sizeMm` 仅作交叉校验 | 是 |
+| 走线总长 / 覆铜轮廓 | GTL+GBL，`G36/G37` 区段单列不计入走线 | 是 |
+| 过孔数 / 通孔件孔数 | Via 与 PTH 钻孔文件按刀具相减 | 是 |
+| 最窄 / 最宽走线 | Gerber 圆孔径最小值 / 最大值 | 是 |
+| 电源网最窄线宽 | `widthVerify` 实测 | 否（需 JSON） |
+| 去耦中位间距 / 位号覆盖率 | `decouplingChosen` / `pcb_silk` | 否（需 JSON） |
+
+设计约束：**Gerber 优先、JSON 可选**（第三方开源工程没有 `eda_project.json`）、
+**算不出来就 `null` 并写 `why`**，绝不填一个像样的假数。
+
+配套的 `tools/epru_read.py` 直接读工程包（`.epro2` 是 zip，内含逐行 JSON 的 `.epru`），
+**不开 EDA 就能拿到器件 / 位号 / 坐标 / 角度 / 焊盘网络**：
+
+```bash
+python tools/epru_read.py out/decouple_v6/manufacturing/project.epro2
+# → PCB rec=555 comp=17 pad_net=94，11 网络，17 位号带坐标与角度
+```
+
+一块板的基线采集从「开 EDA 跑 15 分钟」降到「读一个 zip 的秒级解析」。
+
 ## 配套工具 gild（同一会话桥的第二个入口）
 
 `gild` 原名 `image2pcb`，是把"一张画稿/照片"做成可下单沉金工艺 PCB 的配套工具。
