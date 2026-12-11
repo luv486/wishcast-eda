@@ -352,6 +352,15 @@ def main(argv: list[str] | None = None) -> int:
             # 只报"已优化"等于没有证据。decouplingChosen 是交付那一轮的，decoupling 是全部轮次。
             rec["pcb_decoupling"] = pcb.get("decoupling")
             rec["pcb_decoupling_chosen"] = pcb.get("decouplingChosen")
+            # 失败时的定位依据：2026-12-11 DS1 那一跑，drcBlockers 明明算出来了却没落盘，
+            # 而 error 字符串又把 JSON 截在 240 字符（断在 viaFix.items 的 padId 中间），
+            # 结果"板子为什么不过"只能靠重连工程再查一遍。这两项必须进文件。
+            if pcb.get("error"):
+                rec["pcb_error"] = pcb.get("error")
+            if pcb.get("drcBlockers") is not None:
+                rec["pcb_drc_blockers"] = pcb.get("drcBlockers")
+            if pcb.get("drcBlockersWithPour") is not None:
+                rec["pcb_drc_blockers_with_pour"] = pcb.get("drcBlockersWithPour")
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "wire_ids"):
