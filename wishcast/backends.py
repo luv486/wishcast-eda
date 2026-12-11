@@ -248,20 +248,30 @@ const peelVal = (r) => (r && typeof r === 'object' && 'value' in r && 'ok' in r)
 %REPAIR%
 
 // 刚打开的无界面会话里，用户上下文可能尚未就绪（createProject 会读 username）。
-// 先轮询读接口做预热，最多等 ~24s；预热失败不直接判死，交给 createProject 的重试兜底。
+// 判据必须是 getUserInfo().username，**不能**用 getAllProjectsUuid：
+//   未登录时 getAllProjectsUuid 也正常返回空数组，预热会假成功，
+//   然后 createProject 抛 "Cannot read properties of undefined (reading 'username')"，
+//   把"没登录"伪装成"代码 bug"（实测耗时数轮排查）。
+// 另：getUserInfo 是同步接口且未登录时返回 {} 而非抛错，所以必须显式判字段。
 out.stage = 'warmup';
 let warmed = false;
 for (let i = 0; i < 30; i++) {
   try {
-    await eda.dmt_Project.getAllProjectsUuid();
-    await eda.dmt_Project.getCurrentProjectInfo().catch(() => null);
-    warmed = true; out.warmupAttempts = i + 1; break;
+    const u = eda.sys_Environment.getUserInfo() || {};
+    out.warmupUser = u.username || null;
+    await eda.dmt_Project.getAllProjectsUuid().catch(() => null);
+    if (out.warmupUser) { warmed = true; out.warmupAttempts = i + 1; break; }
   } catch (e) {
     out.warmupLastErr = String((e && e.message) || e).slice(0, 150);
-    await sleep(800);
   }
+  await sleep(800);
 }
 out.warmed = warmed;
+if (!warmed) {
+  out.error = 'EDA 客户端未登录：无界面会话里 getUserInfo() 始终没有 username（返回 {} 而非报错）。'
+            + '请在 EDA 客户端登录后再跑，否则 createProject 会报 reading username 失败的天书。';
+  return out;
+}
 
 // 创建工程：上下文未就绪时的报错是瞬态的，重试而非直接失败。
 out.stage = 'createProject';
