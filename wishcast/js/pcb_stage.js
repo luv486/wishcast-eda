@@ -827,6 +827,24 @@ const STACKED_VIA_AUTO_FIX = false;
 //   真机表现为 `candidates=0, removed=0, skipped=0`（一个候选都没有，也不报错）——
 //   又是一次"不抛异常的静默失效"。必须 parseFloat，且 NaN 要显式拒绝。
 const STACKED_VIA_TOL = 0.5;   // mil：0mil 是理想值，引擎偶发烧成 0.1 这种小数
+// 只剩叠孔时的处置：重布这一档，最多几次。
+// 2 次是按实测命中率定的：ds1_v3 同一布局 3 次里 0 次、ds1_v4 第 1 次就中 1 条，
+// 也就是单次命中率不低；抽 2 次仍不中就说明这次布局天生容易叠，交给下一轮/下一档。
+const STACK_REPOUR_MAX = 2;
+// 判据：这轮 DRC 的**全部**错误都是 Hole to Hole（按 group 名 + count 判，
+// 不看 errors 数组长度——errors 只留前 12 条，用它判会漏掉第 13 条之后的别类错）。
+// 为什么必须只判这一类：别的错（间距不足、焊盘重叠、未连接）重布也修不掉，
+// 盲目重布只是把一个确定的失败变成两个确定的失败，白烧 4 秒/次。
+const onlyStackedVias = (d) => {
+  if (!Array.isArray(d)) return false;
+  let total = 0;
+  for (const g of d) {
+    if (!g || !g.count) continue;
+    total += g.count;
+    if (!/hole\s*to\s*hole/i.test(String(g.name || ''))) return false;
+  }
+  return total > 0;
+};
 // 叠孔判据单独成函数：它是"要不要报出来"的判据，必须能被单测直接点验
 // （tests/check_stacked_via.mjs），不能埋在循环里。
 // 命中条件三件都要成立：规则是 Hole to Hole、实测间距 ≈0、两个不同的图元 id。
@@ -1978,8 +1996,31 @@ const placeDecouplingCaps = async () => {
                          dir: pick.dir, moved: true });
         rep.moved.push({ ref: c.ref, from: [+Number(c.ax).toFixed(1), +Number(c.ay).toFixed(1)],
                          to: [+Number(nx).toFixed(1), +Number(ny).toFixed(1)] });
+        // 挪完必须把**新位置**写回 info —— blocker() 读的是 info 里的 box。
+        // 不更新的话，同一轮里后挪的电容会把前一颗刚占的位置当成空的。
+        // 实测（2026-12-11 out/ds1_v3）：C_MCU1 与 C_MCU2 都是 U3 的 3V3 去耦，
+        // 两颗独立选位，双双落到 [1433.0,-908.7] / [1433.1,-908.7]（差 0.1mil），
+        // 0402 完全重合 → DRC `SMD Pad to SMD Pad 0mil (GND↔3V3)`，
+        // 连带 8 条 Connection Error，三轮布局全废。板子看着"布通 11/11"，
+        // 实际上两颗电容长在同一个坑里。这条更新就是那个缺口的补丁。
+        c.box = { x0: c.box.x0 + dx, y0: c.box.y0 + dy,
+                  x1: c.box.x1 + dx, y1: c.box.y1 + dy };
+        c.ax = c.ax + dx; c.ay = c.ay + dy;
+        rep.occupied = (rep.occupied || 0) + 1;
       } catch (e) { rep.skipped.push({ ref: c.ref, why: 'setState 失败: ' + errStr(e) }); }
     }
+    // 收尾自检：任意两颗器件的焊盘外沿 bbox 真相交（不加余量）就是物理叠放。
+    // 这是最后一道闸，不依赖 blocker 的 12mil 余量设置对不对——
+    // 上面那个 box 回写补丁如果哪天被改坏，这里会把叠放如实报出来，而不是让板子静默报废。
+    const ov = [];
+    for (let i = 0; i < info.length; i++) {
+      for (let j = i + 1; j < info.length; j++) {
+        const A = info[i], B = info[j];
+        if (!A.box || !B.box) continue;
+        if (boxHit(A.box, B.box)) ov.push(A.ref + '×' + B.ref);
+      }
+    }
+    if (ov.length) rep.overlaps = ov;
   } catch (e) { rep.err = errStr(e); }
   return rep;
 };
@@ -2052,6 +2093,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const sizeOk = sizeFits(sizeMmNum);
   const fingerprint = await layoutFingerprint();
   const attempts = [];
+  let repourFail = null;     // 「只剩叠孔→重布」这条补救路径的失败留痕
   let roundChosen = null;
   for (const pf of profilesForRound(round)) {
     // 每一档都从干净板开始：清铜 → （可选）预布逃逸段 → 交引擎接续。
@@ -2076,6 +2118,31 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     // 放在 viaFix 之后：给过孔赋网络可能改变孔与孔的判定前提，先修完再动叠孔。
     const stackFix = await fixStackedVias(d);
     if (stackFix.removed > 0) { await sleep(600); d = await drcOnce(); }
+    // 只剩「同坐标叠孔」时：清铜重布这一档，而不是删孔。
+    // 依据（2026-12-11/12 实测）：叠孔是引擎的**随机产物**，同一布局、同一 engineConfig
+    //   out/ds1_v4 第 1 次跑出 1 条 `Hole to Hole 0mil (GND e13 ↔ GND e14e37)`；
+    //   out/ds1_v3 同一布局重跑 3 次一次都没有；`viaInPadMin:9999`（禁盘中孔）对它毫无影响
+    //   （过孔数仍 22、错仍 11，只是 id 变了）。
+    //   而删孔这条路已被否决：带后缀的长 id 是封装内 via-in-pad，删掉会让 DRC 1→7 条、
+    //   工程直接报废（2026-12-10，见 4.7b 注释）。重布不删任何封装内部件，安全。
+    let repoured = 0;
+    while (!isClean(d) && onlyStackedVias(d) && repoured < STACK_REPOUR_MAX) {
+      repoured++;
+      await clearCopper();
+      const esc2 = pf.withEscape ? await preRouteEscapes(pf) : { made: 0, skipped: 0 };
+      const r2 = await routeOnce(pf);
+      if (!r2.routing || r2.routing.state !== 'completed') {
+        (repourFail = repourFail || []).push({ profile: pf.name, round: repoured, why: '重布未完成' });
+        break;
+      }
+      pour = await pourOnce();
+      d = await drcOnce();
+      // 新打的孔可能又是「无网络过孔压焊盘」，同一个修法再走一遍
+      const vf2 = await fixViaPadNetErrors(d);
+      if (vf2.assigned > 0) { await sleep(600); d = await drcOnce(); }
+    }
+    if (repoured) out.repouredForStack = (out.repouredForStack || 0) + repoured;
+
     let dBefore = null;
     let repaired = null;
     if (!isClean(d) && pour.pouredCount > 0 && isPourArtifactOnly(d)) {
@@ -2104,9 +2171,14 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
       signal: pf.signal, signalNeck: pf.signalNeck,
       routed: r.routing.done + '/' + r.routing.total,
+      errCount: errCount,           // 这一档收尾时的 DRC 叶子数：摘要里要报它，不是只报 routed
       cleared, escape: { made: esc.made, skipped: esc.skipped },
       viaFix: viaFix || null,       // 按 DRC 图元 id 修「无网络过孔压焊盘」的结果
       stackFix: stackFix || null,   // 叠孔（Hole to Hole 0mil）删重复孔的结果
+      // 「只剩叠孔→重布」补了几次、成没成：这条补救路径也必须留下证据，
+      // 否则下次看到 std-grid 突然通过，说不清是布局变好了还是重抽碰上了。
+      repoured: repoured || 0,
+      repourFail: repourFail || null,
       // 这一档交付时的线宽分布：档位赢不赢，最后要看它把线布成了什么样
       widthGrid: r.widthGrid || null,
       pourRepair: repaired ? {
@@ -2264,9 +2336,20 @@ if (!chosen) {
     hint = '；冲突清单见 drcBlockers（对象类型 / 实测间距 / 规则要求 / 坐标）';
   }
   const sizes = out.layoutAttempts.map(a => (a.sizeMm ? a.sizeMm.join('×') : '?')).join(' / ');
+  // 摘要只报"每档跑到什么程度、剩几条错"，不再塞整段 JSON。
+  // 原写法 `JSON.stringify(out.widthAttempts).slice(0, 240)` 实测把 JSON 截在半句
+  // （断在 viaFix.items 的 padId 中间），读的人既拼不出含义、也看不到真正的冲突对象。
+  // 定位线索本来就在 drcBlockers 里，让它完整落盘比在 error 里塞一半更有用。
+  const attemptBrief = (rounds.length ? (rounds[rounds.length - 1].attempts || []) : [])
+    .map(a => a.profile + ' ' + (a.routed || '?') + '条'
+      + (a.errCount != null ? ('/剩错' + a.errCount) : '')
+      + (a.viaFix && a.viaFix.assigned ? ('/改孔网' + a.viaFix.assigned) : ''))
+    .join('、');
   out.error = '重试 ' + rounds.length + ' 轮布局（板框 ' + sizes + ' mm）× 线宽阶梯仍未通过 DRC'
     + (out.budgetExceeded ? '（已到时间预算上限，停止重试）' : '')
-    + '：' + JSON.stringify(out.widthAttempts).slice(0, 240) + hint;
+    + '：最后一轮各档 → ' + (attemptBrief || '无档位记录')
+    + '；冲突共 ' + blockers.length + ' 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）'
+    + hint;
   return out;
 }
 
