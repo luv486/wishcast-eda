@@ -165,6 +165,24 @@ LED_LCSC = {
     "0603": ("C2286", "KT-0603R 红色 0603 Basic"),
 }
 
+# 模块类（OLED / 模组）在库里有真实件，但**必须精确命中，不许模糊兜底**。
+# 2026-12-11 器件库实测（lib_Device.getByLcscIds + lib_Symbol.getGeometry）：
+#   MC096GW / C9900209498 : 4 脚，1=GND 2=VCC 3=SCL 4=SDA，fp=OLED-TH
+#   HS96L03W2C03 / C5248080: 4 脚，引脚定义相同，但 Footprint 写作 "-"，取不到封装
+# 选 MC096GW：引脚名正好对上 _net_rules 里 DS1 的四条 I2C 规则，封装也能读。
+MODULE_LCSC: list[tuple[str, str, str]] = [
+    ("OLED", "C9900209498", "MC096GW 0.96 寸 OLED I2C，4P GND/VCC/SCL/SDA，直插"),
+]
+
+
+def _match_module(part: str, value: str) -> tuple[str, str] | None:
+    hay = f"{part} {value}".upper()
+    for token, lcsc, note in MODULE_LCSC:
+        if token.upper() in hay:
+            return lcsc, note
+    return None
+
+
 
 def _match_part(part: str, value: str) -> tuple[str, str] | None:
     """按器件名/型号关键字命中已核验编号。"""
@@ -227,7 +245,22 @@ def resolve(item: dict[str, Any]) -> dict[str, Any]:
         out["min_v"] = need
         return out
 
-    if "led" in kind or "LED" in part.upper():
+    # 模块类：库里是真实件，但封装字段不可靠（MODULE 这种通用描述不做封装过滤），
+    # 后端一旦回落到关键词搜索就会抓到任意一条 —— 实测把 0.96 寸 OLED 抓成了一颗 SIP-2P 的 LED。
+    # 所以这里要么精确命中，要么明确标记 no_fuzzy，由后端拒绝兜底并报清楚缺什么。
+    if "module" in kind:
+        hit = _match_module(part, value)
+        if hit:
+            out["lcsc"], out["lcsc_note"] = hit
+            out["lcsc_via"] = "module"
+        else:
+            out["lcsc_via"] = "module-miss"
+            out["lcsc_note"] = (f"模块 {part or value} 无预置立创编号；"
+                                "模块类禁止模糊兜底，请人工指定编号或改用排针")
+            out["no_fuzzy"] = True
+        return out
+
+    if "led" in kind or ("LED" in part.upper() and "OLED" not in part.upper()):
         hit = LED_LCSC.get(pkg_n)
         if hit:
             out["lcsc"], out["lcsc_note"] = hit
@@ -319,6 +352,10 @@ def verify() -> dict[str, Any]:
         expect.append({"lcsc": lcsc, "pn": token, "kind": "name", "expect": lcsc})
     for pkg, (lcsc, note) in LED_LCSC.items():
         expect.append({"lcsc": lcsc, "pn": f"LED {pkg}", "kind": "name", "expect": lcsc})
+    # 模块类必须一起复验：这张表是 2026-12-11 新加的，漏在这里就等于"新编号没人核对"，
+    # 而 verify 会照常报"全部通过"——检查没覆盖比检查失败更危险。
+    for token, lcsc, note in MODULE_LCSC:
+        expect.append({"lcsc": lcsc, "pn": f"module:{token}", "kind": "name", "expect": lcsc})
 
     code = "const CFG_ITEMS = " + json.dumps(expect, ensure_ascii=False) + ";\n" + _VERIFY_JS
     sid = be.open_session(headless=True)

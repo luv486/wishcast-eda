@@ -425,14 +425,19 @@ try {
     const want = expectPkg(pkg);
     const nameOf = (x) => String(x.name || '').toUpperCase();
     const fpHas = (x) => fpOk(devProps(x), want);
-    if (want) {
+    // 只有真的给了封装约束，"封装匹配"才成立。MODULE/THT/SMD 是通用描述，
+    // expectPkg 返回 []，而 fpOk 对空约束恒真；旧写法第三档 `if (fpHas(x)) return`
+    // 于是在无约束时直接拿搜索结果第一条，还标 pkgOk:true —— 实测把 0.96 寸 OLED
+    // 配成一颗 SIP-2P 的 LED，且这个假阳性一路传到了 placed 记录里，全程不报错。
+    const hasPkg = want.length > 0;
+    if (hasPkg) {
       for (const x of arr) { if (nameOf(x) === k && fpHas(x)) return { dev: x, pkgOk: true }; }
       for (const x of arr) { if (nameOf(x).indexOf(k) === 0 && fpHas(x)) return { dev: x, pkgOk: true }; }
       for (const x of arr) { if (fpHas(x)) return { dev: x, pkgOk: true }; }
     }
-    for (const x of arr) { if (nameOf(x) === k) return { dev: x, pkgOk: !want }; }
-    for (const x of arr) { if (nameOf(x).indexOf(k) === 0) return { dev: x, pkgOk: !want }; }
-    return { dev: arr[0], pkgOk: !want };
+    for (const x of arr) { if (nameOf(x) === k) return { dev: x, pkgOk: hasPkg }; }
+    for (const x of arr) { if (nameOf(x).indexOf(k) === 0) return { dev: x, pkgOk: hasPkg }; }
+    return { dev: arr[0], pkgOk: false };
   };
 
   out.stage = 'placeComponents';
@@ -498,6 +503,12 @@ try {
       }
     }
     // 4) 名称模糊兜底
+    // 模块类直接拒绝：这里的兜底只有"名字像"，没有可靠的封装/值约束（见 pickBest 注释）。
+    // 与其配成一颗不相关的件并一路走到投板，不如在放置前就停住、说清缺什么。
+    if (d.noFuzzy) {
+      out.noFuzzyRefused = (out.noFuzzyRefused || []).concat([d.ref]);
+      return { dev: null, route: 'no-fuzzy-refused', props: null };
+    }
     for (const kw of [d.key, d.part].filter(Boolean)) {
       const arr = await searchRetry(kw, 20, 3);
       if (arr.length) {
@@ -523,7 +534,9 @@ try {
     const res = await resolveDevice(d);
     if (!res.dev) {
       placed.push({ ref: d.ref, key: d.key, ok: false,
-        err: '库里没有匹配器件（编号/料号/值+封装均未命中）' });
+        err: res.route === 'no-fuzzy-refused'
+          ? '模块类无预置立创编号，已拒绝模糊兜底（请指定编号或改用排针）'
+          : '库里没有匹配器件（编号/料号/值+封装均未命中）' });
       continue;
     }
     const symUuid = (res.props && res.props.symbol) || null;
@@ -1553,6 +1566,14 @@ class LcedaBackend:
             elif "SHT30" in part:
                 rules += [(ref, "SDA", SDA), (ref, "SCL", SCL),
                           (ref, "VDD", VCC3), (ref, "VSS", GND)]
+            elif "OLED" in part:
+                # 0.96 寸 I2C OLED 模块：1=GND 2=VCC 3=SCL 4=SDA（2026-12-11 库实测）。
+                # 这条规则此前**完全缺失**，后果不是"少接几根线"：OLED 的 4 个脚在原理图侧
+                # 一个网都没接，而 pin_check 只统计"有规则的脚"，于是 50/50 全绿、DRC 0、
+                # 覆铜 2/2，一块声称"带 OLED 显示"的板子实际什么都没接上。
+                # 现在只有一个能发现它的地方：PCB 侧的 _unwired_refs，而它只印一句警告。
+                rules += [(ref, "GND", GND), (ref, "VCC", VCC3),
+                          (ref, "SCL", SCL), (ref, "SDA", SDA)]
             elif ref.startswith("C_MCU"):
                 # 主控去耦电容：一端 3V3、一端地。
                 # 这两条规则此前一直缺失（2026-12-10 探针实测），后果不是"少接两根线"：
@@ -1714,7 +1735,8 @@ class LcedaBackend:
         devices = [
             {"ref": b["ref"], "key": self._search_key(b), "pkg": b.get("package"),
              "lcsc": b.get("lcsc"), "pin": b.get("lcsc_pn"),
-             "value": b.get("value"), "minV": b.get("min_v")}
+             "value": b.get("value"), "minV": b.get("min_v"),
+             "noFuzzy": bool(b.get("no_fuzzy"))}
             for b in bom if str(b.get("ref") or "") in set(sub.get("changed_refs") or [])
         ]
         cfg = {
@@ -1845,6 +1867,9 @@ class LcedaBackend:
                 "pin": b.get("lcsc_pn"),
                 "value": b.get("value"),
                 "minV": b.get("min_v"),
+                # 模块类（OLED/模组）不许走关键词兜底：MODULE 是通用封装描述，
+                # 后端会跳过封装过滤并拿搜索结果第一条（实测把 OLED 抓成 SIP-2P 的 LED）。
+                "noFuzzy": bool(b.get("no_fuzzy")),
                 # 原理图功能分组（摆位观感）：0 输入接口 / 1 主芯片周边 / 2 去耦 / 3 输出
                 "grp": self._dev_group(b),
                 # 输入接口旋转 180°：这类符号（Type-C 等）引脚全部朝左，而电路在右侧，
