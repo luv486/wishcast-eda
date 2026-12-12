@@ -334,6 +334,11 @@ def main(argv: list[str] | None = None) -> int:
             # 后者是"检查器没跑起来"（blocked）。只存 drc，两者在文件里长得一模一样。
             rec["pcb_drc_verified"] = pcb.get("drcVerified")
             rec["pcb_drc_blocked"] = pcb.get("drcBlocked")
+            # 固有项：同网铜相触、盘中孔到自身焊盘的 0mil。它们不阻断，
+            # 但也绝不能只活在内存里——不落盘就等于"悄悄豁免"。
+            rec["pcb_drc_inherent"] = pcb.get("drcInherent")
+            rec["pcb_drc_inherent_why"] = pcb.get("drcInherentWhy")
+            rec["pcb_via_snapshot"] = pcb.get("viaSnapshot")
             rec["pcb_manufacturing_dir"] = pcb.get("manufacturing_dir")
             # 线宽分级：分类结果 + 布线后回读的真实线宽（传参不等于生效，回读才算证据）
             rec["pcb_width_classes"] = pcb.get("widthClasses")
@@ -660,7 +665,12 @@ def main(argv: list[str] | None = None) -> int:
                     if pcb.get("verdict") == "SIMULATED":
                         print(f"PCB 阶段：模拟（mock 不做真实布局/布线）")
                     elif pcb.get("verdict") in ("PASS", "PASS_WITH_WARNING"):
-                        drc_ok = isinstance(drc_p, list) and all(not g.get("count") for g in drc_p)
+                        # 判定看 blockers（真阻断），不看 count：同网铜相触与
+                        # 盘中孔到自身焊盘的 0mil 是连接/设计如此，不是间距违规。
+                        drc_ok = isinstance(drc_p, list) and all(
+                            not (g.get("blockers") if isinstance(g.get("blockers"), (int, float))
+                                 else g.get("count"))
+                            for g in drc_p)
                         mfg_ok = sum(1 for k in ("gerber", "bom", "pnp") if (mfg.get(k) or {}).get("saved"))
                         lay_note = f"{pcb.get('copperLayers', 2)} 层" if pcb.get("copperLayers", 2) != 2 else "2 层"
                         rb = " · 覆铜已回滚（DRC 不清零，降级无覆铜）" if (pour.get("rolled_back")) else ""
@@ -681,6 +691,14 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        # 固有项不是「错」，但必须印出来。不印就等于悄悄豁免：
+                        # 交付板上那两条 0mil 一直都在，只是不该被判成阻断。
+                        _inh = pcb.get("drcInherent")
+                        if _inh:
+                            _why = pcb.get("drcInherentWhy") or {}
+                            _txt = "、".join(f"{k}×{v}" for k, v in _why.items())
+                            print(f"  · DRC 固有项 {_inh} 条（不阻断）：{_txt}"
+                                  " —— 逐条机械复核：两侧网络相同且带钻孔特征")
                         # 板框：尺寸 + 本体/槽到板边距离。G32 要求「板框不得压槽」，
                         # 这条只有在通过时也印出来，才能与 DRC 0 问题互为印证——
                         # 否则「板框压槽」和「板框没问题」在屏幕上长得一样。
@@ -769,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
                             if len(att) > 1:
                                 print(f"  · 线宽阶梯：共试 {len(att)} 档 —— "
                                       + " → ".join(f"{a.get('profile')}"
-                                                   f"{'✓' if isinstance(a.get('drc'), list) and all(not g.get('count') for g in a['drc']) else '✗'}"
+                                                   f"{'✓' if isinstance(a.get('drc'), list) and all(not (g.get('blockers') if isinstance(g.get('blockers'), (int, float)) else g.get('count')) for g in a['drc']) else '✗'}"
                                                    for a in att))
                         print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")
                     else:

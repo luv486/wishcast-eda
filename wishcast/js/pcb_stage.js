@@ -918,6 +918,13 @@ const flattenDrc = (node, acc, depth) => {
       id2: ed.obj2 || null,
       minDistance: p.minDistance || null,       // 实测间距
       shouldBe: p.shouldBe || null,             // 规则要求
+      // 同一个封装内部的间距检查。盘中孔到「自己所在的那个焊盘」恒为 0mil，
+      // DRC 会把它当间距错报出来，而这是设计如此（实测量产板同样如此）。
+      // 只有 true 时才可能进「固有项」判定，见 classifyDrcInherent。
+      inSame: ed.isInSameComponent === true,
+      // ⚠ 单位不是 mil：实测 via 在 (1906.69, -883.10) mil，这里给 (193.07, -87.11)，
+      // 比值 9.875 ≈ ×10 反推（easyeda-agent 记作 A5）。存着但**没人用**，
+      // 谁要拿它定位必须先 ×10，别当 mil 直接用。
       pos: node.pos || (node.explanation && node.explanation.errData
         && node.explanation.errData.position) || null,
     });
@@ -943,28 +950,110 @@ const drcBlocked = (reason) => ({ __blocked: String(reason || 'unknown').slice(0
 // dirty 的含义是「验过了、有错」，那才该去改板。
 const isBlocked = (d) => d === null
   || !!(d && typeof d === 'object' && !Array.isArray(d) && d.__blocked);
-const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
+// 判定一律看 blockers（真阻断），不看 count（含同网相触/盘中孔自身间距）。
+// blockers 缺失时退回 count：宁可严，不可假通过。
+const gBlockers = (g) => (g && typeof g.blockers === 'number' ? g.blockers : (g ? (g.count || 0) : 0));
+const isClean = (d) => Array.isArray(d) && d.every(g => !gBlockers(g));
 const drcState = (d) => (isBlocked(d) ? 'blocked' : (isClean(d) ? 'clean' : 'dirty'));
 // 三态各自的「错数」：blocked 必须是 null 而不是 0。null 一路传到 nums 会落到 999，
 // 这才是它该待的位置——没验过的档位不该参与最优评选。
-const drcErrCount = (d) => (Array.isArray(d) ? d.reduce((a, g) => a + (g.count || 0), 0) : null);
+const drcErrCount = (d) => (Array.isArray(d) ? d.reduce((a, g) => a + gBlockers(g), 0) : null);
+// 固有项单独计数（不参与判定，但必须出现在结论里，否则就是「悄悄豁免」）
+const drcInherentCount = (d) => (Array.isArray(d)
+  ? d.reduce((a, g) => a + (typeof g.inherent === 'number' ? g.inherent : 0), 0) : null);
 const drcBlockedReason = (d) => (isBlocked(d) ? d.__blocked : null);
 // 档位择优的兜底分：没验过的（null/undefined）一律 999，不参与评选。
 // 抽成函数而不是内联三元式，是为了让单测能直接点验它 —— 这行错了，
 // 会导致「一枚根本没验过的档位」被当成最好成绩交差。
 const errRank = (a) => (typeof a.drcErrors === 'number' ? a.drcErrors : 999);
+// ---- 4.6b) 把「同网相触」与「盘中孔自身间距」从阻断项里分出来 ----
+// 来由（2026-12-12 三个探针一步步顶出来的，顺序别乱）：
+//   1725 → U1 EPAD 上那 4 个孔的 getAll 读得到、net=GND、dia24/hole12，
+//          所以此前「封装内图元读不到」的解释**不成立**；
+//   1730 → 它们与 U1(SOIC-8 …-EP2.0) 同心、落在 EPAD 内、全板仅此 4 个 24/12
+//          ⇒ 是散热焊盘上的 2×2 盘中孔，本来就必须有；
+//   1750 → 保留它们时 DRC 报 `SMD Pad to Via 0mil`，报文里 `isInSameComponent:true`
+//          —— 盘中孔到它自己所在焊盘的距离恒为 0，这是**设计如此**；
+//          而把所有孔删光后 DRC 立刻 50 条 Connection Error，这才是「删孔毁工程」的机制。
+//
+// 结论：这两类 0mil 不是缺陷，但也**不能直接丢了**。判据必须机械可复核：
+//   ① 两侧网络都读得到，且**相等** —— 同网铜相触是「连上了」，不是间距违规；
+//   ② 相触的一方必须带钻孔特征（Via / Hole）—— 只放过孔类接触，
+//      Track↔Track 同网重叠仍然算阻断（引擎不该这么画）。
+// 读不到网络（任一侧为 null）一律**不算固有项**，宁可多跑一档也不假通过。
+// 每个固有项都带 reason 落盘，验收时能看到「到底豁免了几条、为什么」。
+const NETLESS_TYPES = /via|hole/i;
+// 纯判据（不给侧信道留口子，单测直接点验）：
+//   ① 相触的一方必须带钻孔特征（Via / Hole）—— Track↔Track 同网重叠仍算阻断；
+//   ② 两侧网络都要读得到且相等 —— 任一为 null 一律不算固有项。
+const inherentKindOf = (e, n1, n2) => {
+  const hasDrill = NETLESS_TYPES.test(String(e.type1 || ''))
+    || NETLESS_TYPES.test(String(e.type2 || ''));
+  if (!hasDrill || !e.id1 || !e.id2) return null;
+  if (!n1 || !n2 || String(n1) !== String(n2)) return null;
+  return e.inSame ? 'via-in-pad 自身间距（同封装）' : '同网铜相触（连接）';
+};
+const netCache = {};
+const netOfPrimitive = async (id, typeHint) => {
+  if (!id) return null;
+  if (Object.prototype.hasOwnProperty.call(netCache, id)) return netCache[id];
+  const t = String(typeHint || '');
+  const tryOne = async (fn) => {
+    try { const o = await fn(); return o ? String((o.getState_Net && o.getState_Net()) || '').trim() : ''; }
+    catch (e) { return ''; }
+  };
+  let net = '';
+  if (/via|hole/i.test(t)) net = await tryOne(() => eda.pcb_PrimitiveVia.get(id));
+  else if (/pad/i.test(t)) net = await tryOne(() => eda.pcb_PrimitivePad.get(id));
+  else if (/track|line/i.test(t)) net = await tryOne(() => eda.pcb_PrimitiveLine.get(id));
+  // 类型名与图元对不上时补试一次（DRC 的 typeName 与类名并不总是一致）
+  if (!net) { net = await tryOne(() => eda.pcb_PrimitiveVia.get(id)); }
+  if (!net) { net = await tryOne(() => eda.pcb_PrimitivePad.get(id)); }
+  if (!net) { net = await tryOne(() => eda.pcb_PrimitiveLine.get(id)); }
+  netCache[id] = net || null;
+  return netCache[id];
+};
+const classifyDrcInherent = async (errs) => {
+  const out2 = { checked: 0, inherent: 0, why: {} };
+  for (const e of errs) {
+    e.inherent = null;
+    const hasDrill = NETLESS_TYPES.test(String(e.type1 || '')) || NETLESS_TYPES.test(String(e.type2 || ''));
+    if (!hasDrill || !e.id1 || !e.id2) continue;
+    out2.checked++;
+    const [n1, n2] = [await netOfPrimitive(e.id1, e.type1), await netOfPrimitive(e.id2, e.type2)];
+    const kind = inherentKindOf(e, n1, n2);
+    if (!kind) continue;
+    e.inherent = kind;
+    e.dugNet = n1;
+    out2.inherent++;
+    out2.why[kind] = (out2.why[kind] || 0) + 1;
+  }
+  return out2;
+};
 const drcOnce = async () => {
   try {
     const r = peelVal(await eda.pcb_Drc.check(false, false, true));
     if (!Array.isArray(r)) {
       return drcBlocked('检查返回非数组（' + (r === null ? 'null' : typeof r) + '）');
     }
-    return r.map(g => {
+    const groups = [];
+    for (const g of r) {
       const errs = flattenDrc(g, [], 0);
       // 有 list 却解析不出叶子 = 结构变了；按 1 个错计，宁可多跑一档也不能假通过
       const count = errs.length || ((g.list && g.list.length) ? 1 : 0);
-      return { name: g.name, count, errors: errs.slice(0, 12) };
-    });
+      const cls = await classifyDrcInherent(errs);
+      // errors 只留前 12 条，所以「固有项」可能没全被看到。阻断数按 count 减，
+      // 不能直接数 errors 里非固有项——否则截断会把真错算漏。
+      const inherentSeen = errs.filter(e => e.inherent).length;
+      groups.push({
+        name: g.name, count,
+        blockers: Math.max(0, count - inherentSeen),
+        inherent: inherentSeen,
+        inherentWhy: cls.why,
+        errors: errs.slice(0, 12),
+      });
+    }
+    return groups;
   } catch (e) { return drcBlocked('检查抛错：' + errStr(e)); }
 };
 
@@ -1348,17 +1437,57 @@ const preRouteEscapes = async (pf) => {
 };
 
 // 清空铜（走线 + 过孔），保留焊盘与丝印：预布段与引擎重布都以「干净板」为起点
+// ---- 4.5) 清铜：只清「引擎自己画的」，封装自带的孔必须留下 ----
+// 2026-12-12 实测（tools/pcb_probe/2026-12-12_1750_*）：
+//   原实现把这个板上**全部**过孔一起删，其中 4 个是 U1 EPAD 上的盘中孔（24/12）。
+//   删完 DRC 立刻从「撞孔」变成 **50 条 Connection Error** —— 这就是 2026-12-10 那次
+//   「删一个孔，DRC 1→7 条，工程报废」的同型事故，只不过这次是批量、每跑一档删一次。
+//   更糟的是它**不报错**：getAll 读回 0 个，看起来"清干净了"，而交付板从此没有散热孔。
+// 判据不猜孔径：引擎孔固定是 ENGINE_RULES.via 的 d/h，凡与之不符的一律视为封装自带。
+// 另外在会话开始时留一份快照兜底：即便某个封装恰好声明了同尺寸孔也不会被误删。
+let PRESERVED_VIA_IDS = null;    // 会话开始时的既有孔（都是封装自带的）
+const ENGINE_VIA_TOL = 0.35;     // mil：引擎报回 23.6、规则写 23.62，差 0.02 是浮点尾巴
+const isEngineVia = (v) => {
+  const d = Number(v && v.dia), h = Number(v && v.hole);
+  if (!Number.isFinite(d)) return false;
+  const dOk = Math.abs(d - ENGINE_RULES.via.d) <= ENGINE_VIA_TOL;
+  const hOk = !Number.isFinite(h) || Math.abs(h - ENGINE_RULES.via.h) <= ENGINE_VIA_TOL;
+  return dOk && hOk;
+};
+const snapshotExistingVias = async () => {
+  try {
+    const vs = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    PRESERVED_VIA_IDS = {};
+    for (const v of vs) {
+      const id = (typeof v.toAsync === 'function' ? v.toAsync() : v).getState_PrimitiveId();
+      if (id) PRESERVED_VIA_IDS[String(id)] = 1;
+    }
+    out.viaSnapshot = Object.keys(PRESERVED_VIA_IDS).length;
+  } catch (e) { out.viaSnapshotErr = errStr(e); PRESERVED_VIA_IDS = null; }
+};
 const clearCopper = async () => {
-  const r = { lines: 0, vias: 0 };
+  const r = { lines: 0, vias: 0, keptVias: 0 };
   try {
     const ids = (peelVal(await eda.pcb_PrimitiveLine.getAll()) || [])
       .map(l => l.getState_PrimitiveId()).filter(Boolean);
     if (ids.length) { peelVal(await eda.pcb_PrimitiveLine.delete(ids)); r.lines = ids.length; }
   } catch (e) { r.lineErr = errStr(e); }
   try {
-    const ids = (peelVal(await eda.pcb_PrimitiveVia.getAll()) || [])
-      .map(v => v.getState_PrimitiveId()).filter(Boolean);
+    const all = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    const ids = [], kept = [];
+    for (const v of all) {
+      const a = (typeof v.toAsync === 'function') ? v.toAsync() : v;
+      const id = a.getState_PrimitiveId();
+      if (!id) continue;
+      const dia = Number(a.getState_Diameter());
+      const hole = Number(a.getState_HoleDiameter());
+      const inSnap = !!(PRESERVED_VIA_IDS && PRESERVED_VIA_IDS[String(id)]);
+      if (inSnap || !isEngineVia({ dia, hole })) { kept.push({ id, dia, hole }); continue; }
+      ids.push(id);
+    }
     if (ids.length) { peelVal(await eda.pcb_PrimitiveVia.delete(ids)); r.vias = ids.length; }
+    r.keptVias = kept.length;
+    if (kept.length) r.kept = kept.slice(0, 8);
   } catch (e) { r.viaErr = errStr(e); }
   return r;
 };
@@ -2257,6 +2386,9 @@ let decouplingOn = true;   // 去耦重定位开关：发现它导致布不通�
 // 再地平面完整度，最后板面积。缺一面铜排在任何面积优势之前——
 // 2026-12-09 实测同一份 BOM 两面齐全只有 4/5，一面的板照样 PASS，
 // 因为没铜就不会有铜的间距冲突，DRC 兜不住。
+// 布线前先记下「板上本来就有的孔」：封装自带的（如 U1 EPAD 上那 4 个散热盘中孔）
+// 在任何一轮清铜里都必须保留。快照只能在这里取——一旦开始布线，引擎孔就混进来了。
+await snapshotExistingVias();
 const pourMissingOf = (c) => {
   const got = new Set((((c || {}).pour || {}).pouredLayers || [])
     .filter(v => v !== null && v !== undefined).map(Number)).size;
@@ -2424,6 +2556,12 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       routed: r.routing.done + '/' + r.routing.total,
       errCount: errCount,           // 这一档收尾时的 DRC 叶子数：摘要里要报它，不是只报 routed
       cleared, escape: { made: esc.made, skipped: esc.skipped },
+      drcInherent: (Array.isArray(d) ? d.reduce((a, g) => a + (g.inherent || 0), 0) : null),
+      drcInherentWhy: (Array.isArray(d) ? (function () {
+        const m = {};
+        for (const g of d) for (const k of Object.keys(g.inherentWhy || {})) m[k] = (m[k] || 0) + g.inherentWhy[k];
+        return Object.keys(m).length ? m : null;
+      })() : null),
       viaFix: viaFix || null,       // 按 DRC 图元 id 修「无网络过孔压焊盘」的结果
       stackFix: stackFix || null,   // 叠孔（Hole to Hole 0mil）删重复孔的结果
       // 「只剩叠孔→重布」补了几次、成没成：这条补救路径也必须留下证据，
@@ -2680,6 +2818,16 @@ out.drc = chosen.drc;
 // 也就是 DRC 检查器确实跑过并给出了结果。这个标记用来把「验过」和「没验过」分开。
 out.drcVerified = true;
 out.drcBlocked = null;
+// 固有项必须跟着结论一起走：这不是「错」，但也绝不能被悄悄抹掉。
+// 交付板上能看到的 0mil 只有两类——盘中孔到自己的焊盘、同网铜相触，
+// 两者都在这里明码列出，验收时可以逐条复核。
+out.drcInherent = drcInherentCount(chosen.drc);
+out.drcInherentWhy = (function () {
+  const m = {};
+  for (const g of chosen.drc) for (const k of Object.keys(g.inherentWhy || {})) m[k] = (m[k] || 0) + g.inherentWhy[k];
+  return Object.keys(m).length ? m : null;
+})();
+out.clearedFirst = null;
 // 去耦数据必须**绑定到交付的那一轮**。实测（out/decouple_v3）：第 1 轮挪了 2 颗但布线失败，
 // 第 2 轮停用重定位后布通并交付——若直接报 out.decoupling 最后一项，
 // 等于告诉用户"已挪到 IC 旁"，而交付的板上其实没挪。这类"报数不是交付物"的坑
