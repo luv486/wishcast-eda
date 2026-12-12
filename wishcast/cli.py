@@ -48,6 +48,35 @@ def _write_plan_md(spec, plan, path: Path):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# 降级原因的人话。判据由 backends._apply_quality_gate 产出，这里只负责说清楚。
+# 未知 reason 一律原样印出来，绝不吞 —— 吞掉就等于「降级了但不说为什么」，
+# 比不降级更难查。
+_QUALITY_REASON_TEXT = {
+    "profile_downgraded": "线宽档退到 {profile}（首选档是 std-grid）",
+    "off_grid_width": "{offGridPct}% 的走线长度不在标准线宽网格上",
+    "pour_incomplete": "GND 覆铜缺面",
+    "pour_rolled_back": "覆铜已回滚",
+    "unwired_refs": "有器件焊盘没连网络",
+}
+
+
+def _quality_reason_text(q: dict | None) -> str:
+    """把 quality.reasons 拼成一句人话；detail 缺字段时退回原 reason。"""
+    q = q or {}
+    det = q.get("detail") or {}
+    parts: list[str] = []
+    for r in q.get("reasons") or []:
+        tpl = _QUALITY_REASON_TEXT.get(r)
+        if tpl is None:
+            parts.append(str(r))
+            continue
+        try:
+            parts.append(tpl.format(**det))
+        except (KeyError, IndexError):
+            parts.append(str(r))
+    return "；".join(parts)
+
+
 def _parse_fault(text: str | None) -> dict | None:
     """把 `U1.1=VOUT` 解析成 {ref, pinNumber, net}。自测用，解析失败就当没传。"""
     if not text or "=" not in text or "." not in text:
@@ -691,6 +720,11 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        # 「通过（降级）」只说了一半：为什么降级必须当场说清楚。
+                        # 让人自己去翻 JSON 找 reasons，等于降级没发生。
+                        if _deg:
+                            _rt = _quality_reason_text(_q)
+                            print(f"  · 质量降级：{_rt or '已标降级但没给出原因（异常：reasons 为空）'}")
                         # 固有项不是「错」，但必须印出来。不印就等于悄悄豁免：
                         # 交付板上那两条 0mil 一直都在，只是不该被判成阻断。
                         _inh = pcb.get("drcInherent")

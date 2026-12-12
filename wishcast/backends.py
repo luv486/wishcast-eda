@@ -2173,6 +2173,9 @@ class LcedaBackend:
                        f"{'，已退回「能布通优先」的布局' if sl.get('fallbackUsed') else ''}"
                        f"；最小可行尺寸约 {act}mm")
             res["note"] = ((res.get("note") or "") + "；" + msg).strip("；")
+        # 质量门最后跑：此时 verdict / 覆铜降级 / 尺寸都已定稿，读到的是最终态。
+        # 放在前面会被覆铜那段的 PASS→PASS_WITH_WARNING 覆盖掉判断条件。
+        _apply_quality_gate(res)
         return res
 
     @staticmethod
@@ -2186,6 +2189,73 @@ class LcedaBackend:
                         b.get("lcsc") or "", b["qty"], f"{b['unit_price']:.2f}",
                         b.get("reason", "")])
         return buf.getvalue()
+
+
+# ---------------------------------------------------------------- 质量门
+# DRC 清零只证明「没撞上」，不证明「画得规矩」。2026-12-12 的 DS1 五跑里，
+# 四跑 std-grid 档、100% 落在标准线宽上；另一跑退到 completion 兜底档，
+# 37.4% 的线宽是引擎默认的 9.54/8.82mil（不在 5/6/8/10/12/15/20/25/30 里），
+# 耗时 392.9s 是别人的 3.4 倍。两块板在报表上都是 PASS，报价和返修率不是一回事。
+#
+# 所以补一道「质量门」：**只改标签，不改结论**。
+#   - verdict 不动。能下单、能通电就是能，判 FAILED 是撒谎，也会把历史账本口径
+#     拦腰打断（G26 的分母会一夜之间变掉）
+#   - quality.grade 记 DEGRADED，reasons 逐条可回溯到落盘字段，不写「质量一般」
+#     这种无法核对的话
+#   - 判据只用已经落盘的证据，读不到就不判（不臆造合格，也不臆造不合格）
+# 阈值 10%：5% 会把个别斜线的小数点误差算成降级，20% 又会让「三分之一不在标准档」
+# 溜过去 —— 拿真实数据（v14 = 37.4%）拉开一个数量级，才不会被噪声推着改。
+_OFF_GRID_MAX_PCT = 10.0
+_PREFERRED_PROFILE = "std-grid"
+
+
+def _apply_quality_gate(res: dict[str, Any]) -> dict[str, Any]:
+    """把「过了但降了档」如实标出来。原地改 res，返回同一个对象。
+
+    只在已经判定为通过时生效：FAILED 板子的 quality 没有意义，
+    给它记 DEGRADED 只会让人以为「差一点就成」。
+    """
+    if res.get("verdict") not in ("PASS", "PASS_WITH_WARNING"):
+        return res
+    why: list[str] = []
+    det: dict[str, Any] = {}
+
+    prof = (res.get("widthClasses") or {}).get("profile")
+    if prof:
+        det["profile"] = prof
+        # 首选档是 std-grid（我们自己的标准线宽网格）。退到 relaxed / engine-default /
+        # completion 都意味着「我们定的规矩没落地，靠引擎默认值凑出来的」。
+        if prof != _PREFERRED_PROFILE:
+            why.append("profile_downgraded")
+
+    rows = (res.get("widthGrid") or {}).get("rows") or []
+    if rows:
+        on = sum(float(r.get("pct") or 0) for r in rows if r.get("onGrid"))
+        off = sum(float(r.get("pct") or 0) for r in rows if not r.get("onGrid"))
+        det["onGridPct"] = round(on, 1)
+        if off > _OFF_GRID_MAX_PCT:
+            why.append("off_grid_width")
+            det["offGridPct"] = round(off, 1)
+
+    atts = res.get("widthAttempts") or []
+    if atts:
+        # 走几档只是「过程」：首档 2 条错、同档重布后过了，不该算降级。
+        # 但过程要留痕 —— 否则「一档过」和「五档过」在文件里长得一样。
+        det["widthAttempts"] = len(atts)
+        if len(atts) > 1:
+            det["widthProfiles"] = [a.get("profile") for a in atts if isinstance(a, dict)]
+
+    if why:
+        q = dict(res.get("quality") or {})
+        q["grade"] = "DEGRADED"
+        q["reasons"] = list(dict.fromkeys(list(q.get("reasons") or []) + why))
+        q["detail"] = {**(q.get("detail") or {}), **det}
+        res["quality"] = q
+    elif det and not (res.get("quality") or {}).get("grade"):
+        # 判过且合格也要写一笔：否则「没判」和「判过、合格」在 JSON 里都是 null，
+        # 隔天回看分不清这块板是验过还是没有。
+        res["quality"] = {"grade": "OK", "reasons": [], "detail": det}
+    return res
 
 
 if __name__ == "__main__":  # 手工探测入口
