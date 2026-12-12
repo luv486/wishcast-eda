@@ -1,0 +1,170 @@
+{
+  "wish": "12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器",
+  "runs": 5,
+  "passed": 5,
+  "passRate": "5/5",
+  "heatSinkKept": "5/5",
+  "totalSec": 852.3,
+  "detail": [
+    {
+      "run": "v13",
+      "rc": 0,
+      "sec": 112.4,
+      "log": "D:\\ai_work\\projects\\jlc-eda-agent\\tools\\pcb_probe\\2026-12-12_1810\\run_v13.log",
+      "verdict": "PASS",
+      "drcCount": 0,
+      "drcBlocked": null,
+      "drcVerified": true,
+      "inherent": 0,
+      "sizeMm": [
+        "33.13",
+        "33.22"
+      ],
+      "fingerprint": "p96--eoihqb",
+      "outlineOk": true,
+      "marginMil": 100,
+      "viaSnapshot": 4,
+      "heatKeptReported": 4,
+      "gridProfile": "std-grid",
+      "gridOnPct": 100.0,
+      "gridOffPct": 0,
+      "netCount": 11,
+      "vias": {
+        "total": 26,
+        "bySize": {
+          "23.62/11.81": 22,
+          "24/12": 4
+        },
+        "heatSink": 4
+      }
+    },
+    {
+      "run": "v14",
+      "rc": 0,
+      "sec": 392.9,
+      "log": "D:\\ai_work\\projects\\jlc-eda-agent\\tools\\pcb_probe\\2026-12-12_1810\\run_v14.log",
+      "verdict": "PASS",
+      "drcCount": 0,
+      "drcBlocked": null,
+      "drcVerified": true,
+      "inherent": 0,
+      "sizeMm": [
+        "33.92",
+        "32.63"
+      ],
+      "fingerprint": "p96--7hh0z4",
+      "outlineOk": true,
+      "marginMil": 100,
+      "viaSnapshot": 4,
+      "heatKeptReported": 4,
+      "gridProfile": "completion",
+      "gridOnPct": 62.6,
+      "gridOffPct": 37.4,
+      "netCount": 11,
+      "vias": {
+        "total": 19,
+        "bySize": {
+          "24.0199/12.01": 15,
+          "24/12": 4
+        },
+        "heatSink": 4
+      }
+    },
+    {
+      "run": "v15",
+      "rc": 0,
+      "sec": 116.4,
+      "log": "D:\\ai_work\\projects\\jlc-eda-agent\\tools\\pcb_probe\\2026-12-12_1810\\run_v15.log",
+      "verdict": "PASS",
+      "drcCount": 0,
+      "drcBlocked": null,
+      "drcVerified": true,
+      "inherent": 0,
+      "sizeMm": [
+        "36.10",
+        "32.63"
+      ],
+      "fingerprint": "p96--5cwb7e",
+      "outlineOk": true,
+      "marginMil": 100,
+      "viaSnapshot": 4,
+      "heatKeptReported": 4,
+      "gridProfile": "std-grid",
+      "gridOnPct": 100.0,
+      "gridOffPct": 0,
+      "netCount": 11,
+      "vias": {
+        "total": 34,
+        "bySize": {
+          "23.62/11.81": 30,
+          "24/12": 4
+        },
+        "heatSink": 4
+      }
+    },
+    {
+      "run": "v16",
+      "rc": 0,
+      "sec": 116.9,
+      "log": "D:\\ai_work\\projects\\jlc-eda-agent\\tools\\pcb_probe\\2026-12-12_1810\\run_v16.log",
+      "verdict": "PASS",
+      "drcCount": 0,
+      "drcBlocked": null,
+      "drcVerified": true,
+      "inherent": 0,
+      "sizeMm": [
+        "33.13",
+        "33.26"
+      ],
+      "fingerprint": "p96--n8fqqh",
+      "outlineOk": true,
+      "marginMil": 100,
+      "viaSnapshot": 4,
+      "heatKeptReported": 4,
+      "gridProfile": "std-grid",
+      "gridOnPct": 100.0,
+      "gridOffPct": 0,
+      "netCount": 11,
+      "vias": {
+        "total": 29,
+        "bySize": {
+          "23.62/11.81": 25,
+          "24/12": 4
+        },
+        "heatSink": 4
+      }
+    },
+    {
+      "run": "v17",
+      "rc": 0,
+      "sec": 113.6,
+      "log": "D:\\ai_work\\projects\\jlc-eda-agent\\tools\\pcb_probe\\2026-12-12_1810\\run_v17.log",
+      "verdict": "PASS",
+      "drcCount": 0,
+      "drcBlocked": null,
+      "drcVerified": true,
+      "inherent": 0,
+      "sizeMm": [
+        "33.13",
+        "36.03"
+      ],
+      "fingerprint": "p96--velm2v",
+      "outlineOk": true,
+      "marginMil": 100,
+      "viaSnapshot": 4,
+      "heatKeptReported": 4,
+      "gridProfile": "std-grid",
+      "gridOnPct": 100.1,
+      "gridOffPct": 0,
+      "netCount": 11,
+      "vias": {
+        "total": 21,
+        "bySize": {
+          "23.62/11.81": 17,
+          "24/12": 4
+        },
+        "heatSink": 4
+      }
+    }
+  ]
+}
