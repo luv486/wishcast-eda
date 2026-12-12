@@ -330,6 +330,10 @@ def main(argv: list[str] | None = None) -> int:
             rec["pcb_verdict"] = pcb.get("verdict")
             rec["pcb_routing"] = pcb.get("routing")
             rec["pcb_drc"] = pcb.get("drc")
+            # 「验过」和「没验过」必须分开落盘。drc 为 null 时，前者是"0 条错"（数组），
+            # 后者是"检查器没跑起来"（blocked）。只存 drc，两者在文件里长得一模一样。
+            rec["pcb_drc_verified"] = pcb.get("drcVerified")
+            rec["pcb_drc_blocked"] = pcb.get("drcBlocked")
             rec["pcb_manufacturing_dir"] = pcb.get("manufacturing_dir")
             # 线宽分级：分类结果 + 布线后回读的真实线宽（传参不等于生效，回读才算证据）
             rec["pcb_width_classes"] = pcb.get("widthClasses")
@@ -769,7 +773,15 @@ def main(argv: list[str] | None = None) -> int:
                                                    for a in att))
                         print(f"制造文件：{pcb.get('manufacturing_dir')}（gerber.zip / bom.xlsx / pnp.xlsx，嘉立创下单格式）")
                     else:
-                        print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")
+                        # 「未判定」不能印成「失败」：失败是板子验过、有毛病（去改板），
+                        # 未判定是检查器压根没跑起来（去修环境）。混成一个词，
+                        # 人就会拿一份空 blockers 当证据去查根本不存在的冲突。
+                        if pcb.get("verdict") == "UNVERIFIED" or pcb.get("drcBlocked"):
+                            print("PCB 阶段：未判定 —— DRC 检查器没跑起来，这块板未被检查")
+                            print(f"  ! 原因：{pcb.get('drcBlocked') or '未记录'}")
+                            print(f"  → {pcb.get('error') or '把编辑器窗口切到前台后单独重跑，切勿连续重试'}")
+                        else:
+                            print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")
                         print("  原理图已正常交付；PCB 可重跑（不回滚原理图）")
         if artifacts and artifacts.get("unwired_refs"):
             print(f"  ! 有 {len(artifacts['unwired_refs'])} 颗器件没有任何网络规则，"

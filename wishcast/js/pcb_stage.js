@@ -388,8 +388,15 @@ const outlinePushOf = (hits) => {
 
 const ensureOutlineClearOfSlots = async () => {
   const rep = { tries: 0, hits: [], push: [], rect: null };
+  let blockedReason = null;
   for (let i = 0; i < 3; i++) {
-    const hits = outlineSlotHits(await drcOnce());
+    const d = await drcOnce();
+    // 检查器没跑起来 → 这一关等于没验。必须如实标「未验证」，
+    // 不能因为 outlineSlotHits([]) 返回空就记成「0 次外扩 = 板框已合规」。
+    // 板框本身的几何是可靠的（boardBBox 已按本体留 100mil）；这里只是「以官方口径复核」，
+    // 复核不了就说复核不了，别把「无法确认」写成「确认无事」。
+    if (isBlocked(d)) { blockedReason = drcBlockedReason(d); break; }
+    const hits = outlineSlotHits(d);
     if (!hits.length) break;
     const push = outlinePushOf(hits);
     rep.hits.push(hits.slice(0, 4));
@@ -401,11 +408,16 @@ const ensureOutlineClearOfSlots = async () => {
     if (!r.ok) { rep.err = '重画板框失败'; break; }
     await sleep(400);
   }
+  rep.verified = !blockedReason;
+  if (blockedReason) rep.blocked = blockedReason;
   rep.rect = rect;
   return rep;
 };
 
 let bbox = null, rect = null, lastBodyClear = null;
+// DRC 检查器整体没跑起来的原因（环境性，跨档位/跨轮恒在）。
+// 一旦置上就停掉后续所有档位与轮次：继续跑它们只会重复撞同一堵墙。
+let envBlocked = null;
 
 // 布局指纹：证明"重试确实换了布局"，而不是同一布局跑三遍。
 // 只取整坐标排序拼接再哈希——不需要唯一，只要两次布局不同就能区分。
@@ -917,19 +929,44 @@ const flattenDrc = (node, acc, depth) => {
   }
   return acc;
 };
+// ---- DRC 三态：clean / dirty / blocked ----
+// 「blocked」= 检查器没跑起来，**不是板子有问题**。必须单独建模，否则会出两种假：
+//   ① 把它当 0 条错 → 「没检查」伪装成「检查通过」。v7 就吃到这个味道：pcb_drc 是
+//      null、blockers 却有 24 条，落盘的 drcErrors 是 0，看上去像「零错还不过」；
+//   ② 排序兜底失效 —— 下面 nums 用 999 兜底只在 typeof !== 'number' 时生效，
+//      一旦记成 0，反而成了全场最优，把一枚根本没验过的档位推到榜首。
+// 已知成因（官方约束，easyeda-agent 记作 A4）：窗口在后台/被遮挡时 pcb_Drc.check 的
+//   重画布计算永不完成 → 超时；且**循环重试会在 webview 堆积任务、越试越糟**。
+//   所以这里不重试，只如实标记，由上层决定是否整轮放弃并给出可行动的处置。
+const drcBlocked = (reason) => ({ __blocked: String(reason || 'unknown').slice(0, 240) });
+// null 也归 blocked：读不到东西就是没验过，不能算 dirty ——
+// dirty 的含义是「验过了、有错」，那才该去改板。
+const isBlocked = (d) => d === null
+  || !!(d && typeof d === 'object' && !Array.isArray(d) && d.__blocked);
+const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
+const drcState = (d) => (isBlocked(d) ? 'blocked' : (isClean(d) ? 'clean' : 'dirty'));
+// 三态各自的「错数」：blocked 必须是 null 而不是 0。null 一路传到 nums 会落到 999，
+// 这才是它该待的位置——没验过的档位不该参与最优评选。
+const drcErrCount = (d) => (Array.isArray(d) ? d.reduce((a, g) => a + (g.count || 0), 0) : null);
+const drcBlockedReason = (d) => (isBlocked(d) ? d.__blocked : null);
+// 档位择优的兜底分：没验过的（null/undefined）一律 999，不参与评选。
+// 抽成函数而不是内联三元式，是为了让单测能直接点验它 —— 这行错了，
+// 会导致「一枚根本没验过的档位」被当成最好成绩交差。
+const errRank = (a) => (typeof a.drcErrors === 'number' ? a.drcErrors : 999);
 const drcOnce = async () => {
   try {
     const r = peelVal(await eda.pcb_Drc.check(false, false, true));
-    if (!Array.isArray(r)) return r;
+    if (!Array.isArray(r)) {
+      return drcBlocked('检查返回非数组（' + (r === null ? 'null' : typeof r) + '）');
+    }
     return r.map(g => {
       const errs = flattenDrc(g, [], 0);
       // 有 list 却解析不出叶子 = 结构变了；按 1 个错计，宁可多跑一档也不能假通过
       const count = errs.length || ((g.list && g.list.length) ? 1 : 0);
       return { name: g.name, count, errors: errs.slice(0, 12) };
     });
-  } catch (e) { return errStr(e); }
+  } catch (e) { return drcBlocked('检查抛错：' + errStr(e)); }
 };
-const isClean = (d) => Array.isArray(d) && d.every(g => !g.count);
 
 // ---- 4.7) 按 DRC 的图元 id 修「无网络过孔压在焊盘上」----
 // 2026-12-09 00:13 实测教训：赋网络写在 routeOnce 里（布线后 getAll 找无网络过孔）时，
@@ -2265,7 +2302,11 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const guard = await ensureOutlineClearOfSlots();
   out.outlineGuard = out.outlineGuard || [];
   out.outlineGuard.push({ round, tries: guard.tries, push: guard.push,
-    hits: guard.hits, rect: guard.rect, err: guard.err || null });
+    hits: guard.hits, rect: guard.rect, err: guard.err || null,
+    // 板框这一关是否真被 DRC 复核过。false = 检查器没跑起来，此时
+    // 「0 次外扩」只代表没复核、不代表板框已合规 —— 两者必须能分开读。
+    verified: guard.verified !== false,
+    blocked: guard.blocked || null });
   if (guard.tries) {
     rect = guard.rect;
     bbox = { ...bbox, x0: rect[0] + OUTLINE_MARGIN_MIL, y0: rect[1] + OUTLINE_MARGIN_MIL,
@@ -2304,6 +2345,22 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     }
     let pour = await pourOnce();
     let d = await drcOnce();
+    // 检查器没跑起来：往下每一步（改孔网 / 叠孔重布 / 覆铜回滚 / 改板框）都要读 DRC 报文，
+    // 没有报文就无从下手。硬走一遍的后果不是"多花时间"，而是把「没检查」演成
+    // 「检查过但没过」——后者会被当成板子有毛病，去查一堆根本不存在的冲突。
+    // 环境问题跨档位恒在，所以跳出本轮并置 envBlocked，让外层也停。
+    if (isBlocked(d)) {
+      const why = drcBlockedReason(d);
+      attempts.push({ profile: pf.name, power: pf.power, powerNeck: pf.powerNeck,
+        signal: pf.signal, signalNeck: pf.signalNeck,
+        routed: r.routing.done + '/' + r.routing.total,
+        errCount: null, drcErrors: null,      // null 而非 0：没验过的档位不参与最优评选
+        cleared, escape: { made: esc.made, skipped: esc.skipped },
+        drcBlocked: why, drc: null });
+      envBlocked = why;
+      await removePours();
+      break;
+    }
     // 顺着 DRC 的图元 id 修「无网络过孔压在焊盘上」：这个位置不依赖 getAll 能否看到封装内过孔。
     // 修完必须重查——改的是文档，不重查等于没验。
     const viaFix = await fixViaPadNetErrors(d);
@@ -2396,7 +2453,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     await removePours();   // 这一档过不了：清场，下一档推倒重布
     if (Date.now() - tStart > TOTAL_BUDGET_MS) break;
   }
-  const nums = attempts.map(a => (typeof a.drcErrors === 'number' ? a.drcErrors : 999));
+  const nums = attempts.map(errRank);
   rounds.push({ round, sizeMm, fingerprint, pads: bbox ? bbox.pads : null,
     keepouts: keepouts.filter(k => k.ok).length, attempts,
     slotCount: slotGeom.slots.length, trappedPads: trappedPads.length,
@@ -2404,7 +2461,13 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     bodyClearMil: bodyClear,                 // 器件本体到板边的最小距离（几何，非 DRC）
     bodiesSkipped: (bbox && bbox.skipped ? bbox.skipped.length : 0),
     outlineGuardTries: guard.tries,
-    verdict: roundChosen ? (sizeOk ? 'PASS' : 'SIZE_EXCEEDED') : 'FAILED',
+    // 本轮 DRC 根本没跑起来 → 这块板没被判定。这不能记成 FAILED：
+    // FAILED 的意思是"验过了，有毛病"（去修板）；UNVERIFIED 是"没验"（去修环境）。
+    // 两者混成一个词，就会出现 v7 那种局面——blockers 空、drcErrors 0、却报失败，
+    // 然后人去查一堆根本不存在的冲突。
+    verdict: roundChosen ? (sizeOk ? 'PASS' : 'SIZE_EXCEEDED')
+      : (envBlocked ? 'UNVERIFIED' : 'FAILED'),
+    drcBlocked: envBlocked || null,
     sizeOk, sizeLimitMm: MAX_SIZE_MM,
     bestErrors: nums.length ? Math.min.apply(null, nums) : null,
     ms: Date.now() - tRound });
@@ -2446,6 +2509,8 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       + `后续轮次停用重定位。注意：这一轮换了布局，失败不一定是重定位造成的；`
       + `要判定因果需同一布局下挪/不挪各布一次（A/B），目前未做。`;
   }
+  // 检查器没跑起来是环境性的：换布局再抽一轮也还是同一堵墙，别再烧 3 分钟。
+  if (envBlocked) break;
   if (Date.now() - tStart > TOTAL_BUDGET_MS) { out.budgetExceeded = true; break; }
 }
 // 抽了所有轮都没抽到尺寸达标的布局：用"能布通"的那次交差，但如实标记超尺寸。
@@ -2491,6 +2556,26 @@ out.layoutAttempts = rounds.map(r => ({ round: r.round, sizeMm: r.sizeMm,
 out.widthAttempts = rounds.length ? (rounds[rounds.length - 1].attempts || []) : [];
 
 if (!chosen) {
+  // 全部档位都因「检查器没跑起来」退出：这块板**从未被 DRC 判定过**。
+  // 必须与「板子有冲突」分开出口。否则下游会拿一份空 blockers 当证据，
+  // 去查一堆不存在的冲突，而真因在环境（窗口在后台 / 会话未就绪）。
+  // 这正是 easyeda-agent 把 blocked 单列为第三态的理由：报错指向 health，而不是指向电路。
+  if (envBlocked) {
+    out.drcBlockers = [];
+    out.drcBlockersWithPour = [];
+    out.drcBlocked = envBlocked;
+    out.drcVerified = false;   // 显式标记：这块板没被验过，任何下游别拿它当结论
+    out.error = 'DRC 检查器没有跑起来，这块板未被判定（不是"板子有冲突"）：' + envBlocked
+      + '。已尝试的档位：'
+      + (rounds.length ? (rounds[rounds.length - 1].attempts || []).map(a => a.profile).join('、') : '无')
+      + '。处置：把 EDA 编辑器窗口切到前台（后台/被遮挡时重画布计算不会完成）后单独重跑一次；'
+      + '**不要连续重试** —— 官方约束是循环重试会在 webview 堆积任务、越试越糟。';
+    return out;
+  }
+  // 走到这里说明 DRC 确实跑过（blockers 是从真实报文里提出来的），只是没过。
+  // 「验过但有错」= FAILED，这和「没验」是两回事，必须显式标出来。
+  out.drcVerified = true;
+  out.drcBlocked = null;
   // 把所有轮、所有档的 DRC 叶子去重成「谁跟谁、差多少」的清单：
   // 这是排查时真正要的那几列，原来 error 只塞 {name,count}，等于让人重连工程再查一遍。
   const seen = {}, blockers = [];
@@ -2546,7 +2631,7 @@ if (!chosen) {
   // 定位线索本来就在 drcBlockers 里，让它完整落盘比在 error 里塞一半更有用。
   const attemptBrief = (rounds.length ? (rounds[rounds.length - 1].attempts || []) : [])
     .map(a => a.profile + ' ' + (a.routed || '?') + '条'
-      + (a.errCount != null ? ('/剩错' + a.errCount) : '')
+      + (a.drcBlocked ? '/未判定' : (a.errCount != null ? ('/剩错' + a.errCount) : ''))
       + (a.viaFix && a.viaFix.assigned ? ('/改孔网' + a.viaFix.assigned) : ''))
     .join('、');
   out.error = '重试 ' + rounds.length + ' 轮布局（板框 ' + sizes + ' mm）× 线宽阶梯仍未通过 DRC'
@@ -2591,6 +2676,10 @@ out.sizeLimit = MAX_SIZE_MM ? {
   fallbackUsed: !!out.sizeFallbackUsed,
 } : null;
 out.drc = chosen.drc;
+// 能走到这里就说明 isClean(d) 为真 —— 而 isClean 只对数组成立，
+// 也就是 DRC 检查器确实跑过并给出了结果。这个标记用来把「验过」和「没验过」分开。
+out.drcVerified = true;
+out.drcBlocked = null;
 // 去耦数据必须**绑定到交付的那一轮**。实测（out/decouple_v3）：第 1 轮挪了 2 颗但布线失败，
 // 第 2 轮停用重定位后布通并交付——若直接报 out.decoupling 最后一项，
 // 等于告诉用户"已挪到 IC 旁"，而交付的板上其实没挪。这类"报数不是交付物"的坑
