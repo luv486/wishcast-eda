@@ -192,6 +192,126 @@ const padBBox = async () => {
   } catch (e) { out.bboxErr = errStr(e); return null; }
 };
 
+// ---- 板框基准：焊盘 ∪ 封装本体 ----
+// 依据（2026-12-12 实测 out/ds1_v5）：DS1 = 0.96 寸 OLED 模块，封装
+// `OLED-TH_4P-L27.8-W27.3_MC096GW` 的 4 个信号焊盘只占一条 100mil 长、63mil 宽的窄条，
+// 但四角有 4 个 r=45.276mil 的**安装孔**（封装源码里是 layerId=12 的 CIRCLE FILL，
+// 本地坐标 ±458.66 / -956.69 / -19.69）。板框按「焊盘 bbox + 100mil」生成时正好从孔上
+// 切过去 → DRC `Board Outline to Slot Region 2.6mil（需 >= 11.8mil）`，7/7 线宽档全有。
+// 这类孔既不是 SLOT 孔焊盘（scanSlotHazards 扫不到），也不在板上图元里
+// （pcb_PrimitiveFill / Region 的 getAll 均为 0），只能从封装几何取。
+//
+// lib_Footprint.getGeometry(fp.uuid, 'project') 的 fullBBox（丝印+焊盘+3D 轮廓）可用；
+// 实测把 fp.libraryUuid 当库地址传会返回 undefined，必须传 'project'。
+const OUTLINE_MARGIN_MIL = 100;   // 焊盘外沿再让 100mil：连接器逃逸与丝印留边
+const BODY_BOX_MAX_MIL = 4000;    // 单边超 101.6mm 的「本体」视为脏数据，丢掉并留痕
+const _fpBodyCache = {};
+const fpBodyBox = async (uuid, libUuid) => {
+  if (_fpBodyCache[uuid] !== undefined) return _fpBodyCache[uuid];
+  let box = null;
+  for (const libId of [libUuid, 'project']) {
+    if (!libId) continue;
+    try {
+      const g = peelVal(await eda.lib_Footprint.getGeometry(uuid, libId));
+      const geo = g || null;
+      if (geo && geo.fullBBox) {
+        const b = geo.fullBBox;
+        const r = [Number(b.minX), Number(b.minY), Number(b.maxX), Number(b.maxY)];
+        if (r.every(v => Number.isFinite(v)) && r[2] > r[0] && r[3] > r[1]) box = r;
+      }
+    } catch (e) { /* 换下一个库地址 */ }
+    if (box) break;
+  }
+  _fpBodyCache[uuid] = box;
+  return box;
+};
+
+// 本体框从封装本地坐标换到板坐标：绕锚点转 −rot（`getState_Rotation()` 的正号方向是
+// 顺时针，与数学正方向相反）。
+// 依据（2026-12-12 实测 tools/pcb_probe/2026-12-12_1640_本体框旋转符号判定.py，
+// 在废弃工程 out/ds1_v5 上以 DRC 当裁判）：
+//   pads-only        → `Board Outline to Slot Region 2.6mil`（复现 v5 的失败，口径已校准）
+//   pads+body(+rot)  → 该错消失，但板框 57.85×34.60mm（把本体放到了焊盘另一侧）
+//   pads+body(−rot)  → 该错消失，板框 33.13×34.60mm（最小且正确）
+// 早期版本对 ±rot 取包络「求稳」，结果 DS1 那个偏在原点一侧的框被拉成 2080mil 宽，
+// v6 的板框直接翻倍到 57.93mm —— 保守不等于安全，错的方向一样要付面积的代价。
+const rotEnvelope = (local, ax, ay, rotDeg) => {
+  const a = -(Number(rotDeg) || 0) * Math.PI / 180;
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const xs = [], ys = [];
+  for (const p of [[local[0], local[1]], [local[2], local[1]],
+                   [local[2], local[3]], [local[0], local[3]]]) {
+    xs.push(ax + ca * p[0] - sa * p[1]);
+    ys.push(ay + sa * p[0] + ca * p[1]);
+  }
+  return [Math.min.apply(null, xs), Math.min.apply(null, ys),
+          Math.max.apply(null, xs), Math.max.apply(null, ys)];
+};
+
+// 点/盒到矩形板框的最小距离（盒在框内为正）：判「板框离器件本体还有多少」用它
+const boxClearOfRect = (box, r) => Math.min(box[0] - r[0], r[2] - box[2], box[1] - r[1], r[3] - box[3]);
+
+const boardBBox = async () => {
+  const pads = await padBBox();
+  if (!pads) return null;
+  const merged = { x0: pads.x0, y0: pads.y0, x1: pads.x1, y1: pads.y1, pads: pads.pads };
+  const bodies = [], skipped = [];
+  try {
+    const comps = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    for (const c of comps) {
+      let ref = null, fp = null, pid = null, ax = null, ay = null, rot = 0;
+      try { ref = c.getState_Designator(); } catch (e) {}
+      try { pid = c.getState_PrimitiveId(); } catch (e) {}
+      try { fp = c.getState_Footprint(); } catch (e) {}
+      try { ax = Number(c.getState_X()); } catch (e) {}
+      try { ay = Number(c.getState_Y()); } catch (e) {}
+      try { rot = Number(c.getState_Rotation()) || 0; } catch (e) {}
+      if (!fp || !fp.uuid || !Number.isFinite(ax) || !Number.isFinite(ay)) continue;
+      const local = await fpBodyBox(fp.uuid, fp.libraryUuid);
+      if (!local) { skipped.push({ ref, why: 'getGeometry 无 fullBBox' }); continue; }
+      const w = local[2] - local[0], h = local[3] - local[1];
+      if (w > BODY_BOX_MAX_MIL || h > BODY_BOX_MAX_MIL) {
+        skipped.push({ ref, why: '本体 ' + Math.round(w) + '×' + Math.round(h) + 'mil 超限' });
+        continue;
+      }
+      const b = rotEnvelope(local, ax, ay, rot);
+      // 自检：本体框必须罩住自己的焊盘。旋转约定若在某个封装上反过来，框会跑到另一边——
+      // 那种情况下宁可退回「只用焊盘」，也不能让板框凭一个错方向的框无谓长胖 24mm。
+      let padBox = null;
+      if (pid != null) {
+        try {
+          const pins = peelVal(await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pid)) || [];
+          for (const q of pins) {
+            const pb = edgeBoxOf(q);
+            if (!pb) continue;
+            padBox = padBox ? [Math.min(padBox[0], pb.x0), Math.min(padBox[1], pb.y0),
+                               Math.max(padBox[2], pb.x1), Math.max(padBox[3], pb.y1)] : [pb.x0, pb.y0, pb.x1, pb.y1];
+          }
+        } catch (e) {}
+      }
+      if (padBox && (b[2] < padBox[0] || b[0] > padBox[2] || b[3] < padBox[1] || b[1] > padBox[3])) {
+        skipped.push({ ref, why: '本体框与自身焊盘不相交（旋转约定不符），已退回焊盘口径' });
+        continue;
+      }
+      bodies.push({ ref, box: b.map(v => +v.toFixed(1)) });
+      merged.x0 = Math.min(merged.x0, b[0]); merged.y0 = Math.min(merged.y0, b[1]);
+      merged.x1 = Math.max(merged.x1, b[2]); merged.y1 = Math.max(merged.y1, b[3]);
+    }
+  } catch (e) { out.compBoxErr = errStr(e); }
+  merged.bodies = bodies;
+  merged.skipped = skipped;
+  return merged;
+};
+
+// 板框落定后，器件本体到板边的距离（含 100mil 外扩）。这是「板框压到 10mil 以上」的
+// 几何证明：孔/本体 ⊂ merged bbox ⊂ rect − 100mil。
+const bodyClearanceOf = (b, r) => {
+  if (!b || !r) return null;
+  let min = Infinity;
+  for (const it of (b.bodies || [])) min = Math.min(min, boxClearOfRect(it.box, r));
+  return Number.isFinite(min) ? +min.toFixed(2) : null;
+};
+
 // 重布局后旧板框会框住新布局，先删掉自己画的（layer 11）。
 // 板框必须用 Polyline：PrimitiveLine 在非铜层内部崩溃（探针实录 §6）。
 const clearOutlines = async () => {
@@ -212,18 +332,80 @@ const clearOutlines = async () => {
   return removed;
 };
 
-const drawOutline = async (b) => {
-  if (!b) return { ok: false, rect: null };
-  const M = 100;   // 外扩 100mil，给连接器逃逸与丝印留边
-  const X0 = b.x0 - M, Y0 = b.y0 - M, X1 = b.x1 + M, Y1 = b.y1 + M;
-  const r = [X0, Y0, X1, Y1];
+const drawRect = async (r) => {
+  if (!r) return { ok: false, rect: null };
+  const [X0, Y0, X1, Y1] = r;
   try {
     const polygon = eda.pcb_MathPolygon.createPolygon(
       [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0]);
     const ok = !!peelVal(await eda.pcb_PrimitivePolyline.create('', 11, polygon, 0.2, false));
-    return { ok, rect: r };
-  } catch (e) { out.outlineErr = errStr(e); return { ok: false, rect: r }; }
+    return { ok, rect: [X0, Y0, X1, Y1] };
+  } catch (e) { out.outlineErr = errStr(e); return { ok: false, rect: [X0, Y0, X1, Y1] }; }
 };
+
+const drawOutline = async (b) => {
+  if (!b) return { ok: false, rect: null };
+  const M = OUTLINE_MARGIN_MIL;
+  return drawRect([b.x0 - M, b.y0 - M, b.x1 + M, b.y1 + M]);
+};
+
+// ---- 板框-槽：以 DRC 为准的兜底 ----
+// 几何兜底（boardBBox 带封装本体）能盖住「安装孔长在本体外」之外的所有情况；
+// 但只要还有识别不到的槽（比如未来某个封装用了别的表达），就必须有个不依赖我们
+// 猜测的口径 —— DRC 本身就是权威口径：它说 2.6mil / 需 11.8mil，那就是 2.6mil。
+// 板框先按几何画，若 DRC 仍报 Board Outline to Slot Region，就按差额外扩重画（最多 3 次）。
+const OUTLINE_SLOT_CLEAR = 12;   // DRC 要求 >= 11.8mil，取 12（与 SLOT_CLEAR_MIL 一致）
+const outlineSlotHits = (drcGroups) => {
+  const hits = [];
+  if (!Array.isArray(drcGroups)) return hits;
+  for (const g of drcGroups) {
+    // 只认「板框 ↔ 槽」这一组。`Slot Region to Track`（走线贴槽）也含 slot region，
+    // 但那是布线的事，外扩板框既修不好、还会把尺寸顶爆 —— 单测点过这一条。
+    if (!g || !/board\s*outline/i.test(String(g.name || ''))) continue;
+    const errs = Array.isArray(g.errors) ? g.errors : [];
+    let detail = 0;
+    for (const e of errs) {
+      if (!/board\s*outline/i.test(String(e.obj || ''))) continue;
+      const need = parseFloat(e.shouldBe);
+      const got = parseFloat(e.minDistance);
+      hits.push({ need: Number.isFinite(need) ? need : 11.8,
+                  got: Number.isFinite(got) ? got : 0,
+                  obj: e.obj || g.name });
+      detail++;
+    }
+    // errors 只留前 12 条；差额按最坏情况算，宁可多扩 mil 也不能二次失败
+    if (!detail && g.count) hits.push({ need: 11.8, got: 0, obj: g.name, coarse: true });
+  }
+  return hits;
+};
+
+// 需要外扩多少：每条错按 (要求 − 实测) 取最大，再加 2mil 余量
+const outlinePushOf = (hits) => {
+  let worst = 0;
+  for (const h of (hits || [])) worst = Math.max(worst, Math.max(0, (h.need || 0) - (h.got || 0)));
+  return +(worst + 2).toFixed(2);
+};
+
+const ensureOutlineClearOfSlots = async () => {
+  const rep = { tries: 0, hits: [], push: [], rect: null };
+  for (let i = 0; i < 3; i++) {
+    const hits = outlineSlotHits(await drcOnce());
+    if (!hits.length) break;
+    const push = outlinePushOf(hits);
+    rep.hits.push(hits.slice(0, 4));
+    rep.push.push(push);
+    rect = [rect[0] - push, rect[1] - push, rect[2] + push, rect[3] + push];
+    await clearOutlines();
+    const r = await drawRect(rect);
+    rep.tries++;
+    if (!r.ok) { rep.err = '重画板框失败'; break; }
+    await sleep(400);
+  }
+  rep.rect = rect;
+  return rep;
+};
+
+let bbox = null, rect = null, lastBodyClear = null;
 
 // 布局指纹：证明"重试确实换了布局"，而不是同一布局跑三遍。
 // 只取整坐标排序拼接再哈希——不需要唯一，只要两次布局不同就能区分。
@@ -237,7 +419,6 @@ const layoutFingerprint = async () => {
   } catch (e) { return null; }
 };
 
-let bbox = null, rect = null;
 // 板框在轮的循环里按当轮布局重画（见第 8 节），此处不再一次性绘制。
 
 
@@ -2072,13 +2253,26 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     (out.decoupling = out.decoupling || []).push(dec);
     if (dec.placed > 0) await sleep(500);   // 等画布结算，免得后面 padBBox 读到挪之前的坐标
   }
-  bbox = await padBBox();
+  bbox = await boardBBox();
   const ol = await drawOutline(bbox);
   if (!ol.ok) {
     rounds.push({ round, layout: lay, bbox, error: '板框绘制失败', ms: Date.now() - tRound });
     break;
   }
   rect = ol.rect;
+  // 板框落定后立刻以 DRC 为准复核一次「板框 ↔ 槽/开槽区」：这类错是全局性的
+  // （7 档全有），必须在档位循环之前解决，换线宽不可能绕过。
+  const guard = await ensureOutlineClearOfSlots();
+  out.outlineGuard = out.outlineGuard || [];
+  out.outlineGuard.push({ round, tries: guard.tries, push: guard.push,
+    hits: guard.hits, rect: guard.rect, err: guard.err || null });
+  if (guard.tries) {
+    rect = guard.rect;
+    bbox = { ...bbox, x0: rect[0] + OUTLINE_MARGIN_MIL, y0: rect[1] + OUTLINE_MARGIN_MIL,
+             x1: rect[2] - OUTLINE_MARGIN_MIL, y1: rect[3] - OUTLINE_MARGIN_MIL };
+  }
+  const bodyClear = bodyClearanceOf(bbox, rect);
+  lastBodyClear = bodyClear;
   // 槽的位置跟着连接器一起被布局挪动，每轮必须重扫
   slotHazards = await scanSlotHazards();
   slotGeom = await readSlotGeometry();
@@ -2207,6 +2401,9 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     keepouts: keepouts.filter(k => k.ok).length, attempts,
     slotCount: slotGeom.slots.length, trappedPads: trappedPads.length,
     escapeBlocked: escapeBlocked.length,
+    bodyClearMil: bodyClear,                 // 器件本体到板边的最小距离（几何，非 DRC）
+    bodiesSkipped: (bbox && bbox.skipped ? bbox.skipped.length : 0),
+    outlineGuardTries: guard.tries,
     verdict: roundChosen ? (sizeOk ? 'PASS' : 'SIZE_EXCEEDED') : 'FAILED',
     sizeOk, sizeLimitMm: MAX_SIZE_MM,
     bestErrors: nums.length ? Math.min.apply(null, nums) : null,
@@ -2275,12 +2472,19 @@ out.slotGeom = slotGeom;                    // 新路：封装源码 layerId=12 
 out.slotTrappedPads = trappedPads;          // 中心到槽边 <12mil 的焊盘：直出必穿槽，布线前就能算出来
 out.slotEscapeBlocked = escapeBlocked;      // 朝板内直出 200mil 内撞槽的焊盘（真正会失败的那批）
 out.padsDump = padsDump;                    // 有网络焊盘的坐标表：设计「绕槽预布线」时要的那份数据
-out.outline = { ok: !!rect, rect };
+out.outline = { ok: !!rect, rect,
+  sizeMm: rect ? [((rect[2] - rect[0]) * 0.0254).toFixed(2),
+                   ((rect[3] - rect[1]) * 0.0254).toFixed(2)] : null,
+  marginMil: OUTLINE_MARGIN_MIL, bodies: (bbox && bbox.bodies) || [],
+  bodyClearMil: lastBodyClear, bodiesSkipped: (bbox && bbox.skipped) || [] };
+out.outlineGuard = out.outlineGuard || [];
 out.layoutRounds = rounds;
 // 每轮摘要：板框尺寸 + 布局指纹 + 结论，用来证明"重试确实换了布局"而不是同一布局跑三遍
 out.layoutAttempts = rounds.map(r => ({ round: r.round, sizeMm: r.sizeMm,
   fingerprint: r.fingerprint, slotCount: r.slotCount, trappedPads: r.trappedPads,
   escapeBlocked: r.escapeBlocked, pourLayers: r.pourLayers || null,
+  bodyClearMil: r.bodyClearMil, bodiesSkipped: r.bodiesSkipped,
+  outlineGuardTries: r.outlineGuardTries,
   pourMissing: (r.pourMissing === undefined ? null : r.pourMissing),
   verdict: r.verdict, bestErrors: r.bestErrors, ms: r.ms }));
 // 兼容旧字段：按轮次展平的阶梯明细（放最后一轮）

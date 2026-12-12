@@ -348,6 +348,11 @@ def main(argv: list[str] | None = None) -> int:
             # 布局择优留痕：每轮铺了哪几面、最后用的是哪一轮
             rec["pcb_layout"] = pcb.get("layout")
             rec["pcb_layout_rounds"] = pcb.get("layoutAttempts")
+            # 板框：尺寸 + 器件本体/槽到板边的最小距离 + 因 DRC 报告而外扩的次数。
+            # G32（板框不得压槽）不落盘就没法验收——v5 那次 `Board Outline to Slot Region`
+            # 只出现在 error 字符串里，事后只能重连工程再查一遍。
+            rec["pcb_outline"] = pcb.get("outline")
+            rec["pcb_outline_guard"] = pcb.get("outlineGuard")
             # 去耦重定位：配对、落位坐标、跳过原因。这是"布局里注入了电路意图"的唯一证据，
             # 只报"已优化"等于没有证据。decouplingChosen 是交付那一轮的，decoupling 是全部轮次。
             rec["pcb_decoupling"] = pcb.get("decoupling")
@@ -672,6 +677,22 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        # 板框：尺寸 + 本体/槽到板边距离。G32 要求「板框不得压槽」，
+                        # 这条只有在通过时也印出来，才能与 DRC 0 问题互为印证——
+                        # 否则「板框压槽」和「板框没问题」在屏幕上长得一样。
+                        _ol = pcb.get("outline") or {}
+                        if _ol.get("sizeMm"):
+                            _bc = _ol.get("bodyClearMil")
+                            _gt = sum((g.get("tries") or 0) for g in (pcb.get("outlineGuard") or []))
+                            print(f"  · 板框 {_ol['sizeMm'][0]}×{_ol['sizeMm'][1]}mm"
+                                  f"（外扩 {_ol.get('marginMil', 0)}mil"
+                                  + (f"；器件本体到板边 ≥ {_bc}mil" if _bc is not None else "")
+                                  + (f"；DRC 复核外扩 {_gt} 次" if _gt else "；DRC 复核 0 扩")
+                                  + ")")
+                            _sk = _ol.get("bodiesSkipped") or []
+                            if _sk:
+                                print(f"    · 本体框跳过 {len(_sk)} 个："
+                                      + "、".join(f"{x.get('ref')}（{x.get('why')}）" for x in _sk[:3]))
                         if pcb.get("note"):
                             print(f"  ! {pcb.get('note')}")
                         # 去耦重定位：配对、距离、跳过原因。只报「已优化」等于没证据，
