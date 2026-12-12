@@ -1,0 +1,65 @@
+{
+ "pre": {
+  "pcbUuid": "8c7793d7e9e7cade",
+  "boardName": "Board1_2",
+  "imported": true
+ },
+ "base": {
+  "bbox": [
+   41.2,
+   -870.9,
+   3271,
+   -219.5
+  ],
+  "outlines": 0
+ },
+ "frame": {
+  "rect": [
+   868.6984251968503,
+   -1332.6015748031496,
+   2443.5015748031497,
+   242.20157480314958
+  ],
+  "drew": true,
+  "mm": "40.00"
+ },
+ "frameOutlines": 1,
+ "layout": {
+  "job": "autoroute-1",
+  "startErr": null,
+  "state": "completed",
+  "progress": 100,
+  "polls": 7,
+  "ms": 12316,
+  "bbox": [
+   925.5,
+   -996.5,
+   1959.4,
+   192.1
+  ],
+  "sizeMm": [
+   "26.26",
+   "30.19"
+  ],
+  "outlinesAfter": 1,
+  "inside": {
+   "overLeft": 57,
+   "overBottom": 336,
+   "overRight": 484,
+   "overTop": 50,
+   "fullyInside": true
+  }
+ },
+ "verdict": {
+  "drew": true,
+  "layoutRan": true,
+  "layoutState": "completed",
+  "startErr": null,
+  "sizeMm": [
+   "26.26",
+   "30.19"
+  ],
+  "fullyInside": true,
+  "frameKept": true
+ }
+}

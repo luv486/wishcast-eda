@@ -2088,6 +2088,10 @@ class LcedaBackend:
         rounds = max(1, min(int(rounds), 5))
         mfg_dir = Path(out_dir) / "manufacturing"
         mfg_dir.mkdir(parents=True, exist_ok=True)
+        # 尺寸守门开关：默认开。=0 关掉（回到"引擎给多大就多大"），留作对照实验用。
+        size_gate = None
+        if os.environ.get("WISHCAST_PCB_SIZE_GATE", "1") != "0":
+            size_gate = _size_target(spec=spec, max_size_mm=max_size_mm)
         code = _render_pcb_js(_PCB_STAGE_JS, {
             "%PROJECT%": json.dumps(project_uuid),
             "%SCH%": json.dumps(sch_uuid),
@@ -2100,6 +2104,8 @@ class LcedaBackend:
             "%BUDGET_MS%": str(int(os.environ.get("WISHCAST_PCB_BUDGET_MS", 720_000))),
             # 结构约束：需求里写了"尺寸不超过 30x25mm"才有值，否则 null（不臆造上限）
             "%MAX_SIZE_MM%": json.dumps(max_size_mm) if max_size_mm else "null",
+            # 尺寸守门的目标外形 {mm, tolPct, maxTries, source, run} 或 null（见 _size_target）
+            "%SIZE_GATE%": json.dumps(size_gate, ensure_ascii=False) if size_gate else "null",
             # 设计阶段声明的去耦配对（电容 → 被服务的 IC）。空字典时 PCB 侧退回网表推断。
             "%DECOUPLING_PAIRS%": json.dumps(decoupling_pairs or {}, ensure_ascii=False),
         })
@@ -2285,6 +2291,55 @@ def _area_mm2(size_mm: Any) -> float | None:
         return float(size_mm[0]) * float(size_mm[1])
     except (TypeError, ValueError, IndexError):
         return None
+
+
+_SIZE_GATE_TOL_PCT = 4.0     # 目标外形容差：实测同版本六跑最大差 9%，收到 4% 靠重抽
+_SIZE_GATE_MAX_TRIES = 4     # 一次布局 10~15s，抽 4 次上限 ~60s，不拖垮总预算
+
+
+def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
+                 max_size_mm: Any = None) -> dict[str, Any] | None:
+    """尺寸守门的目标外形：`{"mm":[W,H], "tolPct", "maxTries", "source", "run", "n"}` 或 None。
+
+    **随机性是引擎内部的，管不住，只能挑**（2026-12-13，探针 9/12 + 真机 v21/v22）：
+      · 三次布局起点**逐位相同**（复位后指纹回到 `p96-pqxa3y`，`backToBase=true`），
+        仍给出 21.95×20.65 / 22.60×18.22 / 22.26×21.90 ⇒ 引擎内部随机；
+      · `startAutoLayout` 封装层 `arity=0`、`rpcCall` 不带参数 ⇒ 没有 seed 可传；
+      · 它确实把板框当硬边界（40mm 框内 12s 完成、24.4mm 框抛异常），
+        所以试过"先画定尺寸框再布局"—— **真机证伪**：
+        v21 目标 34.15×33.23 放不下 → 放宽到 36.15×35.23 → 布线 15 条
+        `Slot Region to Track`、13.4 分钟 FAILED；v22 同代码不设框 →
+        2 分钟 PASS、std-grid、偏离网格 0%。框把器件挤紧，通过率被确定性换掉了。
+
+    所以改成**只挑样本**：布局仍由引擎自由发挥（通过率不变），量一下外形，
+    不合格就重抽，抽满 maxTries 就取最接近的并标记 miss（`sizeGate.hit=false`）。
+
+    目标为什么取 `sizeNominalMm`：它是基线里**面积最接近中位数、真实跑出来过的那一块**。
+    不用"W 中位 × H 中位"拼的组合值 —— 33.13 与 32.89 各自都是常见值，
+    但拼出来的 33.13×32.89 从来没有任何一跑做出过，拿虚构目标守门会永远判不合格。
+
+    有 `max_size_mm`（需求写了"不超过 W×H"）时返回 None：上限是"不得超过"，
+    不是"必须等于某个尺寸"，硬守标称值既可能永远抽不到，也毫无意义。
+    """
+    if max_size_mm:
+        return None
+    baseline = baseline if baseline is not None else _load_size_baseline()
+    key = _size_key(spec) if spec is not None else ""
+    grp = (baseline.get("groups") or {}).get(key) or {}
+    nom = grp.get("sizeNominalMm") or grp.get("sizeMedianMm")
+    try:
+        if nom and len(nom) >= 2:
+            w, h = float(nom[0]), float(nom[1])
+            if w > 0 and h > 0:
+                return {"mm": [round(w, 2), round(h, 2)],
+                        "tolPct": _SIZE_GATE_TOL_PCT, "maxTries": _SIZE_GATE_MAX_TRIES,
+                        "source": "baseline",
+                        "run": grp.get("nominalRun"),
+                        "n": grp.get("n"),
+                        "basis": "nominal" if grp.get("sizeNominalMm") else "median"}
+    except (TypeError, ValueError, IndexError):
+        pass
+    return None
 
 
 def _apply_quality_gate(res: dict[str, Any], spec: Any = None,

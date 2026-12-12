@@ -1,0 +1,116 @@
+{
+ "pre": {
+  "pcbUuid": "752aea84e702bbf2",
+  "boardName": "Board1_1",
+  "imported": true
+ },
+ "comps": {
+  "n": 17,
+  "orderKey1": "C_BST>C_COMP>C_IN>C_MCU1>C_MCU2>C_OUT>D1>DS1>L1>R_COMP>R_FB1>R_FB2>R_PU1>R_PU2>U1>U3>U4",
+  "orderKey2": "C_BST>C_COMP>C_IN>C_MCU1>C_MCU2>C_OUT>D1>DS1>L1>R_COMP>R_FB1>R_FB2>R_PU1>R_PU2>U1>U3>U4",
+  "orderStable": true
+ },
+ "base": {
+  "fp": "p96-pqxa3y",
+  "sizeMm": [
+   "82.04",
+   "16.55"
+  ],
+  "pads": 96
+ },
+ "compsMovable": true,
+ "compsHasDone": true,
+ "autoLayout": {
+  "arity": 0,
+  "src": "async startAutoLayout(){try{return await T.extensionApiMessageBus2.rpcCall(\"extensionApi.PCB_Document.startAutoLayout\")}catch(t){Vf(t,\"extensionApi.PCB_Document.startAutoLayout\",\"\\u542F\\u52A8\\u81EA\\u52A8\\u5E03\\u5C40\\u4F5C\\u4E1A\")}}"
+ },
+ "trials": [
+  {
+   "tag": "L1",
+   "job": "autoroute-1",
+   "state": "completed",
+   "progress": 100,
+   "ms": 10537,
+   "fp": "p96--uwckr0",
+   "sizeMm": [
+    "21.95",
+    "20.65"
+   ],
+   "pads": 96
+  },
+  {
+   "tag": "L2",
+   "job": "autoroute-2",
+   "state": "completed",
+   "progress": 100,
+   "ms": 14813,
+   "fp": "p96--wkomey",
+   "sizeMm": [
+    "22.60",
+    "18.22"
+   ],
+   "pads": 96
+  },
+  {
+   "tag": "L3",
+   "job": "autoroute-3",
+   "state": "completed",
+   "progress": 100,
+   "ms": 14822,
+   "fp": "p96-g63tss",
+   "sizeMm": [
+    "22.26",
+    "21.90"
+   ],
+   "pads": 96
+  }
+ ],
+ "restores": [
+  {
+   "moved": 17,
+   "missed": 0,
+   "fp": "p96-pqxa3y",
+   "sizeMm": [
+    "82.04",
+    "16.55"
+   ],
+   "after": "L1",
+   "backToBase": true
+  },
+  {
+   "moved": 17,
+   "missed": 0,
+   "fp": "p96-pqxa3y",
+   "sizeMm": [
+    "82.04",
+    "16.55"
+   ],
+   "after": "L2",
+   "backToBase": true
+  }
+ ],
+ "verdict": {
+  "fingerprints": [
+   "p96--uwckr0",
+   "p96--wkomey",
+   "p96-g63tss"
+  ],
+  "allSame": false,
+  "allDifferent": true,
+  "restoresOk": true,
+  "sizesMm": [
+   [
+    "21.95",
+    "20.65"
+   ],
+   [
+    "22.60",
+    "18.22"
+   ],
+   [
+    "22.26",
+    "21.90"
+   ]
+  ]
+ }
+}

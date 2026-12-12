@@ -393,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
             # 只出现在 error 字符串里，事后只能重连工程再查一遍。
             rec["pcb_outline"] = pcb.get("outline")
             rec["pcb_outline_guard"] = pcb.get("outlineGuard")
+            # 尺寸守门：每轮目标外形 + 逐次抽签（sizeMm / 偏离 / 是否命中）。
+            # 不落盘就没法回答"这尺寸是守住的，还是引擎给的" —— 后者正是要解决的问题本身。
+            rec["pcb_size_gate"] = pcb.get("sizeGate")
             # 去耦重定位：配对、落位坐标、跳过原因。这是"布局里注入了电路意图"的唯一证据，
             # 只报"已优化"等于没有证据。decouplingChosen 是交付那一轮的，decoupling 是全部轮次。
             rec["pcb_decoupling"] = pcb.get("decoupling")
@@ -751,6 +754,23 @@ def main(argv: list[str] | None = None) -> int:
                             if _sk:
                                 print(f"    · 本体框跳过 {len(_sk)} 个："
                                       + "、".join(f"{x.get('ref')}（{x.get('why')}）" for x in _sk[:3]))
+                        # 尺寸守门：目标、抽了几次、命没命中。
+                        # 只印"板框 33.13×33.26"等于没说 —— 同一句需求本来就能跑出五个尺寸，
+                        # 用户需要知道这次是"抽中了标称外形"还是"抽满了取个最接近的"。
+                        _sg = pcb.get("sizeGate") or []
+                        if _sg:
+                            _s = _sg[-1]
+                            _t = _s.get("target") or []
+                            _tr = _s.get("tries") or []
+                            _sizes = "、".join(
+                                f"{x['sizeMm'][0]}×{x['sizeMm'][1]}"
+                                for x in _tr if isinstance(x.get("sizeMm"), list) and len(x["sizeMm"]) == 2)
+                            print(f"  · 尺寸守门 目标 {_t[0]}×{_t[1]}mm"
+                                  f"（同类基线 {_s.get('run') or '-'}，n={_s.get('n') or '-'}，"
+                                  f"容差 ±{_s.get('tolPct')}%）"
+                                  + (f"；抽 {len(_tr)} 次命中" if _s.get("hit")
+                                     else f"；抽 {len(_tr)} 次未命中，取最接近的")
+                                  + (f"：{_sizes}" if _sizes else ""))
                         # 尺寸基准：不降级时也要印。只印「面积 1136mm²」没有参照系，
                         # 用户没法判断这块是不是偏大；同类中位数与偏离百分比才让人有数。
                         _qd = _q.get("detail") or {}

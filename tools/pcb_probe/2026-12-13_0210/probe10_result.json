@@ -1,0 +1,85 @@
+{
+ "pre": {
+  "pcbUuid": "2f9bae16f37cf16a",
+  "boardName": "Board1_1",
+  "imported": true
+ },
+ "base": {
+  "fp": "p96-pqxa3y",
+  "bbox": [
+   41.2,
+   -870.9,
+   3271,
+   -219.5
+  ],
+  "n": 17
+ },
+ "g1": {
+  "tag": "G1",
+  "job": "autoroute-1",
+  "state": "completed",
+  "ms": 16512,
+  "fp": "p96--e81itx",
+  "bbox": [
+   1101.8,
+   -1275.1,
+   2090.4,
+   -461.3
+  ],
+  "sizeMm": [
+   "25.11",
+   "20.67"
+  ],
+  "outline": {
+   "total": 0,
+   "layers": [],
+   "outline": 0
+  }
+ },
+ "restore1": {
+  "moved": 17,
+  "missed": 0,
+  "fp": "p96-pqxa3y",
+  "backToBase": true
+ },
+ "frame": {
+  "rect": [
+   1176.1,
+   -1025.2,
+   2136.1,
+   -65.20000000000005
+  ],
+  "drew": true,
+  "mm": [
+   24.384,
+   24.384
+  ],
+  "outlineBefore": {
+   "total": 1,
+   "layers": [
+    11
+   ],
+   "outline": 1
+  }
+ },
+ "g2": {
+  "tag": "G2",
+  "err": "undefined",
+  "outlineAfter": {
+   "total": 1,
+   "layers": [
+    11
+   ],
+   "outline": 1
+  }
+ },
+ "verdict": {
+  "g1SizeMm": [
+   "25.11",
+   "20.67"
+  ],
+  "restoreOk": true,
+  "frameKept": true,
+  "layoutInsideFrame": false
+ }
+}

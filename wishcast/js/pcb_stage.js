@@ -116,6 +116,22 @@ const POUR_RETRY_MAX = 1;
 // 所以允许它"重抽"，但只有满足上限的那一轮才允许被选中——
 // 判据按"长边配长边、短边配短边"，因为布局能把板子转 90°。
 const MAX_SIZE_MM = %MAX_SIZE_MM%;
+// ---- 尺寸守门：不改引擎，只挑样本（2026-12-13 第二版）----
+// 依据（探针 9/12 + 真机 v21/v22，docs/2026-12-13_0150 与 *_0320）：
+//   · 三次布局**起点逐位相同**（复位校验 backToBase=true、指纹回到 p96-pqxa3y），
+//     仍给出 21.95×20.65 / 22.60×18.22 / 22.26×21.90 三个尺寸 ⇒ 随机在引擎内部；
+//   · startAutoLayout 的封装层 arity=0、源码里 rpcCall 不带任何入参 ⇒ 没有 seed 可传；
+//   · 板框确实是硬边界（40mm 框内布局成功、24.4mm 框直接抛异常），
+//     所以"先画定尺寸框"一度看起来是解法 —— 但真机证伪：
+//     v21 定框（目标 34.15×33.23）放不下 → 放宽 2 档到 36.15×35.23，
+//     随后布线 15 条 `Slot Region to Track`、13.4 分钟 FAILED；
+//     v22 同代码不设框 → **2 分钟 PASS、std-grid、偏离网格 0%**。
+//     框把器件挤在固定区域，走线更密、更贴连接器的槽，通过率换确定性，不划算。
+// ⇒ 放弃"约束引擎"，改成"**只接受外形合格的那一次抽签**"：
+//   布局仍是引擎自由发挥（不牺牲通过率），但量一下外形，不合格就重抽，
+//   抽满 maxTries 仍不合格就取最接近的并如实标记 miss。
+//   目标外形取基线里**真实存在过的那一块**（sizeNominalMm），不是"W 中位 × H 中位"拼的虚构值。
+const SIZE_GATE = %SIZE_GATE%;     // null 或 { mm:[W,H], tolPct:4, maxTries:4, source, run, n }
 const sizeFits = (sizeMm) => {
   if (!MAX_SIZE_MM || !sizeMm) return true;
   const a = Math.max(sizeMm[0], sizeMm[1]);
@@ -125,7 +141,7 @@ const sizeFits = (sizeMm) => {
   return a <= A + 0.01 && b <= B + 0.01;
 };
 
-const doAutoLayout = async () => {
+const doAutoLayout = async (maxPolls) => {
   let job = null;
   try {
     const h = peelVal(await eda.pcb_Document.startAutoLayout());
@@ -133,7 +149,8 @@ const doAutoLayout = async () => {
   } catch (e) { return { job: null, state: null, progress: 0, err: errStr(e) }; }
   if (!job) return { job: null, state: null, progress: 0, err: 'startAutoLayout 未返回 jobId' };
   let state = null, progress = 0;
-  for (let i = 0; i < 120; i++) {
+  const polls = Number(maxPolls) || 120;
+  for (let i = 0; i < polls; i++) {
     await sleep(1500);
     try {
       const st = peelVal(await eda.pcb_Document.getAutoJobStatus(job));
@@ -347,6 +364,111 @@ const drawOutline = async (b) => {
   if (!b) return { ok: false, rect: null };
   const M = OUTLINE_MARGIN_MIL;
   return drawRect([b.x0 - M, b.y0 - M, b.x1 + M, b.y1 + M]);
+};
+
+// ---- 尺寸守门：布局后量外形，合格才放行 ----
+// 目标外形与容差都来自基线（`sizeNominalMm` 是历史上真实出现过的那一块）。
+// 为什么量「boardBBox + 200mil」而不是 padBBox：历史 sizeMm 就是按板框（焊盘 ∪ 封装本体
+// 再外扩 100mil）算的，换口径等于拿两把尺子比长短。boardBBox 慢一点，但口径一致。
+//
+// ⚠ 两个坑都踩过了，写在函数前面免得再来一次：
+// ①量尺寸必须发生在**去耦挪动之后**。v25 判"命中 33.5×32.63"，去耦把 C_IN 挪到板框外，
+//   最终板框 39.37×32.63、面积 +16.3%，交付出去还是 DEGRADED。判据的输入必须在它执行时
+//   已经定稿 —— 同型错第三次（前两次：snapshotExistingVias 落在 const 之前、质量门放在
+//   覆铜降级之前）。
+// ②重抽必须先把器件**搬回导入态**。器件已在完成态时再调 startAutoLayout，引擎往往直接
+//   返回同一张图：v26/v27 各抽 4 次，尺寸逐位相同（36.1×32.63 ×4、35.25×32.63 ×4），
+//   等于把同一张图量了四遍，白烧 45s。探针 9 之所以能连出三个不同结果，正因为每次都复位。
+let layoutBasePos = null;
+const snapshotLayoutBase = async () => {
+  try {
+    const cs = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    const rows = [];
+    for (const c of cs) {
+      let des = null, x = null, y = null, rot = 0;
+      try { des = c.getState_Designator ? c.getState_Designator() : null; } catch (e) {}
+      try { x = c.getState_X(); } catch (e) {}
+      try { y = c.getState_Y(); } catch (e) {}
+      try { rot = Number(c.getState_Rotation()) || 0; } catch (e) {}
+      if (des && typeof x === 'number' && typeof y === 'number') rows.push({ des, x, y, rot });
+    }
+    return rows.length ? rows : null;
+  } catch (e) { return null; }
+};
+const restoreLayoutBase = async (base) => {
+  if (!base || !base.length) return { moved: 0, missed: 0 };
+  const byDes = {};
+  for (const b of base) byDes[b.des] = b;
+  let moved = 0, missed = 0;
+  try {
+    const cs = peelVal(await eda.pcb_PrimitiveComponent.getAll()) || [];
+    for (const c of cs) {
+      let des = null;
+      try { des = c.getState_Designator ? c.getState_Designator() : null; } catch (e) {}
+      const b = des ? byDes[des] : null;
+      if (!b) { missed++; continue; }
+      try {
+        c.setState_X(b.x); c.setState_Y(b.y);
+        if (typeof c.setState_Rotation === 'function') c.setState_Rotation(b.rot);
+        if (typeof c.done === 'function') await c.done();
+        moved++;
+      } catch (e) { missed++; }
+    }
+  } catch (e) { return { moved, missed }; }
+  await sleep(1200);      // 等画布结算，否则下一次布局读到的是搬之前的坐标
+  return { moved, missed };
+};
+
+const layoutWithSizeGate = async (withDecoupling) => {
+  const T = [Number(SIZE_GATE.mm[0]), Number(SIZE_GATE.mm[1])];
+  const tol = Math.max(0.1, Number(SIZE_GATE.tolPct) || 4) / 100;
+  const maxT = Math.max(1, Math.min(Number(SIZE_GATE.maxTries) || 4, 6));
+  const tries = [];
+  let best = null;
+  for (let i = 0; i < maxT; i++) {
+    let restored = null;
+    if (i > 0) {
+      const rs = await restoreLayoutBase(layoutBasePos);
+      restored = [rs.moved, rs.missed];
+    }
+    const lay = await doAutoLayout();
+    if (lay.state !== 'completed') {
+      tries.push({ try: i + 1, state: lay.state, err: lay.err || null, restored });
+      // 布局完全跑不动：不是"尺寸不合"，换抽也没用，直接收口
+      return { hit: false, lay, best, tries, fatal: true };
+    }
+    // 去耦重定位要跟着这一次布局一起做：换了布局，电容就得按新位置重贴。
+    // 它会把电容挪到板框外、让板框变大，所以必须在量尺寸之前。
+    let dec = null;
+    if (withDecoupling) {
+      await sleep(300);              // 等作业坐标结算，否则读到的是上一轮的锚点
+      dec = await placeDecouplingCaps();
+      if (dec.placed > 0) await sleep(400);
+    }
+    const bb = await boardBBox();
+    if (!bb) { tries.push({ try: i + 1, err: '读不到器件 bbox', dec, restored }); break; }
+    const M = OUTLINE_MARGIN_MIL;
+    const w = (bb.x1 - bb.x0 + 2 * M) * 0.0254;
+    const h = (bb.y1 - bb.y0 + 2 * M) * 0.0254;
+    const dW = (w - T[0]) / T[0], dH = (h - T[1]) / T[1];
+    // 允许转置：布局能把板子转 90°，33×36 和 36×33 是同一块板。
+    // 不认转置的话，一半合格的抽签会被当成不合格，白抽。
+    const dW2 = (w - T[1]) / T[1], dH2 = (h - T[0]) / T[0];
+    const ok1 = Math.abs(dW) <= tol && Math.abs(dH) <= tol;
+    const ok2 = Math.abs(dW2) <= tol && Math.abs(dH2) <= tol;
+    const rec = { try: i + 1, sizeMm: [+w.toFixed(2), +h.toFixed(2)],
+                  devPct: [+(dW * 100).toFixed(1), +(dH * 100).toFixed(1)],
+                  decoupled: dec ? dec.placed : null, restored,
+                  swapped: ok2 && !ok1, hit: ok1 || ok2 };
+    tries.push(rec);
+    const score = ok1 ? Math.abs(dW) + Math.abs(dH)
+                : ok2 ? Math.abs(dW2) + Math.abs(dH2)
+                : 99 + Math.abs(dW) + Math.abs(dH);
+    if (!best || score < best.score) best = { rec, lay, dec, score, hit: rec.hit };
+    if (rec.hit) break;
+  }
+  return { hit: !!(best && best.hit), lay: best ? best.lay : { state: 'failed', err: '抽签全失败' },
+           dec: best ? best.dec : null, best, tries };
 };
 
 // ---- 板框-槽：以 DRC 为准的兜底 ----
@@ -2140,6 +2262,8 @@ const placeDecouplingCaps = async () => {
   // 需求写了尺寸上限时，宁可这颗电容不挪，也不能把板子撑出约束。
   let originBox = null;
   try { originBox = await padBBox(); } catch (e) {}
+  // 有尺寸上限时不许为去耦扩板：用户写了"不超过 35x30"，就不能因为挪电容把框撑出去。
+  // （尺寸守门模式下板框仍按实际占用重算，所以"扩板"的成本照旧算在尺寸上。）
   const allowGrow = !MAX_SIZE_MM;
   rep.allowGrow = allowGrow;
   try {
@@ -2389,6 +2513,15 @@ let decouplingOn = true;   // 去耦重定位开关：发现它导致布不通�
 // 布线前先记下「板上本来就有的孔」：封装自带的（如 U1 EPAD 上那 4 个散热盘中孔）
 // 在任何一轮清铜里都必须保留。快照只能在这里取——一旦开始布线，引擎孔就混进来了。
 await snapshotExistingVias();
+// 记一份导入态器件坐标：尺寸守门重抽时要把器件搬回这里，否则引擎不给新布局。
+// 必须在第一轮布局之前取 —— 那之后器件位置就被引擎改写了。
+// 位置刻意放在候选评分函数**之前**：tests/check_keepbest.mjs 会按两个锚点截一段
+// 纯函数代码交给 new Function 执行，带 await 的语句落进那段切片会直接语法报错。
+// （写这段注释时也不能把锚点原文抄进来 —— 抄一次就会被当成锚点命中，切片从注释中间开始。）
+if (SIZE_GATE && SIZE_GATE.mm) {
+  layoutBasePos = await snapshotLayoutBase();
+  out.layoutBasePos = layoutBasePos ? layoutBasePos.length : 0;
+}
 const pourMissingOf = (c) => {
   const got = new Set((((c || {}).pour || {}).pouredLayers || [])
     .filter(v => v !== null && v !== undefined).map(Number)).size;
@@ -2404,16 +2537,36 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     // 先删旧板框：它按上一轮布局外扩，留着会框住新布局、也可能约束布局引擎
     out.clearedOutlines = (out.clearedOutlines || 0) + (await clearOutlines());
   }
-  const lay = await doAutoLayout();
+  // 布局 + 尺寸守门：引擎自由摆（不牺牲通过率），外形不合格就重抽，抽出合格的那一次才布线。
+  let gate = null;
+  let lay, dec = null;
+  if (SIZE_GATE && SIZE_GATE.mm) {
+    // 去耦挪动跟着抽签一起做（见 layoutWithSizeGate 的注释：量尺寸必须发生在挪动之后）
+    gate = await layoutWithSizeGate(decouplingOn);
+    lay = gate.lay;
+    dec = gate.dec || null;
+    (out.sizeGate = out.sizeGate || []).push({
+      round, target: SIZE_GATE.mm, tolPct: SIZE_GATE.tolPct,
+      source: SIZE_GATE.source || null, run: SIZE_GATE.run || null,
+      n: SIZE_GATE.n || null,
+      hit: gate.hit, fatal: !!gate.fatal, tries: gate.tries });
+  } else {
+    lay = await doAutoLayout();
+  }
   if (lay.state !== 'completed') {
-    rounds.push({ round, layout: lay, error: '自动布局未完成：' + lay.state,
+    rounds.push({ round, layout: lay, sizeGate: gate ? gate.tries : null,
+      error: (gate && gate.fatal ? '自动布局未完成：' + lay.state
+                                 : '尺寸守门内没有可用的布局') + '（' + (lay.err || '') + '）',
       ms: Date.now() - tRound });
-    break;   // 布局本身跑不动，换轮没意义
+    break;   // 布局跑不动，换轮没意义
   }
   // 去耦重定位必须在板框之前：挪完焊盘位置变了，框要按挪完的算，
   // 否则会框出一个装不下电容的板（或者白留一圈边）。
-  let dec = null;
-  if (decouplingOn) {
+  // 守门模式下已经在抽签循环里挪过了，这里只负责记账，**不能挪第二次**。
+  if (dec) {
+    dec.round = round;
+    (out.decoupling = out.decoupling || []).push(dec);
+  } else if (decouplingOn) {
     // 布局任务报 completed 不等于锚点坐标已结算。读旧坐标会把电容"挪到旧位置上再加偏移"，
     // 结果是乱跑且不报错——所以先给画布一点时间。
     await sleep(400);
@@ -2593,6 +2746,8 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   }
   const nums = attempts.map(errRank);
   rounds.push({ round, sizeMm, fingerprint, pads: bbox ? bbox.pads : null,
+    sizeGateHit: gate ? gate.hit : null,
+    sizeGateTries: gate ? (gate.tries || []).length : null,
     keepouts: keepouts.filter(k => k.ok).length, attempts,
     slotCount: slotGeom.slots.length, trappedPads: trappedPads.length,
     escapeBlocked: escapeBlocked.length,

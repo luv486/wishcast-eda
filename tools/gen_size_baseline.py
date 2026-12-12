@@ -103,19 +103,23 @@ def _samples(out_dir: Path, patterns: list[str]) -> list[dict]:
     return rows
 
 
+def _quantile(s: list[float], p: float) -> float:
+    """线性插值分位数（与 statistics.quantiles inclusive 一致，自己写是为了不依赖版本）。"""
+    if not s:
+        return 0.0
+    if len(s) == 1:
+        return s[0]
+    k = (len(s) - 1) * p
+    lo, hi = int(k), min(int(k) + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
 def _iqr_keep(areas: list[float]) -> tuple[list[float], list[float], dict]:
     """返回 (留下, 剔除, 统计)。样本 <4 不过滤 —— IQR 在 3 个点上没有意义。"""
     if len(areas) < 4:
         return list(areas), [], {"rule": "n<4 不过滤"}
     s = sorted(areas)
-
-    def q(p: float) -> float:
-        # 线性插值分位数（与 statistics.quantiles 的 inclusive 一致，自己写是为了不依赖版本）
-        k = (len(s) - 1) * p
-        lo, hi = int(k), min(int(k) + 1, len(s) - 1)
-        return s[lo] + (s[hi] - s[lo]) * (k - lo)
-
-    q1, q3 = q(0.25), q(0.75)
+    q1, q3 = _quantile(s, 0.25), _quantile(s, 0.75)
     iqr = q3 - q1
     lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
     keep = [a for a in s if lo <= a <= hi]
@@ -137,9 +141,32 @@ def build(out_dir: Path, min_n: int = 3, patterns: list[str] | None = None) -> d
         keep, drop, stat = _iqr_keep(areas)
         if len(keep) < min_n:
             continue
+        kept = [i for i in items if i["area"] in keep]
+        # 长宽中位数：给「定框布局」当目标外形用（2026-12-13）。
+        # 只记面积不够 —— 面积相同但 40×25 和 32×32 是两种板，
+        # 定框要的是形状，而形状不能从面积反推。
+        ws = [float(i["sizeMm"][0]) for i in kept]
+        hs = [float(i["sizeMm"][1]) for i in kept]
+        area_med = statistics.median(keep)
+        # 标称外形 = **真实存在过的那一块**（面积最接近中位数的样本）。
+        # 不拿"W 中位 × H 中位"去拼一个组合值：33.13 和 32.89 各自都是出现过最多的值，
+        # 但它俩拼起来的 33.13×32.89 从来没有任何一跑做出过。拿一个虚构外形当目标，
+        # 尺寸守门就会一直判"不合格"（2026-12-13 差点这么干）。
+        nominal = min(kept, key=lambda i: abs(i["area"] - area_med))
         out[key] = {
             "n": len(keep),
-            "areaMedianMm2": round(statistics.median(keep), 1),
+            "areaMedianMm2": round(area_med, 1),
+            "sizeMedianMm": [round(statistics.median(ws), 2),
+                             round(statistics.median(hs), 2)],
+            # 标称外形：尺寸守门的目标（"抽到与它一致的那一次才放行"）
+            "sizeNominalMm": [float(nominal["sizeMm"][0]), float(nominal["sizeMm"][1])],
+            "nominalRun": nominal["run"],
+            # P75 给「定框布局」用，中位数给「尺寸合理性判定」用 —— 两个口径服务两个目标：
+            # 判定要"典型值"（中位），定框要"装得下"（P75）。用中位当框，等于有一半历史板
+            # 放不进这个框；2026-12-13 v20 就是这么卡死的（33.13 框内引擎原地挣扎，
+            # 600s 被砍，产物为空）。
+            "sizeP75Mm": [round(_quantile(sorted(ws), 0.75), 2),
+                          round(_quantile(sorted(hs), 0.75), 2)],
             "keepAreas": sorted(keep),
             "droppedAreas": sorted(drop),
             "report": sorted({i["run"] for i in items if i["area"] in keep}),
@@ -173,6 +200,7 @@ def main() -> int:
     for key, g in data["groups"].items():
         print(f"\n{key}")
         print(f"  n={g['n']}  中位数 {g['areaMedianMm2']}mm²  "
+              f"外形中位 {g['sizeMedianMm'][0]}×{g['sizeMedianMm'][1]}mm  "
               f"区间 [{g['iqr'].get('lo')}, {g['iqr'].get('hi')}]  {g['iqr'].get('rule')}")
         print(f"  留: {g['keepAreas']}")
         if g["droppedAreas"]:
