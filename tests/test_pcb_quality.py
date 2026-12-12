@@ -267,14 +267,26 @@ class TestSizeOutlier(unittest.TestCase):
 
 
 class TestRealSizeReplay(unittest.TestCase):
-    """真实产物回放：v4/v6 是已知异常，v12–v18 除 v14 外都不该被判尺寸异常。"""
+    """真实产物回放。
+
+    ⚠ 2026-12-13 教训：这个测试原本断言 `v4 → True`（判 size_outlier），
+    基线从 n=7（中位数 1106.8）扩到 n=8（中位数 1104.3，多了 v19）之后，
+    v4 的偏差从 −15.02% 变成 **−14.83%**，标签直接翻转、测试变红。
+
+    结论不是"基线变了要跟着改断言"，而是 **v4 从来不是一个可靠的异常样本** ——
+    它离 15% 阈值只有 0.02 个百分点，基线多一块正常板就足以把它拉回线内。
+    这类"边界样本"不能当"抓到了异常"的证据，所以下面把它从布尔断言里拿掉，
+    改成断言"它确实骑在阈值上（14~16 个百分点）"，并且**两种结果都接受**。
+    """
 
     def test_known_runs(self):
         from wishcast.backends import _load_size_baseline  # noqa: PLC0415
         b = _load_size_baseline()
         if not (b.get("groups") or {}):
             self.skipTest("没有基线文件")
-        expect = {4: True, 6: True, 8: False, 12: False, 13: False,
+        # 只断言"稳的"：v6 是 +80%（板框翻倍那块），v8/v12-v18 必须不误判。
+        # v4 被单独拎出来当边界样本看（见下方 test_v4_is_borderline）。
+        expect = {6: True, 8: False, 12: False, 13: False,
                   14: False, 15: False, 16: False, 17: False, 18: False}
         seen = 0
         for v, want in expect.items():
@@ -297,6 +309,58 @@ class TestRealSizeReplay(unittest.TestCase):
                 self.assertEqual(got, want)
         if not seen:
             self.skipTest("out/ds1_v4..v18 不在本机")
+
+
+    def test_v4_is_borderline(self):
+        """v4 骑在 15% 阈值上：只验证"判定与偏差一致"，不验证"它被判异常"。
+
+        v4 = 940.5mm²（板框方向修正前，偏小）。基线 n=7 时偏差 −15.02% 判异常，
+        n=8 时 −14.83% 判正常。**同一块板、同一份代码，标签随基线样本数翻转**，
+        所以它是边界样本，不能当"异常检测生效"的证据。
+        """
+        from wishcast.backends import _load_size_baseline  # noqa: PLC0415
+        sys.path.insert(0, str(ROOT / "tools"))
+        from gen_size_baseline import spec_key  # noqa: E402, PLC0415
+        key = spec_key({
+            "board_type": "buck",
+            "functions": ["buck", "bus_i2c", "display_oled", "mcu", "sensor_temp_humidity"],
+            "power": {"input_voltage_v": 12, "output_voltage_v": 3.3, "output_current_a": 0.5},
+        })
+        b = _load_size_baseline()
+        grp = (b.get("groups") or {}).get(key) or {}
+        med = grp.get("areaMedianMm2")
+        if not med:
+            self.skipTest("基线里没有该需求分组")
+
+        p = ROOT / "out" / "ds1_v4" / "eda_project.json"
+        if not p.exists():
+            self.skipTest("out/ds1_v4 不在本机")
+        d = json.loads(p.read_text(encoding="utf-8"))
+        sz = (d.get("pcb_layout") or {}).get("sizeMm")
+        if not sz:
+            self.skipTest("v4 没有板框尺寸")
+        area = float(sz[0]) * float(sz[1])
+        dev_pct = (area - float(med)) / float(med) * 100.0
+
+        # ① 它确实贴着阈值 —— 这条才是"边界"的定义，比布尔标签稳定得多
+        self.assertGreaterEqual(abs(dev_pct), 14.0,
+                                f"v4 已不是边界样本（偏离 {dev_pct:.2f}%），本测试的前提失效，需重写")
+        self.assertLessEqual(abs(dev_pct), 16.0,
+                             f"v4 已远离阈值（偏离 {dev_pct:.2f}%），本测试的前提失效，需重写")
+
+        # ② 判定必须与未舍入的偏差一致（防"先四舍五入再比较"的老 bug 复现）
+        sp = ROOT / "out" / "ds1_v4" / "spec.json"
+        spec = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None
+        r = _apply_quality_gate({
+            "verdict": d.get("pcb_verdict"),
+            "widthClasses": d.get("pcb_width_classes"),
+            "widthGrid": d.get("pcb_width_grid"),
+            "widthAttempts": d.get("pcb_width_attempts"),
+            "layout": d.get("pcb_layout"),
+        }, spec=spec)
+        got = "size_outlier" in ((r.get("quality") or {}).get("reasons") or [])
+        self.assertEqual(got, abs(dev_pct) > 15.0,
+                         f"判定与偏差不一致：dev={dev_pct:.2f}% 却判 size_outlier={got}")
 
 
 if __name__ == "__main__":

@@ -95,5 +95,11 @@ eq("DS1 SDA 接 SDA", ds.get("SDA"), "SDA")
 rules2 = LcedaBackend._net_rules([BOM[1]])
 ok("无 OLED 时无 DS1 规则", not [x for x in rules2 if x["ref"] == "DS1"])
 
-print(f"\n{'-' * 40}\n{PASS} passed, {FAIL} failed")
-sys.exit(0 if FAIL == 0 else 1)
+# 断言本身仍在模块层执行（这个文件是自跑脚本风格），但**失败必须抛出去**，
+# 否则 `unittest discover` 导入它时只看到"跑完了"，FAIL 被静默吞掉。
+if FAIL:
+    raise AssertionError(f"test_module_pick: {FAIL} 项断言失败")
+
+if __name__ == "__main__":
+    print(f"\n{'-' * 40}\n{PASS} passed, {FAIL} failed")
+    sys.exit(0)
