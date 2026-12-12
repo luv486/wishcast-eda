@@ -1941,7 +1941,8 @@ class LcedaBackend:
                     sid, result["projectUuid"], result["schematicUuid"],
                     out_dir, friendly, pcb_layers, pcb_rounds,
                     max_size_mm=(spec.constraints or {}).get("board_size_mm"),
-                    decoupling_pairs=self._decoupling_pairs(bom))
+                    decoupling_pairs=self._decoupling_pairs(bom),
+                    spec=spec)
         finally:
             self.close_session(sid)
 
@@ -2070,7 +2071,8 @@ class LcedaBackend:
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
                        out_dir: Path, title: str, copper_layers: int = 2,
                        rounds: int = 3, max_size_mm: list | None = None,
-                       decoupling_pairs: dict | None = None) -> dict[str, Any]:
+                       decoupling_pairs: dict | None = None,
+                       spec: Any = None) -> dict[str, Any]:
         """PCB 阶段：布局→板框→参数化布线→GND 覆铜→丝印→DRC→制造三件套。
 
         实现依据 tools/pcb_probe 第七发（commit f2abf4d）真机 PASS 的同款流程；
@@ -2175,7 +2177,7 @@ class LcedaBackend:
             res["note"] = ((res.get("note") or "") + "；" + msg).strip("；")
         # 质量门最后跑：此时 verdict / 覆铜降级 / 尺寸都已定稿，读到的是最终态。
         # 放在前面会被覆铜那段的 PASS→PASS_WITH_WARNING 覆盖掉判断条件。
-        _apply_quality_gate(res)
+        _apply_quality_gate(res, spec=spec)
         return res
 
     @staticmethod
@@ -2208,8 +2210,85 @@ class LcedaBackend:
 _OFF_GRID_MAX_PCT = 10.0
 _PREFERRED_PROFILE = "std-grid"
 
+# 尺寸基线：同一句需求、同一代代码，板子该有多大。基线文件由
+# tools/gen_size_baseline.py 离线生成（进 git，可评审），运行时只查表、不自增。
+# 自增长的基线是黑箱：第一次就偏了 30% 的板子进了基线，下次它就"合理"了。
+_SIZE_BASELINE_PATH = Path(__file__).resolve().parent / "baselines" / "size_baseline.json"
+_SIZE_TOLERANCE = 0.15          # 面积偏离中位数超过 15% 判异常（用户口径）
+_SIZE_BASELINE_CACHE: dict[str, Any] | None = None
 
-def _apply_quality_gate(res: dict[str, Any]) -> dict[str, Any]:
+
+def _size_key(spec: Any) -> str:
+    """与 tools/gen_size_baseline.py 的 spec_key 必须逐字节一致，否则查不到基线。
+
+    不用需求原文：措辞会变（多说一句"要能过回流焊"就换一组），
+    而板型 + 功能集 + 输入/输出/电流才真正决定板子多大。
+    """
+    if spec is None:
+        return ""
+
+    def g(k: str) -> Any:
+        if isinstance(spec, dict):
+            return spec.get(k)
+        return getattr(spec, k, None)
+
+    def num(x: Any) -> str:
+        if x is None:
+            return "-"
+        try:
+            return f"{float(x):g}"
+        except (TypeError, ValueError):
+            return str(x)
+
+    p = g("power")
+
+    def pget(k: str) -> Any:
+        """power 在真实链路里是 PowerSpec（dataclass），在测试/落盘里是 dict。
+
+        第一版这里直接 `p.get(...)`，单测全绿、真机一跑就 AttributeError
+        —— 又是「单测喂的数据类型和真实链路不一样」。两种都要认。
+        """
+        if p is None:
+            return None
+        return p.get(k) if isinstance(p, dict) else getattr(p, k, None)
+
+    fns = sorted(g("functions") or [])
+    return "|".join([
+        str(g("board_type") or "unknown"),
+        ",".join(fns) or "-",
+        f"{num(pget('input_voltage_v'))}->{num(pget('output_voltage_v'))}"
+        f"@{num(pget('output_current_a'))}A",
+    ])
+
+
+def _load_size_baseline() -> dict[str, Any]:
+    """读一次缓存。读不到就当空基线（不判尺寸，也不臆造合格）。"""
+    global _SIZE_BASELINE_CACHE
+    if _SIZE_BASELINE_CACHE is None:
+        try:
+            _SIZE_BASELINE_CACHE = json.loads(_SIZE_BASELINE_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _SIZE_BASELINE_CACHE = {"groups": {}}
+    return _SIZE_BASELINE_CACHE
+
+
+def _area_mm2(size_mm: Any) -> float | None:
+    """面积**不舍入**：判定用原值。
+
+    第一版在这里 round(…, 1)，结果 1150.023 变成 1150.0，偏差正好卡在 15.00%，
+    边界样本被吞掉（单测 test_just_over_fifteen 抓到）。判据与显示必须分开：
+    判据用原值，显示才舍入。
+    """
+    try:
+        if not size_mm or len(size_mm) < 2:
+            return None
+        return float(size_mm[0]) * float(size_mm[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _apply_quality_gate(res: dict[str, Any], spec: Any = None,
+                        baseline: dict[str, Any] | None = None) -> dict[str, Any]:
     """把「过了但降了档」如实标出来。原地改 res，返回同一个对象。
 
     只在已经判定为通过时生效：FAILED 板子的 quality 没有意义，
@@ -2244,6 +2323,35 @@ def _apply_quality_gate(res: dict[str, Any]) -> dict[str, Any]:
         det["widthAttempts"] = len(atts)
         if len(atts) > 1:
             det["widthProfiles"] = [a.get("profile") for a in atts if isinstance(a, dict)]
+
+    # 尺寸合理性：同样的需求、同一代代码，板子该在一个量级。
+    # 2026-12-12 的十次真机里同时出现过 941mm²（板框旋转方向错之前的板子）和
+    # 1988mm²（板框翻倍那次）—— 两次 DRC 都是 0、都判了 PASS。
+    # 「撞不撞」和「板子是不是大了一倍」是两个问题，后者只能靠横向比较看出来。
+    area = _area_mm2((res.get("layout") or {}).get("sizeMm"))
+    if area is not None:
+        det["areaMm2"] = round(area, 1)
+    baseline = baseline if baseline is not None else _load_size_baseline()
+    key = _size_key(spec) if spec is not None else ""
+    grp = (baseline.get("groups") or {}).get(key) if key else None
+    if area is not None and grp:
+        try:
+            med = float(grp.get("areaMedianMm2"))
+        except (TypeError, ValueError):
+            med = 0.0
+        if med > 0:
+            dev = (area - med) / med
+            det["sizeMedianMm2"] = med
+            # 保留两位：判定用的是未舍入值，只印一位的话 15.02% 会显示成 15.0%，
+            # 看上去像"正好 15% 不该判"（v4 的真实情况），这种显示与判据对不上最招人怀疑。
+            det["sizeDevPct"] = round(dev * 100, 2)
+            det["sizeBaselineN"] = grp.get("n")
+            if abs(dev) > _SIZE_TOLERANCE:
+                why.append("size_outlier")
+    elif area is not None:
+        # 查过表、没命中（新需求或老产物）—— 写 null 而不是不写。
+        # 「没基线所以没判」和「判过、没问题」必须能区分开。
+        det["sizeBaseline"] = None
 
     if why:
         q = dict(res.get("quality") or {})

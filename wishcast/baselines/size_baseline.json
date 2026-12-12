@@ -1,0 +1,41 @@
+{
+  "generated_by": "tools/gen_size_baseline.py",
+  "generated_from": "D:/ai_work/projects/jlc-eda-agent/out",
+  "source_glob": [
+    "ds1_v1[2-9]"
+  ],
+  "samples_scanned": 7,
+  "min_n": 3,
+  "groups": {
+    "buck|buck,bus_i2c,display_oled,mcu,sensor_temp_humidity|12->3.3@0.5A": {
+      "n": 7,
+      "areaMedianMm2": 1106.8,
+      "keepAreas": [
+        1098.6,
+        1100.6,
+        1101.9,
+        1106.8,
+        1136.5,
+        1177.9,
+        1193.7
+      ],
+      "droppedAreas": [],
+      "report": [
+        "ds1_v12",
+        "ds1_v13",
+        "ds1_v14",
+        "ds1_v15",
+        "ds1_v16",
+        "ds1_v17",
+        "ds1_v18"
+      ],
+      "iqr": {
+        "rule": "IQR×1.5",
+        "q1": 1101.2,
+        "q3": 1157.2,
+        "lo": 1017.3,
+        "hi": 1241.1
+      }
+    }
+  }
+}

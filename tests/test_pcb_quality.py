@@ -170,5 +170,134 @@ class TestRealRunsReplay(unittest.TestCase):
         self.assertIn("37.4%", txt)
 
 
+class TestSizeOutlier(unittest.TestCase):
+    """面积合理性：偏离同类中位数 ±15% 判 size_outlier。
+
+    基线不在运行时学，由 tools/gen_size_baseline.py 离线生成进 git ——
+    这里直接注入假基线，测的是判据本身。
+    """
+
+    KEY = "buck|buck|12->3.3@0.5A"
+
+    def _spec(self):
+        return {"board_type": "buck", "functions": ["buck"],
+                "power": {"input_voltage_v": 12, "output_voltage_v": 3.3,
+                          "output_current_a": 0.5}}
+
+    def _base(self, med, n=7):
+        return {"groups": {self.KEY: {"n": n, "areaMedianMm2": med}}}
+
+    def _run(self, w, h, med=1000.0, base=None, spec="default"):
+        r = _res(rows=[_row(10, 100.0, True)])
+        r["layout"] = {"sizeMm": [str(w), str(h)]}
+        return _apply_quality_gate(
+            r, spec=self._spec() if spec == "default" else spec,
+            baseline=self._base(med) if base is None else base)
+
+    def test_within_tolerance(self):
+        r = self._run(33, 33)       # 1089 vs 1000 → +8.9%
+        self.assertEqual(r["quality"]["grade"], "OK")
+        self.assertNotIn("size_outlier", r["quality"]["reasons"])
+        self.assertEqual(r["quality"]["detail"]["sizeDevPct"], 8.9)
+
+    def test_exactly_fifteen_not_outlier(self):
+        """1150/1000 正好 15.0%：阈值是「超过」，边界不判。"""
+        r = self._run(50, 23)       # 1150
+        self.assertEqual(r["quality"]["grade"], "OK")
+
+    def test_just_over_fifteen(self):
+        r = self._run(50.001, 23)   # 1150.02 → 15.002%
+        self.assertEqual(r["quality"]["grade"], "DEGRADED")
+        self.assertIn("size_outlier", r["quality"]["reasons"])
+
+    def test_too_small_also_counts(self):
+        """偏小同样算 —— v4 的 940mm² 就是偏小那一侧，不能只抓大板。"""
+        r = self._run(28.93, 32.51, med=1106.8)   # -15.02%
+        self.assertIn("size_outlier", r["quality"]["reasons"])
+        self.assertLess(r["quality"]["detail"]["sizeDevPct"], 0)
+
+    def test_no_baseline_does_not_judge(self):
+        """没有基线就不判，但必须留痕 sizeBaseline=None，不能和「判过合格」混。"""
+        r = self._run(40, 40, base={"groups": {}})
+        self.assertEqual(r["quality"]["grade"], "OK")
+        self.assertIsNone(r["quality"]["detail"]["sizeBaseline"])
+
+    def test_no_spec_does_not_judge(self):
+        r = self._run(40, 40, spec=None)
+        self.assertNotIn("size_outlier", r["quality"]["reasons"])
+        self.assertIsNone(r["quality"]["detail"]["sizeBaseline"])
+
+    def test_missing_size_does_not_judge(self):
+        """板框尺寸读不到：不臆造面积，也不判。"""
+        r = _apply_quality_gate(_res(rows=[_row(10, 100.0, True)]),
+                                spec=self._spec(), baseline=self._base(1000.0))
+        self.assertNotIn("areaMm2", r["quality"]["detail"])
+        self.assertNotIn("size_outlier", r["quality"]["reasons"])
+
+    def test_key_from_real_spec_object(self):
+        """真实链路传的是 Spec/PowerSpec dataclass，不是 dict。
+
+        2026-12-13 真机 v19 就是因为 `_size_key` 只认 dict、对 PowerSpec 调 .get()
+        直接 AttributeError —— 而当时 23 项单测全绿。这条测试专门堵这个洞：
+        喂真对象，不喂 dict。
+        """
+        from wishcast.backends import _size_key  # noqa: PLC0415
+        from wishcast.parser import parse_wish  # noqa: PLC0415
+        s = parse_wish("12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器")
+        self.assertEqual(type(s.power).__name__, "PowerSpec")
+        self.assertEqual(_size_key(s),
+                         "buck|buck,bus_i2c,display_oled,mcu,sensor_temp_humidity|12->3.3@0.5A")
+        # 对象与等价 dict 必须同 key，否则运行时查不到离线生成的基线
+        self.assertEqual(_size_key(s), _size_key(
+            {"board_type": s.board_type, "functions": s.functions,
+             "power": s.power.to_dict()}))
+
+    def test_key_matches_generator(self):
+        """运行时 _size_key 与离线生成器 spec_key 必须逐字节一致，否则永远查不到基线。"""
+        sys.path.insert(0, str(ROOT / "tools"))
+        from gen_size_baseline import spec_key  # noqa: E402
+        from wishcast.backends import _size_key  # noqa: E402
+        for spec in (
+            self._spec(),
+            {"board_type": "boost", "functions": ["boost", "display_oled"],
+             "power": {"input_voltage_v": 5, "output_voltage_v": 12.0, "output_current_a": 1}},
+            {"board_type": "buck", "functions": [], "power": {}},
+        ):
+            self.assertEqual(_size_key(spec), spec_key(spec))
+
+
+class TestRealSizeReplay(unittest.TestCase):
+    """真实产物回放：v4/v6 是已知异常，v12–v18 除 v14 外都不该被判尺寸异常。"""
+
+    def test_known_runs(self):
+        from wishcast.backends import _load_size_baseline  # noqa: PLC0415
+        b = _load_size_baseline()
+        if not (b.get("groups") or {}):
+            self.skipTest("没有基线文件")
+        expect = {4: True, 6: True, 8: False, 12: False, 13: False,
+                  14: False, 15: False, 16: False, 17: False, 18: False}
+        seen = 0
+        for v, want in expect.items():
+            p = ROOT / "out" / f"ds1_v{v}" / "eda_project.json"
+            if not p.exists():
+                continue
+            seen += 1
+            with self.subTest(run=f"v{v}"):
+                d = json.loads(p.read_text(encoding="utf-8"))
+                sp = ROOT / "out" / f"ds1_v{v}" / "spec.json"
+                spec = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None
+                r = _apply_quality_gate({
+                    "verdict": d.get("pcb_verdict"),
+                    "widthClasses": d.get("pcb_width_classes"),
+                    "widthGrid": d.get("pcb_width_grid"),
+                    "widthAttempts": d.get("pcb_width_attempts"),
+                    "layout": d.get("pcb_layout"),
+                }, spec=spec)
+                got = "size_outlier" in ((r.get("quality") or {}).get("reasons") or [])
+                self.assertEqual(got, want)
+        if not seen:
+            self.skipTest("out/ds1_v4..v18 不在本机")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

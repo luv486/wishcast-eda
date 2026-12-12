@@ -54,6 +54,8 @@ def _write_plan_md(spec, plan, path: Path):
 _QUALITY_REASON_TEXT = {
     "profile_downgraded": "线宽档退到 {profile}（首选档是 std-grid）",
     "off_grid_width": "{offGridPct}% 的走线长度不在标准线宽网格上",
+    "size_outlier": ("面积 {areaMm2}mm² 偏离同类中位数 {sizeMedianMm2}mm² 达 {sizeDevPct}%"
+                     "（基线 n={sizeBaselineN}）"),
     "pour_incomplete": "GND 覆铜缺面",
     "pour_rolled_back": "覆铜已回滚",
     "unwired_refs": "有器件焊盘没连网络",
@@ -749,6 +751,13 @@ def main(argv: list[str] | None = None) -> int:
                             if _sk:
                                 print(f"    · 本体框跳过 {len(_sk)} 个："
                                       + "、".join(f"{x.get('ref')}（{x.get('why')}）" for x in _sk[:3]))
+                        # 尺寸基准：不降级时也要印。只印「面积 1136mm²」没有参照系，
+                        # 用户没法判断这块是不是偏大；同类中位数与偏离百分比才让人有数。
+                        _qd = _q.get("detail") or {}
+                        if _qd.get("areaMm2") and _qd.get("sizeMedianMm2"):
+                            print(f"  · 尺寸基准：面积 {_qd['areaMm2']}mm²"
+                                  f"，同类中位数 {_qd['sizeMedianMm2']}mm²"
+                                  f"（n={_qd.get('sizeBaselineN')}），偏离 {_qd.get('sizeDevPct')}%")
                         if pcb.get("note"):
                             print(f"  ! {pcb.get('note')}")
                         # 去耦重定位：配对、距离、跳过原因。只报「已优化」等于没证据，
