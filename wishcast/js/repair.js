@@ -1,6 +1,39 @@
 var WISHCAST_REPAIR = (function () {
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+  // 规则外引脚审计：把官方网表里"规则没管到的脚"分成有网 / 空网两堆。
+  //
+  // 为什么需要它：pin_check 的 total 是**规则条数**，不是板上引脚数。所以
+  // "46/46 全绿" 只证明"规则写到的 46 个脚接对了"，对规则外的脚一无所知。
+  // 2026-12-10 的 OLED 事故就是这么发生的：规则表里没有 OLED，它的 4 个脚一个网
+  // 都没接，而复核 50/50 全绿、DRC 0、覆铜 2/2 —— 一块声称"带 OLED 显示"的板
+  // 实际什么都没连。当时唯一能发现它的是 PCB 侧的 _unwired_refs，只印一句警告。
+  //
+  // 刻意**不归类**（不猜"这个空脚是 NC 还是漏接"）：
+  //   · Type-C 的 A1~B12 未用脚本来就该空着，漏报无害、误报成错会逼人忽略警报；
+  //   · 器件类型在网表里只有 designator 前缀可循，按前缀猜出来的"精确分类"是假精确。
+  // 所以只如实分成两堆交给人看：有网（意外连接 / 引擎自己补的）和空网（漏接候选）。
+  // 明细落盘后再要分类随时能加工，不必现在猜。
+  function classifyUnruled(byDesig, nameOf, ruleKeys) {
+    var res = { total: 0, ruled: 0, unruled: 0, wired: [], empty: [] };
+    var keys = ruleKeys || {};
+    var names = nameOf || {};
+    for (var dg in byDesig) {
+      var pins = byDesig[dg] || {};
+      for (var pn in pins) {
+        res.total++;
+        var k = dg + '.' + String(pn);
+        if (keys[k]) { res.ruled++; continue; }
+        res.unruled++;
+        var raw = pins[pn];
+        var net = (raw === undefined || raw === null) ? '' : String(raw);
+        var rec = { ref: dg, pin: String(pn), name: names[k] || '', net: net };
+        if (net) res.wired.push(rec); else res.empty.push(rec);
+      }
+    }
+    return res;
+  }
+
   function makeKit(ctx) {
     var eda = ctx.eda, base = ctx.base, CFG = ctx.cfg, out = ctx.out;
     var pinNetList = ctx.pinNetList || [];
@@ -39,6 +72,9 @@ var WISHCAST_REPAIR = (function () {
       var nlRaw = peelVal(await eda.sch_Netlist.getNetlist('JLCEDA'));
       var nl = typeof nlRaw === 'string' ? JSON.parse(nlRaw) : nlRaw;
       var byDesig = {};
+      // 引脚名单独存一份：byDesig 的值是网络名字符串，下面的逐脚比对直接当字符串用，
+      // 改成对象会破坏那条路径。审计要名字只是为了让人看懂"哪个脚空了"。
+      var nameOf = {};
       var comps = (nl && nl.components) || {};
       for (var ck in comps) {
         var cc = comps[ck] || {};
@@ -46,7 +82,10 @@ var WISHCAST_REPAIR = (function () {
         if (!dg) continue;
         var m = {};
         var pm = cc.pinInfoMap || {};
-        for (var pn in pm) m[String(pn)] = String((pm[pn] || {}).net || '');
+        for (var pn in pm) {
+          m[String(pn)] = String((pm[pn] || {}).net || '');
+          nameOf[dg + '.' + String(pn)] = String((pm[pn] || {}).name || '');
+        }
         byDesig[dg] = m;
       }
       var hit = 0, bad = [], items = [], actual = {};
@@ -63,7 +102,19 @@ var WISHCAST_REPAIR = (function () {
         items.push({ ref: ent.ref, pinNumber: String(ent.pinNumber),
                      expect: String(ent.net), actual: String(got || '') });
       }
-      return { total: pinNetList.length, matched: hit, mismatched: bad, items: items, actual: actual };
+      // 全覆盖审计：上面那个循环只看**规则内**的脚，所以 "46/46 全绿" 的真实含义是
+      // "规则写到的 46 个脚对了"，不是"板上的脚都接上了"。2026-12-10 的 OLED 事故
+      // 就是这么漏的：规则里根本没有 OLED，4 个脚一个网都没接，复核照样 50/50 全绿、
+      // DRC 0、覆铜 2/2。数据其实一直在手上（byDesig 就是全部器件的全部脚），
+      // 只是从来没被拿去减规则集合。这里补的只是这个减法。
+      var ruleKeys = {};
+      for (var i2 = 0; i2 < pinNetList.length; i2++) {
+        ruleKeys[(desigOf(pinNetList[i2].ref) || pinNetList[i2].ref) + '.' +
+                 String(pinNetList[i2].pinNumber)] = 1;
+      }
+      var audit = classifyUnruled(byDesig, nameOf, ruleKeys);
+      return { total: pinNetList.length, matched: hit, mismatched: bad, items: items,
+               actual: actual, unruled: audit };
     }
 
     // 读一遍现存接线对象。不依赖自己的记账——注入的、EDA 自己补的对象也要能认出来。

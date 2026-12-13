@@ -153,10 +153,22 @@ const kit2 = WISHCAST_REPAIR.makeKit({
   router: WISHCAST_ROUTER, refreshDocs: kitRefresh,
 });
 let pc = null;
+// 规则外引脚审计的落盘裁剪（与生成链路同口径）：明细给人看，不参与判定，20 条够定位。
+// 这条审计来自 kit2.check() 的 unruled —— 生成链路与修复链路共用同一份 check()，
+// 所以不需要在这里重算，只是把它带出来。
+const CUT = 20;
+const packAudit = (p) => {
+  const u = p && p.unruled;
+  if (!u) return null;
+  return { allPins: u.total, ruled: u.ruled, unruled: u.unruled,
+           wiredCount: u.wired.length, emptyCount: u.empty.length,
+           wired: u.wired.slice(0, CUT), empty: u.empty.slice(0, CUT) };
+};
 try { pc = await kit2.check(); }
 catch (e) { out.error = '引脚复核失败：' + errStr(e); pc = null; }
 if (pc) {
-  out.pinCheck = { total: pc.total, matched: pc.matched, mismatched: pc.mismatched.slice(0, 30) };
+  out.pinCheck = { total: pc.total, matched: pc.matched, mismatched: pc.mismatched.slice(0, 30),
+                   unruled: packAudit(pc) };
   out.pinNets = pc.actual;
   out.steps.push('pinCheck');
   // 自愈范围：普通修复链路修全部错接引脚（%REPAIR_SCOPE% 展开为 pc.items）；
@@ -168,7 +180,8 @@ if (pc) {
       const rr = await kit2.repair(Object.assign({}, pc, { items: repairItems }), 2);
       out.repair = rr.rep;
       out.pinCheck = { total: rr.pc.total, matched: rr.pc.matched,
-                       mismatched: rr.pc.mismatched.slice(0, 30) };
+                       mismatched: rr.pc.mismatched.slice(0, 30),
+                       unruled: packAudit(rr.pc) };
       out.pinNets = rr.pc.actual;
       if (rr.rep.deleted.length || rr.rep.drawn.length) out.steps.push('repair');
     } catch (e) { out.repairErr = errStr(e); }

@@ -79,6 +79,33 @@ def _quality_reason_text(q: dict | None) -> str:
     return "；".join(parts)
 
 
+def _print_pin_audit(pc: dict, style: str = "  · ") -> None:
+    """印「规则外还有多少个脚没人管」。
+
+    为什么非印不可：`引脚复核 46/46` 的分母是**规则条数**，不是板上引脚数 ——
+    它只证明"规则写到的 46 个脚接对了"。2026-12-10 的 OLED 事故就是 4 个脚
+    一个网都没接、复核照样全绿。所以这里把全景摊开：规则内多少、规则外多少、
+    其中多少还空着（空着的就是漏接候选），并把空脚明细印出来给人判断。
+    `style` 区分两种报告的缩进（正常流程 / 修复流程）。
+    """
+    u = pc.get("unruled") or {}
+    if not u.get("allPins"):
+        return
+    empty = u.get("empty") or []
+    wired = u.get("wired") or []
+    tail = ""
+    if wired:
+        tail += f"，另有 {u.get('wiredCount') or len(wired)} 个规则外脚已被接上（意外连接？）"
+    print(f"{style}引脚全景：全板 {u['allPins']} 个脚，规则内 {u.get('ruled') or 0} 个"
+          f"（复核只覆盖这些），规则外 {u.get('unruled') or 0} 个"
+          f"（空网 {u.get('emptyCount', len(empty))} 个{tail}）")
+    for e in empty[:6]:
+        name = f"（{e['name']}）" if e.get("name") else ""
+        print(f"{style}  ! {e.get('ref')}.{e.get('pin')}{name} 没有任何网络")
+    if len(empty) > 6:
+        print(f"{style}  …另有 {len(empty) - 6} 个空脚，见 eda_project.json 的 pin_check.unruled")
+
+
 def _parse_fault(text: str | None) -> dict | None:
     """把 `U1.1=VOUT` 解析成 {ref, pinNumber, net}。自测用，解析失败就当没传。"""
     if not text or "=" not in text or "." not in text:
@@ -476,6 +503,7 @@ def main(argv: list[str] | None = None) -> int:
                       + ("" if not pc.get("mismatched") else f"，{len(pc['mismatched'])} 处不符"))
                 for m in (pc.get("mismatched") or [])[:8]:
                     print(f"  ! {m}")
+                _print_pin_audit(pc, style="  · ")
             rp3 = artifacts.get("repair") or {}
             if rp3.get("deleted") or rp3.get("drawn"):
                 print(f"自愈：{rp3.get('before')} → {rp3.get('after')} 个引脚对上"
@@ -626,6 +654,7 @@ def main(argv: list[str] | None = None) -> int:
                                   f"{len(miss)} 处不符")
                             for m in miss[:6]:
                                 print(f"  ! {m}")
+                        _print_pin_audit(pc, style="  · ")
                     rp2 = artifacts.get("repair") or {}
                     if rp2.get("deleted") or rp2.get("drawn"):
                         print(f"自愈：{rp2.get('before')} → {rp2.get('after')} 个引脚对上"

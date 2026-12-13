@@ -1123,10 +1123,20 @@ try {
 
   out.stage = 'pinCheck';
   let pc0 = null;
+  // 规则外引脚审计的落盘裁剪条数：明细只用来给人看，不参与判定，20 条够定位
+  const CUT = 20;
+  const packAudit = (pc) => {
+    const u = pc && pc.unruled;
+    if (!u) return null;
+    return { allPins: u.total, ruled: u.ruled, unruled: u.unruled,
+             wiredCount: u.wired.length, emptyCount: u.empty.length,
+             wired: u.wired.slice(0, CUT), empty: u.empty.slice(0, CUT) };
+  };
   if ((CFG.routeMode || 'own') !== 'auto' && pinNetList.length) {
     try {
       pc0 = await kit.check();
-      out.pinCheck = { total: pc0.total, matched: pc0.matched, mismatched: pc0.mismatched.slice(0, 20) };
+      out.pinCheck = { total: pc0.total, matched: pc0.matched, mismatched: pc0.mismatched.slice(0, 20),
+                       unruled: packAudit(pc0) };
       out.pinNets = pc0.actual;
       out.steps.push('pinCheck');
     } catch (e) { out.pinCheckErr = String((e && e.message) || e).slice(0, 200); }
@@ -1138,7 +1148,8 @@ try {
       const rr = await kit.repair(pc0, 2);
       out.repair = rr.rep;
       out.pinCheck = { total: rr.pc.total, matched: rr.pc.matched,
-                       mismatched: rr.pc.mismatched.slice(0, 20) };
+                       mismatched: rr.pc.mismatched.slice(0, 20),
+                       unruled: packAudit(rr.pc) };
       out.pinNets = rr.pc.actual;
       // 自愈会删并重建对象，计数口径跟着刷新，否则会打出"16/13 个符号"这种自相矛盾的数
       out.flagsAdded = (out.flagAdded || []).length;
