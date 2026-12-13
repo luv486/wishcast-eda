@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wishcast · 一句话，一块能下单的板</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fbfaf7;color:#17181a;
+  font:15px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:860px;margin:0 auto;padding:56px 24px 96px}
+h1{font-size:34px;line-height:1.28;margin:0 0 14px;letter-spacing:-.02em;font-weight:600}
+h2{font-size:15px;margin:64px 0 18px;font-weight:600;letter-spacing:.08em;color:#8a8578;text-transform:uppercase}
+p{margin:0 0 14px}
+.lede{font-size:17px;color:#4a4d52;max-width:640px}
+.tag{display:inline-block;font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:#1f4e79;background:#eaf0f6;border-radius:3px;padding:5px 8px;margin-bottom:22px;letter-spacing:.04em}
+.card{background:#fff;border:1px solid #e8e4da;border-radius:10px;padding:20px 22px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.mono{font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:13.5px}
+.kv dt{color:#8a8578}
+.kv dd{margin:0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#e8e4da;
+  border:1px solid #e8e4da;border-radius:10px;overflow:hidden}
+.stat{background:#fff;padding:16px 14px}
+.stat b{display:block;font:600 24px/1.1 -apple-system,sans-serif;letter-spacing:-.02em}
+.stat span{display:block;font-size:12px;color:#8a8578;margin-top:5px;line-height:1.45}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:640px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+th{text-align:left;font-weight:600;font-size:12px;color:#8a8578;padding:0 10px 8px 0;
+  border-bottom:1px solid #e8e4da;letter-spacing:.03em}
+td{padding:11px 10px 11px 0;border-bottom:1px solid #f0ece3;vertical-align:top}
+td:first-child{width:132px;font-weight:500}
+td:nth-child(2){width:104px;font-family:ui-monospace,monospace;font-size:13px}
+.ok{color:#2f7d4f}.warn{color:#b45309}
+.board{display:grid;grid-template-columns:340px 1fr;gap:26px;align-items:start}
+pre{background:#1c1f24;color:#e6e3dc;border-radius:8px;padding:16px 18px;
+  font:12.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;
+  white-space:pre-wrap;word-break:break-word}
+.note{font-size:13px;color:#6b6f76;border-left:2px solid #e8e4da;padding-left:14px;margin-top:18px}
+ul{margin:0;padding-left:20px}li{margin-bottom:8px}
+.foot{margin-top:72px;padding-top:22px;border-top:1px solid #e8e4da;font-size:12.5px;color:#8a8578}
+@media(max-width:700px){.grid2,.board{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}
+  h1{font-size:26px}.wrap{padding:36px 18px 64px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="tag">wishcast · 许愿式硬件开发</div>
+<h1>一句话，一块能下单的板</h1>
+<p class="lede">输入一句中文需求，输出原理图、PCB、BOM 和嘉立创下单用的 Gerber。
+下面这一页不是效果图，是第 43 次真机跑的落盘数据 —— 包含它失败的那几次。</p>
+
+<h2>输入</h2>
+<div class="card mono" style="font-size:14px">12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器</div>
+
+<h2>输出</h2>
+<div class="grid2">
+  <div class="card">
+    <dl class="kv">
+      <dt>原理图</dt><dd>网络自适应布线（自研布线器，47 条短线，全部吸附 5mil 网格）</dd>
+      <dt>PCB</dt><dd>33.13×32.63 mm · 2 层 · 覆铜 2/2 面 · 散热孔 4 个</dd>
+      <dt>BOM</dt><dd>立创编号 + 替代料 + 实时报价字段</dd>
+      <dt>制造</dt><dd>gerber.zip / bom.xlsx / pnp.xlsx（下单格式）</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <svg viewBox="0 0 356 351" width="100%" role="img" aria-label="PCB 器件布局（真实坐标）" xmlns="http://www.w3.org/2000/svg"><rect x="8" y="8" width="340" height="335" rx="6" fill="#0f2a1d" stroke="#2b6b4a" stroke-width="1"/><rect x="133.3" y="60.4" width="19.5" height="11.8" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>C_BST</title></rect><rect x="254.7" y="191.4" width="11.8" height="19.5" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>C_COMP</title></rect><rect x="178.5" y="112.9" width="54.2" height="24.0" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>C_IN</title></rect><text x="205.5" y="124.9" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">C_IN</text><rect x="203.4" y="250.4" width="19.5" height="11.8" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>C_MCU1</title></rect><rect x="203.7" y="260.1" width="11.8" height="19.5" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>C_MCU2</title></rect><rect x="156.4" y="250.4" width="41.9" height="20.1" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>C_OUT</title></rect><text x="177.3" y="260.4" font-size="8.4" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">C_OUT</text><rect x="178.5" y="50.8" width="65.7" height="30.9" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>D1</title></rect><text x="211.3" y="66.3" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">D1</text><rect x="34.1" y="34.1" width="287.9" height="282.9" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>DS1</title></rect><text x="178.0" y="175.5" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">DS1</text><rect x="63.4" y="152.7" width="61.5" height="78.5" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>L1</title></rect><text x="94.1" y="191.9" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">L1</text><rect x="254.7" y="165.3" width="11.8" height="21.0" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>R_COMP</title></rect><rect x="195.4" y="86.8" width="11.8" height="20.9" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>R_FB1</title></rect><rect x="178.5" y="86.8" width="11.8" height="20.9" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>R_FB2</title></rect><rect x="271.6" y="165.3" width="11.8" height="21.0" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>R_PU1</title></rect><rect x="237.8" y="165.3" width="11.8" height="21.0" rx="1" fill="#8fae9b" fill-opacity="0.8" stroke="#0f2a1d" stroke-width="0.4"><title>R_PU2</title></rect><rect x="95.6" y="80.9" width="77.7" height="56.9" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>U1</title></rect><text x="134.5" y="109.4" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">U1</text><rect x="130.0" y="142.0" width="102.6" height="103.2" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>U3</title></rect><text x="181.3" y="193.6" font-size="10.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">U3</text><rect x="237.8" y="115.4" width="30.2" height="35.6" rx="1" fill="#c8a45c" fill-opacity="0.95" stroke="#0f2a1d" stroke-width="0.4"><title>U4</title></rect><text x="252.8" y="133.2" font-size="6.0" fill="#0f2a1d" text-anchor="middle" dominant-baseline="central" font-family="ui-monospace,monospace">U4</text></svg>
+    <p style="font-size:12px;color:#8a8578;margin:10px 0 0">真实器件坐标，来自 PCB 落盘数据；鼠标悬停看位号</p>
+  </div>
+</div>
+
+<h2>这一跑的数字</h2>
+<div class="stats">
+  <div class="stat"><b>57/57</b><span>引脚网络逐脚比对</span></div>
+  <div class="stat"><b>96</b><span>全板引脚，全部有交代</span></div>
+  <div class="stat"><b>0</b><span>PCB DRC（引擎已验证跑过）</span></div>
+  <div class="stat"><b>11/11</b><span>布线网络</span></div>
+  <div class="stat"><b>1081.0</b><span>板面积 mm²（中位偏离 -2.11%）</span></div>
+  <div class="stat"><b>33/42</b><span>历史真机跑通过次数</span></div>
+</div>
+
+<h2>每条指标，都能用另一种方式骗人</h2>
+<p>这是这一页最想让人看的部分。同样一个"通过"，取哪种口径可以得出完全相反的结论：</p>
+<div class="scroll"><table>
+<thead><tr><th>指标</th><th>这一跑</th><th>这项能怎么骗人</th><th>我们怎么防</th></tr></thead>
+<tbody><tr><td>引脚网络复核</td><td>57/57</td><td>分母是<b>规则条数</b>时，报告只会说"规则写到的脚对了"。2026-12-10 的 OLED 事故就是 4 个脚一个网没接、复核照样全绿、DRC 0。</td><td>分母改成全板引脚数，再把规则外的脚全部列出来（见下一行）</td></tr><tr><td>全板引脚交代</td><td>96 脚</td><td>只报"全绿"的检查，会让人以为板上每个脚都看过了。</td><td>96 脚 = 规则内 57 + 规则外 39；规则外的按器件功能判成 允许悬空 38 / 待定 1 / 缺陷 0</td></tr><tr><td>原理图 DRC</td><td>fatal 0 · error 0 · warn 0</td><td>warn 数不清零也能叫"通过"，但 warn 里混着真问题（CHECKFLOATPIN 就在里面）。</td><td>逐条分诊成阻塞 / 不影响 / 待确认，三条都指名到具体引脚</td></tr><tr><td>PCB DRC</td><td>0 条（已验证）</td><td>DRC 引擎没跑完就返回空列表，和"真的 0 条"长得一模一样。</td><td>先确认引擎真的跑过（<code>drc_verified</code>），再相信 0</td></tr><tr><td>布线</td><td>11/11</td><td>把"网络数"当"导线数"，或者只报规划不报落盘，都能得到好看的数。</td><td>逐段写入后回读几何：107 个顶点，网格外 0 个</td></tr><tr><td>网络连通</td><td>11/11</td><td>电源网络常靠同名符号表示、一条导线都没有，只数导线会把它误报成"缺网络"。</td><td>导线网络 + 纯符号网络分开数，再合起来判</td></tr><tr><td>板外形</td><td>33.13×32.63 mm</td><td>同一句话每次生成的尺寸不同，只看单次会以为它稳定。</td><td>守门目标 33.13×32.89 mm ±4%，这次抽 1 次命中</td></tr><tr><td>面积合理性</td><td>1081.0 mm²（-2.11%）</td><td>面积异常往往不是"板子大"，而是布局炸开了；它不会让任何一项检查变红。</td><td>对比同类历史中位 1104.3 mm²（n=8），超过 ±15% 判异常</td></tr><tr><td>散热孔</td><td>4 个保留</td><td>覆铜会顺手把过孔一起清掉，而 DRC 不会因此报错。</td><td>清铜时只删引擎自己加的孔，快照前后对比数量</td></tr><tr><td>线宽档位</td><td>std-grid · 偏离 100.0%</td><td>"能连上"不等于"能用"：0.15mm 的信号线做出来是能跑，但不上产线。</td><td>按网络类型分配宽度档，回读实测最窄 10mil / 8mil</td></tr></tbody>
+</table></div>
+
+<h2>稳定性：不是一次跑得好</h2>
+<p>同一句需求、同一份代码，跑了 42 次（33 次走到出板）。
+早期那几次正在暴露问题 —— 板子外形在 ±8.9% 之间跳，因为布局引擎的随机在它内部，
+没有种子可传。后来不试图控制它，改成<b>布局完量一次外形，不合格就重抽</b>：</p>
+<svg viewBox="0 0 720 180" width="100%" role="img" aria-label="历次真机跑的板面积" xmlns="http://www.w3.org/2000/svg"><rect x="46" y="12" width="662" height="142" fill="#f6f4ef"/><line x1="46" y1="47.5" x2="708" y2="47.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="83.0" x2="708" y2="83.0" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="118.5" x2="708" y2="118.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="128.0" x2="708" y2="128.0" stroke="#b45309" stroke-width="1" stroke-dasharray="4 3"/><text x="40" y="131.0" font-size="10" fill="#b45309" text-anchor="end" font-family="ui-monospace,monospace">1099</text><path d="M46.0,137.6 L128.8,74.0 L156.3,108.7 L183.9,137.6 L211.5,28.4 L239.1,85.6 L266.7,100.5 L294.2,128.3 L321.8,113.4 L349.4,137.6 L377.0,137.6 L404.6,112.9 L432.2,108.6 L459.8,136.2 L487.3,137.6 L514.9,137.6 L542.5,124.1 L570.1,41.7 L597.7,137.6 L625.2,137.6 L652.8,111.8 L680.4,128.0 L708.0,137.6" fill="none" stroke="#1f4e79" stroke-width="1.5" stroke-linejoin="round"/><circle cx="46.0" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="128.8" cy="74.0" r="2.6" fill="#1f4e79"/><circle cx="156.3" cy="108.7" r="2.6" fill="#1f4e79"/><circle cx="183.9" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="211.5" cy="28.4" r="2.6" fill="#1f4e79"/><circle cx="239.1" cy="85.6" r="2.6" fill="#1f4e79"/><circle cx="266.7" cy="100.5" r="2.6" fill="#1f4e79"/><circle cx="294.2" cy="128.3" r="2.6" fill="#1f4e79"/><circle cx="321.8" cy="113.4" r="2.6" fill="#1f4e79"/><circle cx="349.4" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="377.0" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="404.6" cy="112.9" r="2.6" fill="#1f4e79"/><circle cx="432.2" cy="108.6" r="2.6" fill="#1f4e79"/><circle cx="459.8" cy="136.2" r="2.6" fill="#1f4e79"/><circle cx="487.3" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="514.9" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="542.5" cy="124.1" r="2.6" fill="#1f4e79"/><circle cx="570.1" cy="41.7" r="2.6" fill="#1f4e79"/><circle cx="597.7" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="625.2" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="652.8" cy="111.8" r="2.6" fill="#1f4e79"/><circle cx="680.4" cy="128.0" r="2.6" fill="#1f4e79"/><circle cx="708.0" cy="137.6" r="2.6" fill="#1f4e79"/><text x="46" y="172" font-size="10" fill="#8a8578" font-family="ui-monospace,monospace">v19</text><text x="708" y="172" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">v43</text><text x="708" y="23" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">单位 mm²</text></svg>
+<p class="mono" style="color:#6b6f76;margin-top:10px">
+23 次有完整面积数据，中位 1098.9 mm²，
+最近 6 跑 1259.8, 1081.0, 1081.0, 1129.1, 1098.9, 1081.0</p>
+<p class='mono' style='margin-top:12px;color:#6b6f76'>逐抽：33.13×32.63<span class='ok'>✓</span></p>
+
+<h2>可复现的提示词</h2>
+<pre>12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器</pre>
+<p class="note">这句提示词配 <code>wishcast --backend lceda</code> 就能跑。但它依赖本机的
+嘉立创 EDA Pro 客户端（v4.1.126）和 API v0.3.99；不是点一下就能在浏览器里复现的东西 ——
+这也是它和社区里大多数作品不同的地方：产物不在网页里，在你的硬盘上，能直接下单。</p>
+
+<h2>它明确不做的事</h2>
+<ul>
+  <li><b>不保证一次成功。</b>最近 33 次里有失败，失败原因都留在 <code>out/</code> 里没删。</li>
+  <li><b>不接任意需求。</b>拓扑识别覆盖降压/升压/线性稳压 + 常见外设，认不出的会直说，不猜。</li>
+  <li><b>不替你拍板。</b>VBAT 接不接 3V3、保留脚 R 接不接，是取舍不是知识，工具只摆事实、给建议、把你的决定记下来。</li>
+  <li><b>不假装 DRC 是全部。</b>DRC 0 只说明引擎没报错，不说明这块板能过产线。</li>
+</ul>
+
+<div class="foot">
+数据来源：<code>out/ds1_v43/eda_project.json</code> 与 <code>out/ds1_v*/</code> 历史落盘 ·
+本页由 <code>tools/build_showcase.py</code> 生成，每个数字都从落盘读，不手抄
+</div>
+
+</div>
+</body>
+</html>
