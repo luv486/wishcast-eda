@@ -738,79 +738,152 @@ try {
       if (!nlObj || !nlObj.components) throw new Error('网表结构异常');
 
       let applied = 0;
-      const missed = [];
       // 同一个引脚只能归一个网络：规则表里若两条规则都命中它，后写的不再重复入列，
       // 否则布线器会收到重复引脚，违反"每个引脚恰好出现一次"。
       const pinAssigned = {};
-      for (const r of rules) {
-        const target = desigOf[r.ref];
-        if (!target) { missed.push(r.ref + ':' + r.pinName + '（位号未映射）'); continue; }
-        let cid = null;
-        for (const k in nlObj.components) {
-          const c = nlObj.components[k] || {};
-          if (c.props && c.props.Designator === target) { cid = k; break; }
-        }
-        if (!cid) { missed.push(r.ref + '->' + target + '（网表中无此器件）'); continue; }
-        const pinMap = nlObj.components[cid].pinInfoMap || {};
-        let keys = null;
-        const normPin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-        // "#2" 表示按引脚号定位：LED 这类符号的引脚名是 "+" / "-"，名字匹配会退化成空串
-        const want = String(r.pinName || '');
-        if (want.charAt(0) === '#') {
-          const num = want.slice(1);
-          if (pinMap[num] !== undefined) keys = [num];
-        } else {
-          const cands = want.split('|').map((s) => String(s).toUpperCase()).filter(Boolean);
-          // 先精确名：**同名引脚全部命中**。同名引脚本就是同一信号——
-          // Type-C 16P 有两个 VBUS / 两个 GND、AMS1117 有两个 VOUT，
-          // 早先只取第一个命中就 break，另一半直接悬空（真机回读确认 J1 的 B4A9/B1A12 没接）。
-          for (const c of cands) {
-            const hit = [];
-            for (const pn in pinMap) {
-              if (String((pinMap[pn] || {}).name || '').toUpperCase() === c) hit.push(pn);
-            }
-            if (hit.length) { keys = hit; break; }
+
+      // 一条规则 → 在给定网表里定位引脚并写入归属。抽成函数是为了能**只重试未命中的**：
+      // v39 实测约 1/3 概率，注入那一刻 pick-and-place 刚建好的件还不在网表里
+      // （R_PU1/R_PU2 的 4 个脚报"网表中无此器件"），而同一份代码 v38/v40 全中 57/57。
+      // 元件已创建、只是网表没带上，所以刷新后再读一次就能补上。
+      // missed 记结构化对象（不只是字符串）：审计要靠 ref/pin 反查"哪些脚本该接却没接"，
+      // 只给一句中文，Python 侧就只能干看着（v39 就是这样被误报成「名单待补 RES 4.7k」）。
+      const applyRules = (ruleList, nl) => {
+        const res = { applied: 0, written: 0, missed: [] };
+        for (const r of ruleList) {
+          const target = desigOf[r.ref];
+          if (!target) {
+            res.missed.push({ ref: r.ref, pin: String(r.pinName || ''), net: r.net,
+                              reason: 'no_designator', rule: r,
+                              text: r.ref + ':' + r.pinName + '（位号未映射）' });
+            continue;
           }
-          // 再忽略符号（"~RESET" / 上划线写法），同样全部命中
-          if (keys === null) {
+          let cid = null;
+          for (const k in nl.components) {
+            const c = nl.components[k] || {};
+            if (c.props && c.props.Designator === target) { cid = k; break; }
+          }
+          if (!cid) {
+            res.missed.push({ ref: r.ref, pin: String(r.pinName || ''), net: r.net,
+                              reason: 'device_missing', target: target, rule: r,
+                              text: r.ref + '->' + target + '（网表中无此器件）' });
+            continue;
+          }
+          const pinMap = nl.components[cid].pinInfoMap || {};
+          let keys = null;
+          const normPin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          // "#2" 表示按引脚号定位：LED 这类符号的引脚名是 "+" / "-"，名字匹配会退化成空串
+          const want = String(r.pinName || '');
+          if (want.charAt(0) === '#') {
+            const num = want.slice(1);
+            if (pinMap[num] !== undefined) keys = [num];
+          } else {
+            const cands = want.split('|').map((s) => String(s).toUpperCase()).filter(Boolean);
+            // 先精确名：**同名引脚全部命中**。同名引脚本就是同一信号——
+            // Type-C 16P 有两个 VBUS / 两个 GND、AMS1117 有两个 VOUT，
+            // 早先只取第一个命中就 break，另一半直接悬空（真机回读确认 J1 的 B4A9/B1A12 没接）。
             for (const c of cands) {
-              const nc = normPin(c);
               const hit = [];
               for (const pn in pinMap) {
-                if (nc && normPin((pinMap[pn] || {}).name) === nc) hit.push(pn);
+                if (String((pinMap[pn] || {}).name || '').toUpperCase() === c) hit.push(pn);
               }
               if (hit.length) { keys = hit; break; }
             }
-          }
-          // 最后前缀包含：这条太松（VCC 会命中 VCC3 / VCC_1），仍然只取第一个
-          if (keys === null) {
-            for (const c of cands) {
-              const nc = normPin(c);
-              for (const pn in pinMap) {
-                const nm = normPin((pinMap[pn] || {}).name);
-                if (nc && nm && (nm.indexOf(nc) === 0 || nc.indexOf(nm) === 0)) { keys = [pn]; break; }
+            // 再忽略符号（"~RESET" / 上划线写法），同样全部命中
+            if (keys === null) {
+              for (const c of cands) {
+                const nc = normPin(c);
+                const hit = [];
+                for (const pn in pinMap) {
+                  if (nc && normPin((pinMap[pn] || {}).name) === nc) hit.push(pn);
+                }
+                if (hit.length) { keys = hit; break; }
               }
-              if (keys !== null) break;
+            }
+            // 最后前缀包含：这条太松（VCC 会命中 VCC3 / VCC_1），仍然只取第一个
+            if (keys === null) {
+              for (const c of cands) {
+                const nc = normPin(c);
+                for (const pn in pinMap) {
+                  const nm = normPin((pinMap[pn] || {}).name);
+                  if (nc && nm && (nm.indexOf(nc) === 0 || nc.indexOf(nm) === 0)) { keys = [pn]; break; }
+                }
+                if (keys !== null) break;
+              }
             }
           }
+          if (keys === null) {
+            res.missed.push({ ref: r.ref, pin: String(r.pinName || ''), net: r.net,
+                              reason: 'pin_missing', target: target, rule: r,
+                              text: target + ':' + r.pinName + '（引脚名不存在）' });
+            continue;
+          }
+          let wrote = 0;
+          for (const key of keys) {
+            const pk = r.ref + '.' + String(key);
+            if (pinAssigned[pk]) continue;
+            pinAssigned[pk] = r.net;
+            pinMap[key].net = r.net;
+            // key 是引脚号（网表 pinInfoMap 的键），布线器按引脚号定位几何坐标
+            pinNetList.push({ ref: r.ref, pinNumber: String(key), net: r.net });
+            wrote++;
+          }
+          // 只有真写入了才算"应用"：同一引脚被两条规则命中时，第二条什么都没写，
+          // 计进 applied 会让"注入 N 个网络"虚高（v39 的 53 与 57 是同一类错觉）。
+          if (wrote) { res.applied++; res.written += wrote; }
+          else {
+            res.missed.push({ ref: r.ref, pin: String(r.pinName || ''), net: r.net,
+                              reason: 'pin_taken', target: target, rule: r,
+                              text: target + ':' + r.pinName + '（该引脚已被别的规则占用）' });
+          }
+          if (keys.length > 1) {
+            out.multiPinRules = (out.multiPinRules || []).concat(
+              [target + ':' + r.pinName + ' → ' + keys.join('/') + '（同名引脚全部归 ' + r.net + '）']);
+          }
         }
-        if (keys === null) { missed.push(target + ':' + r.pinName + '（引脚名不存在）'); continue; }
-        for (const key of keys) {
-          const pk = r.ref + '.' + String(key);
-          if (pinAssigned[pk]) continue;
-          pinAssigned[pk] = r.net;
-          pinMap[key].net = r.net;
-          // key 是引脚号（网表 pinInfoMap 的键），布线器按引脚号定位几何坐标
-          pinNetList.push({ ref: r.ref, pinNumber: String(key), net: r.net });
+        return res;
+      };
+
+      // ---- 第一轮注入 ----
+      const pass1 = applyRules(rules, nlObj);
+      applied = pass1.applied;
+      let pending = pass1.missed;
+      // 未命中就刷新网表重试，**只重试未命中的规则**（已成功的绝不再碰，否则 applied 会重复计
+      // —— 这个项目已经因为"重抽返回同一张图""重试重复计数"踩过两次）。
+      // 代价是多一次 save + waitForAllDocsConsistent，几秒；收益是宁可多刷一次网表，
+      // 也不要少接四根线却报 PASS。
+      // 只重试"可能因为网表没刷新而失败"的那些。pin_taken（这个引脚已被别的规则占用）
+      // 重试多少次结果都一样，把它算进重试条件会白烧两轮 save + waitForAllDocsConsistent。
+      const retryable = () => pending.filter((m) => m.rule && m.reason !== 'pin_taken');
+      const retryTrace = [];
+      for (let attempt = 1; attempt <= 2 && retryable().length > 0; attempt++) {
+        await refreshDocs();
+        let nl2 = null;
+        try {
+          const raw2 = peelVal(await eda.sch_Netlist.getNetlist('JLCEDA'));
+          nl2 = typeof raw2 === 'string' ? JSON.parse(raw2) : raw2;
+        } catch (e) {
+          retryTrace.push({ attempt: attempt, before: retryable().length,
+                            after: retryable().length, fixed: 0,
+                            err: String((e && e.message) || e).slice(0, 80) });
+          break;
         }
-        applied++;
-        if (keys.length > 1) {
-          out.multiPinRules = (out.multiPinRules || []).concat(
-            [target + ':' + r.pinName + ' → ' + keys.join('/') + '（同名引脚全部归 ' + r.net + '）']);
+        if (!nl2 || !nl2.components) {
+          retryTrace.push({ attempt: attempt, before: retryable().length,
+                            after: retryable().length, fixed: 0, err: '网表结构异常' });
+          break;
         }
+        const todo = retryable();
+        const p = applyRules(todo.map((m) => m.rule), nl2);
+        applied += p.applied;
+        retryTrace.push({ attempt: attempt, before: todo.length, after: p.missed.length,
+                          fixed: todo.length - p.missed.length });
+        pending = pending.filter((m) => todo.indexOf(m) < 0).concat(p.missed);
       }
+      // 重试记录落盘：事后要能回答"重试到底有没有用"，不能只留一个注入成功率
+      out.netRulesRetry = retryTrace;
       out.netRulesApplied = applied;
-      out.netRulesMissed = missed;
+      out.netRulesMissed = pending;
 
       if (applied) {
         // 这里**不能**调 setNetlist。实测（v4.1.126，三个模式各跑一次）：
@@ -1731,7 +1804,8 @@ class LcedaBackend:
         if result.get("error"):
             raise BackendError(f"修复失败（stage={result.get('stage')}）：{result['error']}")
 
-        pc = _apply_float_policy(result.get("pinCheck") or {}, bom)
+        pc = _apply_float_policy(result.get("pinCheck") or {}, bom,
+                                 result.get("netRulesMissed"))
         rep = result.get("repair") or {}
         out = {
             "backend": "lceda",
@@ -1739,6 +1813,9 @@ class LcedaBackend:
             "steps": result.get("steps"),
             "net_rules_applied": result.get("netRulesApplied"),
             "net_rules_missed": result.get("netRulesMissed") or [],
+            # 注入未命中后刷新重试的逐次结果：事后要能回答"重试到底有没有用"，
+            # 而不是只留一个成功率（v39 的 53/57 就是这么说不清的）。
+            "net_rules_retry": result.get("netRulesRetry") or [],
             # 同名引脚被合并（Type-C 两个 VBUS、AMS1117 两个 VOUT）——合并本身对，
             # 但若符号里同名脚其实是不同信号，这条就是唯一的线索。
             "multi_pin_rules": result.get("multiPinRules") or [],
@@ -1818,7 +1895,8 @@ class LcedaBackend:
 
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
-        pc = _apply_float_policy(result.get("pinCheck") or {}, bom)
+        pc = _apply_float_policy(result.get("pinCheck") or {}, bom,
+                                 result.get("netRulesMissed"))
         rp = result.get("repair") or {}
         # 把计划摘要并进执行报告，单看一个文件就能还原"改了什么、波及哪些网络"
         dev_by_ref = {d["ref"]: d for d in devices}
@@ -1991,7 +2069,8 @@ class LcedaBackend:
         placed_fail = [p for p in placed if not p.get("ok")]
         # 规则外空脚在这里按「允许悬空名单」分类。放在 Python 是因为这属于设计决策，
         # JS 只该负责摆事实（哪些脚没网），判断留给人能单独测的地方。
-        pin_check = _apply_float_policy(result.get("pinCheck"), bom)
+        pin_check = _apply_float_policy(result.get("pinCheck"), bom,
+                                        result.get("netRulesMissed"))
         return {
             "backend": "lceda",
             "simulated": False,
@@ -2042,6 +2121,9 @@ class LcedaBackend:
             "unwired_refs": unwired,
             "net_rules_applied": result.get("netRulesApplied"),
             "net_rules_missed": result.get("netRulesMissed") or [],
+            # 注入未命中后刷新重试的逐次结果：事后要能回答"重试到底有没有用"，
+            # 而不是只留一个成功率（v39 的 53/57 就是这么说不清的）。
+            "net_rules_retry": result.get("netRulesRetry") or [],
             # 同名引脚被合并（Type-C 两个 VBUS、AMS1117 两个 VOUT）——合并本身对，
             # 但若符号里同名脚其实是不同信号，这条就是唯一的线索。
             "multi_pin_rules": result.get("multiPinRules") or [],
@@ -2517,6 +2599,88 @@ _FLOAT_ALLOWLIST_PATH = Path(__file__).parent / "baselines" / "float_allowlist.j
 _FLOAT_ALLOWLIST_CACHE: dict[str, Any] | None = None
 _FLOAT_STATUSES = ("allow", "forbid", "decide", "unknown")
 
+# 注入失败的三种真原因 → 人话。第四种 pin_taken（同一引脚被两条规则命中）刻意不在表里：
+# 那条线是接上了的，只是规则表写重了，把它判成缺陷会让人去补一个不存在的洞。
+_INJECT_FAIL_REASONS = {
+    "no_designator": "位号没映射到 EDA 器件",
+    "device_missing": "注入那一刻网表里还没有这个器件",
+    "pin_missing": "规则写的引脚名在这颗器件的符号里不存在",
+}
+
+
+def _norm_pin_key(s: Any) -> str:
+    """引脚名归一：去符号、转大写。"~RESET" / "RESET" / "Reset" 应当相等。"""
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def _inject_failed_index(missed: Any) -> dict[str, Any]:
+    """把 `net_rules_missed` 整理成"哪些脚本该接却没接"的索引。
+
+    为什么要这一步：`net_rules_missed` 原来是一串中文，Python 侧只能照原样印出来。
+    v39 里 R_PU1/R_PU2 的 4 条规则注入失败（网表那一刻还没有这两颗件），
+    这 4 个脚随后进了"规则外空脚"，被名单判成 unknown —— 报告于是写着
+    「未收录·名单待补 RES 4.7k」。**诊断方向整个反了**：缺的不是名单，是注入。
+    而板子照样 PASS、网络覆盖照样 11/11（那个指标数的是"网络里有没有断"，
+    少两个上拉端点不等于断）。这条索引就是把方向掰回来。
+    """
+    idx = {"byRef": {}, "byPin": []}
+    for m in missed or []:
+        if not isinstance(m, dict):
+            continue
+        reason = str(m.get("reason") or "")
+        if reason not in _INJECT_FAIL_REASONS:
+            continue
+        ref = str(m.get("ref") or "").strip()
+        if not ref:
+            continue
+        ent = {"ref": ref, "pin": str(m.get("pin") or "").strip(),
+               "net": str(m.get("net") or "").strip(), "reason": reason,
+               "why": _INJECT_FAIL_REASONS[reason],
+               "key": ref + ("|*" if reason in ("device_missing", "no_designator")
+                             else "|" + str(m.get("pin") or "").strip())}
+        if reason in ("device_missing", "no_designator"):
+            # 器件级失败：这个件上的**每一个空脚**都该判缺陷。
+            # 只标规则里写到的那个脚是不够的 —— 整颗件都悬空，没写到的脚也一样。
+            idx["byRef"][ref] = ent
+        else:
+            idx["byPin"].append(ent)
+    return idx
+
+
+def _inject_fail_of(idx: dict[str, Any] | None, ref: str, bom_ref: str,
+                    pin_no: Any, pin_name: Any) -> dict[str, Any] | None:
+    """这个空脚是不是"规则写了要接、却没注入成功"。命中就返回那条 missed 记录。
+
+    ref 与 bomRef 都试：生成链路里 unruled.ref 是 EDA 重排后的位号、
+    bomRef 才是 BOM 原始位号，而 missed.ref 记的是 BOM 位号；修复链路里两者相同。
+    只试一个会在位号被重排时静默漏判（本项目同类错误已复发三次）。
+    """
+    if not idx:
+        return None
+    refs = {r for r in (str(ref or "").strip(), str(bom_ref or "").strip()) if r}
+    if not refs:
+        return None
+    for r in refs:
+        ent = idx["byRef"].get(r)
+        if ent:
+            return ent
+    no = str(pin_no or "").strip()
+    nm = _norm_pin_key(pin_name)
+    for ent in idx["byPin"]:
+        if ent["ref"] not in refs:
+            continue
+        want = ent["pin"]
+        if want.startswith("#"):
+            if want[1:] == no:
+                return ent
+            continue
+        if not nm:
+            continue
+        if nm in [_norm_pin_key(x) for x in want.split("|") if x.strip()]:
+            return ent
+    return None
+
+
 
 def _load_float_allowlist() -> dict[str, Any]:
     """读一次缓存。文件不在就当空名单（于是全部落 unknown，照样报出来）。"""
@@ -2586,17 +2750,25 @@ def _float_pin_status(allow: dict[str, Any] | None, part: str | None,
 
 
 def _classify_unruled_pins(unruled: dict[str, Any] | None,
-                           bom: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+                           bom: list[dict[str, Any]] | None,
+                           net_rules_missed: Any = None) -> dict[str, Any] | None:
     """给规则外空脚逐条打标签，并汇总成四类计数。
 
     只处理 `empty`（空网）。`wired`（规则外却有网）不动：那种情况本身就是
     "有人绕过规则接了线"，加不加标签都得人看，别用名单把它盖掉。
+
+    `net_rules_missed` 优先于名单：**规则写了要接、注入却没成功** 的脚一定是缺陷，
+    与"这颗芯片的这个脚能不能悬空"无关。先判它，才能避免 v39 那种把注入失败
+    报成「名单待补 RES 4.7k」的诊断倒挂。
     """
     if not unruled:
         return None
-    # 没有空脚就没有可判的东西。这里不能返回全 0 的结论 —— 那会印出
+    inject = _inject_failed_index(net_rules_missed)
+    has_inject = bool(inject["byRef"] or inject["byPin"])
+    # 没有空脚、也没有注入失败，就没有可判的东西。这里不能返回全 0 的结论 —— 那会印出
     # 「全部已知允许」，让"没数据"看起来像"没问题"（本项目的标准坑）。
-    if not (unruled.get("empty") or []) and not unruled.get("emptyCount"):
+    if (not (unruled.get("empty") or []) and not unruled.get("emptyCount")
+            and not has_inject):
         return None
     allow = _load_float_allowlist()
     part_of_ref = {}
@@ -2606,25 +2778,44 @@ def _classify_unruled_pins(unruled: dict[str, Any] | None,
             part_of_ref[r] = str(b.get("part") or b.get("value") or "").strip()
 
     rows, counter = [], {s: 0 for s in _FLOAT_STATUSES}
+    inject_rows = []
+    used_inject = set()
     for rec in unruled.get("empty") or []:
         ref = str(rec.get("ref") or "")
         # rec.ref 在生成链路里是 EDA 重排后的位号；BOM 里的位号才是原始 ref。
         # 两条链路的说法不同，所以两个键都试（JS 侧同时给了 ref 与 designator）。
         key_ref = str(rec.get("bomRef") or "").strip() or ref
         part = part_of_ref.get(key_ref) or ""
+        pin_no = str(rec.get("pin") or "")
+        pin_nm = str(rec.get("name") or "")
+        # 先判注入失败：这是"我们说要接、结果没接上"，与"这个脚能不能悬空"无关，
+        # 任何名单都不该把它放行。命中就不再看名单 —— 顺序反了 v39 那种倒挂就会重演。
+        inj = _inject_fail_of(inject, ref, key_ref, pin_no, pin_nm)
+        if inj:
+            counter["forbid"] += 1
+            used_inject.add(inj["key"])
+            why = (f"规则要求这个脚接 {inj['net'] or '?'}，但注入没写进网表"
+                   f"（{inj['why']}）。这是接线缺陷，不是可以悬空的脚。")
+            rows.append({"ref": ref, "pin": pin_no, "name": pin_nm, "part": part,
+                         "status": "forbid", "role": "inject_missed", "class": "inject",
+                         "part_key": None, "why": why,
+                         "expect_net": inj["net"], "inject_reason": inj["reason"]})
+            inject_rows.append(rows[-1])
+            continue
         if not part:
             # 位号对不上 BOM：不给它编一个型号，如实落 unknown
             st = {"status": "unknown", "role": None, "class": None, "part_key": None,
                   "why": f"位号 {ref} 在 BOM 里找不到，无法确定型号"}
         else:
-            st = _float_pin_status(allow, part, rec.get("pin"), rec.get("name"))
+            st = _float_pin_status(allow, part, pin_no, pin_nm)
         status = st.get("status") if st.get("status") in _FLOAT_STATUSES else "unknown"
         counter[status] += 1
-        rows.append({"ref": ref, "pin": str(rec.get("pin") or ""),
-                     "name": str(rec.get("name") or ""), "part": part,
+        rows.append({"ref": ref, "pin": pin_no, "name": pin_nm, "part": part,
                      "status": status, "role": st.get("role"), "class": st.get("class"),
                      "part_key": st.get("part_key"), "why": st.get("why")})
 
+    all_inject = list(inject["byRef"].values()) + list(inject["byPin"])
+    unmatched = [e for e in all_inject if e["key"] not in used_inject]
     has_decide = counter["decide"] > 0
     return {
         "policy": "float_allowlist",
@@ -2636,21 +2827,36 @@ def _classify_unruled_pins(unruled: dict[str, Any] | None,
         "pins": [r for r in rows if r["status"] != "allow"],
         "allowPins": [r for r in rows if r["status"] == "allow"],
         "needsDecision": [r for r in rows if r["status"] == "decide"],
-        "verdictHint": ("有缺陷" if counter["forbid"] else
-                        ("有待定" if has_decide else
-                         ("有待收录" if counter["unknown"] else "全部已知允许"))),
+        # 注入失败单列：这是"我们的账没记上"，修法去改注入，别去改名单。
+        # 和 allowlist 的 forbid 混在一处会让人拿着错的地图去找路。
+        "injectFailed": len(inject_rows),
+        "injectMissed": inject_rows,
+        # 规则写了要接、但网表里连这些空脚都找不到 —— 比"空网"更严重（这颗件根本不在板上）。
+        # 必须单列：否则它一条脚都没匹配上，会掉进"全部已知允许"那句话里，
+        # 变成"手脚没了却报告一切正常"。
+        "injectUnmatched": unmatched,
+        "injectIndex": {"devices": sorted(inject["byRef"]), "pins": len(inject["byPin"])},
+        "verdictHint": ("注入失败" if inject_rows else
+                        ("注入失败（网表里连这些脚都没有）" if unmatched else
+                         ("有缺陷" if counter["forbid"] else
+                          ("有待定" if has_decide else
+                           ("有待收录" if counter["unknown"] else "全部已知允许"))))),
     }
 
 
 def _apply_float_policy(pin_check: dict[str, Any] | None,
-                        bom: list[dict[str, Any]] | None) -> dict[str, Any] | None:
-    """把名单标签挂到 pin_check.unruled 上（就地改，幂等）。"""
+                        bom: list[dict[str, Any]] | None,
+                        net_rules_missed: Any = None) -> dict[str, Any] | None:
+    """把名单标签挂到 pin_check.unruled 上（就地改，幂等）。
+
+    `net_rules_missed` 传进来是为了先把"注入失败"从"名单待补"里摘出去。
+    """
     if not pin_check:
         return pin_check
     u = pin_check.get("unruled")
     if not u:
         return pin_check
-    cls = _classify_unruled_pins(u, bom)
+    cls = _classify_unruled_pins(u, bom, net_rules_missed)
     if cls:
         u["classified"] = cls
     return pin_check

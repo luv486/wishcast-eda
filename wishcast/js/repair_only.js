@@ -78,7 +78,11 @@ const missed = [];
 for (const r of (CFG.netRules || [])) {
   const dg = r.ref;
   const info = byDesig[dg];
-  if (!info) { missed.push(dg + '（工程里没有这个位号）'); continue; }
+  if (!info) {
+    missed.push({ ref: dg, pin: '', net: r.net, reason: 'device_missing',
+                  text: dg + '（工程里没有这个位号）' });
+    continue;
+  }
   const want = String(r.pinName || '');
   let key = null;
   if (want.charAt(0) === '#') {
@@ -103,7 +107,11 @@ for (const r of (CFG.netRules || [])) {
       }
     }
   }
-  if (!key) { missed.push(dg + ':' + want + '（引脚名对不上）'); continue; }
+  if (!key) {
+    missed.push({ ref: dg, pin: want, net: r.net, reason: 'pin_missing',
+                  text: dg + ':' + want + '（引脚名对不上）' });
+    continue;
+  }
   ruleNet[dg + '.' + key] = r.net;
   pinNetList.push({ ref: dg, pinNumber: String(key), net: r.net });
 }

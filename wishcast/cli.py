@@ -109,10 +109,23 @@ def _print_pin_audit(pc: dict, style: str = "  · ") -> None:
         print(f"{style}  名单判定：允许悬空 {cls.get('allow', 0)}，缺陷 {cls.get('forbid', 0)}，"
               f"待定 {cls.get('decide', 0)}，未收录 {cls.get('unknown', 0)}"
               f"（{_float_verdict_text(cls.get('verdictHint'))}）")
+        # 注入失败单列在最前面：它和"这颗芯片的这个脚能不能悬空"无关，
+        # 是"我们说要接、结果没接上"。混进缺陷堆里，人会去改名单 —— 修错地方。
+        inj = cls.get("injectMissed") or []
+        if inj:
+            print(f"{style}  ! 其中 {len(inj)} 个脚是「规则要求接、注入没写进网表」"
+                  f"—— 该修注入，不是补名单")
+            for r in inj[:6]:
+                print(f"{style}    × {r.get('ref')}.{r.get('pin')}"
+                      f"（规则要求接 {r.get('expect_net') or '?'}）")
+            if len(inj) > 6:
+                print(f"{style}    …另有 {len(inj) - 6} 个，见 "
+                      f"pin_check.unruled.classified.injectMissed")
         by = {"forbid": ("! 悬空即缺陷", 6), "decide": ("? 待定·需设计决定", 6),
               "unknown": ("… 未收录·名单待补", 8)}
         for status in ("forbid", "decide", "unknown"):
-            items = [r for r in (cls.get("pins") or []) if r.get("status") == status]
+            items = [r for r in (cls.get("pins") or []) if r.get("status") == status
+                     and r.get("role") != "inject_missed"]
             if not items:
                 continue
             label, cap = by[status]
@@ -134,14 +147,49 @@ def _print_pin_audit(pc: dict, style: str = "  · ") -> None:
         print(f"{style}  …另有 {len(empty) - 6} 个空脚，见 eda_project.json 的 pin_check.unruled")
 
 
+def _print_inject_retry(artifacts: dict, style: str = "  · ") -> None:
+    """印注入重试记录（只在真的重试过时印）。
+
+    为什么非印不可：重试成功是"本次靠补一次才接上"，不印就等于静默修复 ——
+    下一次同一现象再出现，没人知道它曾经被自动兜住过，也没人知道注入其实不稳。
+    本项目已经在"算出来没落盘""算出来没打印"上栽过两次（drcBlockers、net_rules_missed）。
+    """
+    rt = artifacts.get("net_rules_retry") or []
+    if not rt:
+        return
+    parts = []
+    for r in rt:
+        seg = (f"第 {r.get('attempt')} 轮 未命中 {r.get('before')} → 剩 {r.get('after')}"
+               f"（补上 {r.get('fixed')} 条）")
+        if r.get("err"):
+            seg += f" 中止：{r['err']}"
+        parts.append(seg)
+    print(f"{style}注入重试：" + "；".join(parts))
+
+
 def _float_verdict_text(hint: str | None) -> str:
     """把落盘的判定提示翻成人话；未知值原样印，不吞。"""
     return {
+        "注入失败": "规则写到的脚没全写进网表，先修注入 —— 这不是名单的事",
+        "注入失败（网表里连这些脚都没有）":
+            "规则写到的脚在网表里根本不存在，这颗件可能没真正建出来 —— 先查放置",
         "有缺陷": "有脚悬空且名单说这脚必须有网，先看缺陷那几条",
         "有待定": "没有缺陷，但有脚等你决定接不接",
         "有待收录": "没有缺陷，但有型号/引脚不在名单里，需要补名单",
         "全部已知允许": "空脚都在名单的允许范围内",
     }.get(str(hint or ""), str(hint or "-"))
+
+
+def _miss_text(m: Any) -> str:
+    """印一条注入未命中。
+
+    新产物里 `net_rules_missed` 是结构化对象（带 ref/pin/reason），老产物是纯字符串；
+    两种都要能印 —— 不然回看历史 `eda_project.json` 会吐一堆 `{'ref': ...}`。
+    """
+    if isinstance(m, dict):
+        return str(m.get("text") or
+                   f"{m.get('ref') or '?'}:{m.get('pin') or '?'}（{m.get('reason') or '?'}）")
+    return str(m)
 
 
 def _parse_fault(text: str | None) -> dict | None:
@@ -480,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "net_rules_missed",
-                    "designator_map", "multi_pin_rules", "wire_ids"):
+                    "net_rules_retry", "designator_map", "multi_pin_rules", "wire_ids"):
             if key in artifacts:
                 rec[key] = artifacts[key]
         proj_json.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -537,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"规则映射：{artifacts.get('net_rules_applied') or 0} 个引脚（"
                       f"读回 {artifacts.get('pin_count') or 0} 个引脚坐标）")
             for m in (artifacts.get("net_rules_missed") or [])[:6]:
-                print(f"  - 规则对不上 {m}")
+                print(f"  - 规则对不上 {_miss_text(m)}")
             for m in (artifacts.get("comps_missing") or [])[:6]:
                 print(f"  - 读不到几何 {m}")
             if pc.get("total"):
@@ -636,6 +684,7 @@ def main(argv: list[str] | None = None) -> int:
                               f"自研布线器 {artifacts.get('routes_added') or 0}/"
                               f"{artifacts.get('routes_planned') or rp.get('routed') or 0} 条短线写入成功"
                               f"（{rp.get('points') or 0} 个顶点，全部吸附 {rp.get('grid') or 5} 网格）")
+                        _print_inject_retry(artifacts)
                         fadd = artifacts.get("flag_added") or []
                         if fadd or artifacts.get("flags_planned"):
                             gnd = sum(1 for f in fadd if f.get("kind") == "gnd")
@@ -675,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         print(f"自动接线：{artifacts.get('net_rules_applied') or 0} 个引脚注入网络，"
                               f"EDA 自动布线生成 {artifacts['wire_count']} 条导线")
+                        _print_inject_retry(artifacts)
                     want = artifacts.get("rule_nets") or []
                     # 电源网络现在用同名符号表示（可能一条导线都没有），也算覆盖；
                     # 只看导线会把 GND/VOUT 误报成"缺网络"。
@@ -707,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
                     if artifacts.get("fault_injected"):
                         print(f"  ! 已注入故障（自测）：{artifacts['fault_injected']}")
                     for miss in (artifacts.get("net_rules_missed") or [])[:6]:
-                        print(f"  - 未接入 {miss}")
+                        print(f"  - 未接入 {_miss_text(miss)}")
                     if artifacts.get("auto_route_error"):
                         print(f"  ! 自动布线报错：{artifacts['auto_route_error']}")
                 if artifacts.get("eda_bom"):
