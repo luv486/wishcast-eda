@@ -14,10 +14,11 @@ var WISHCAST_REPAIR = (function () {
   //   · 器件类型在网表里只有 designator 前缀可循，按前缀猜出来的"精确分类"是假精确。
   // 所以只如实分成两堆交给人看：有网（意外连接 / 引擎自己补的）和空网（漏接候选）。
   // 明细落盘后再要分类随时能加工，不必现在猜。
-  function classifyUnruled(byDesig, nameOf, ruleKeys) {
+  function classifyUnruled(byDesig, nameOf, ruleKeys, refOf) {
     var res = { total: 0, ruled: 0, unruled: 0, wired: [], empty: [] };
     var keys = ruleKeys || {};
     var names = nameOf || {};
+    var refs = refOf || {};
     for (var dg in byDesig) {
       var pins = byDesig[dg] || {};
       for (var pn in pins) {
@@ -27,7 +28,10 @@ var WISHCAST_REPAIR = (function () {
         res.unruled++;
         var raw = pins[pn];
         var net = (raw === undefined || raw === null) ? '' : String(raw);
-        var rec = { ref: dg, pin: String(pn), name: names[k] || '', net: net };
+        // bomRef：「允许悬空」的判定要按型号，不能按位号 —— EDA 会把电阻编号成 U3，
+        // 位号是重排后的产物。这里给出映射回 BOM 原始位号，Python 侧再查型号。
+        var rec = { ref: dg, bomRef: refs[dg] || dg, pin: String(pn),
+                    name: names[k] || '', net: net };
         if (net) res.wired.push(rec); else res.empty.push(rec);
       }
     }
@@ -112,7 +116,21 @@ var WISHCAST_REPAIR = (function () {
         ruleKeys[(desigOf(pinNetList[i2].ref) || pinNetList[i2].ref) + '.' +
                  String(pinNetList[i2].pinNumber)] = 1;
       }
-      var audit = classifyUnruled(byDesig, nameOf, ruleKeys);
+      // 位号 → BOM 原始位号。生成链路里 ctx.desigOf 是 {ref: 新位号} 映射表，可反查；
+      // 修复链路里它是恒等函数（ref 本来就是现成位号），那就从 pinNetList 建表。
+      var refOfDesig = {};
+      if (typeof ctx.desigOf !== 'function' && ctx.desigOf) {
+        for (var rk in ctx.desigOf) {
+          if (ctx.desigOf[rk]) refOfDesig[String(ctx.desigOf[rk])] = String(rk);
+        }
+      } else {
+        for (var i3 = 0; i3 < pinNetList.length; i3++) {
+          var e3 = pinNetList[i3];
+          var d3 = desigOf(e3.ref);
+          if (d3 && !refOfDesig[String(d3)]) refOfDesig[String(d3)] = String(e3.ref);
+        }
+      }
+      var audit = classifyUnruled(byDesig, nameOf, ruleKeys, refOfDesig);
       return { total: pinNetList.length, matched: hit, mismatched: bad, items: items,
                actual: actual, unruled: audit };
     }

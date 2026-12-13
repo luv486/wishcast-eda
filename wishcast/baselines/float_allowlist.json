@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "updated": "2026-12-13",
+  "principle": "只声明，不猜测。名单按器件功能分类，条目里一句话写清为什么这个脚可以悬空。未收录的型号或引脚一律落 unknown 并照常报出来 —— 绝不默认放行，也绝不按位号前缀去推（U3 是 STM32 只是这块板的巧合）。",
+  "how_to_match": "每条规则可给 pins（引脚号，字符串数组）和/或 pattern（对引脚名的大写正则）。先按引脚号匹配，再按名字匹配；两者都没有的名字/脚号就落 unknown。用两套键是因为同一颗芯片的不同符号会把 VDD_1 写成 VDD1，只认号会在换符号时静默失效。",
+  "statuses": {
+    "allow": "设计允许悬空：不接是正常做法，报告里只计数不展示",
+    "forbid": "悬空即缺陷：电源、地、必须接的使能/模式脚，空着就是板子坏了",
+    "decide": "需设计决定：接与不接都说得通，取决于你的取舍，报告里单独列出等人定",
+    "unknown": "未收录：型号或引脚不在名单里，如实报出，让名单去长，而不是让工具去猜"
+  },
+  "classes": {
+    "mcu": "主控 MCU",
+    "power_ic": "电源管理芯片",
+    "charger": "充电管理",
+    "usb_bridge": "USB 桥接",
+    "analog_timer": "模拟定时器",
+    "sensor": "传感器",
+    "display_module": "显示模块",
+    "usb_connector": "USB 接插件"
+  },
+  "parts": [
+    {
+      "key": "STM32F103",
+      "match": ["STM32F103", "STM32F10"],
+      "class": "mcu",
+      "source": "引脚号按 LQFP-48 封装；脚名取自网表实测（U3.1 VBAT / U3.2 PC13-TAMPER-RTC … 与数据手册编号逐位对应）",
+      "pins": [
+        {
+          "pins": ["1"],
+          "name": "VBAT",
+          "pattern": "^VBAT$",
+          "role": "backup_power",
+          "status": "decide",
+          "why": "备份域供电。接 3V3 或纽扣电池最规范；不接时内部从 VDD 切换，RTC/备份寄存器掉电即丢。本设计的规则表里没有它，属规则遗漏候选而不是'允许悬空'。"
+        },
+        {
+          "pins": ["2", "3", "4", "5", "6"],
+          "role": "io_or_osc",
+          "status": "allow",
+          "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+        },
+        {
+          "pins": ["7"],
+          "name": "NRST",
+          "pattern": "^NRST$",
+          "role": "reset",
+          "status": "allow",
+          "why": "内部有上拉，数据手册允许不接。不接的代价是没有外部复位手段，属功能取舍不属缺陷 —— 所以不判 forbid，免得把合法设计报成错。（备注：现行规则把它直接接 3V3，另一件事，另议。）"
+        },
+        {
+          "pins": ["8", "9", "23", "24", "35", "36", "47", "48"],
+          "role": "power_ground",
+          "status": "forbid",
+          "why": "VSSA/VDDA/VSS_1~3/VDD_1~3。空一个就是死板，任何情况下都不允许悬空。"
+        },
+        {
+          "pins": ["44"],
+          "name": "BOOT0",
+          "pattern": "^BOOT0$",
+          "role": "boot_mode",
+          "status": "forbid",
+          "why": "启动模式选择脚，必须明确拉低（或按需要拉高）。悬空会让启动模式随漏电漂移，属典型缺陷。"
+        },
+        {
+          "pattern": "^P[A-D]\\d+(-.*)?$",
+          "role": "io_unused",
+          "status": "allow",
+          "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+        }
+      ]
+    },
+    {
+      "key": "MP1584",
+      "match": ["MP1584"],
+      "class": "power_ic",
+      "source": "引脚号与脚名均取自本机器件库实测（SOIC-8-EP：1=SW 2=EN 3=COMP 4=FB 5=GND 6=FREQ 7=VIN 8=BST 9=EP）",
+      "pins": [
+        {
+          "pins": ["6"],
+          "name": "FREQ",
+          "pattern": "^FREQ$",
+          "role": "freq_set",
+          "status": "allow",
+          "why": "开关频率设定脚，悬空走内部默认 1MHz。同一块板的 DRC 自己也举例说'如频率设定脚'，两个独立来源对上。"
+        },
+        {
+          "pins": ["1", "2", "3", "4", "5", "7", "8", "9"],
+          "role": "power_path",
+          "status": "forbid",
+          "why": "SW/EN/COMP/FB/GND/VIN/BST/EP 都参与功率或反馈回路，空任何一个这块板就不工作或工作在不该有的状态。EP 尤其：不接地等于散热与回流全断。"
+        }
+      ]
+    },
+    {
+      "key": "MT3608",
+      "match": ["MT3608"],
+      "class": "power_ic",
+      "source": "引脚号取自本机器件库实测（SOT23-6：1=SW 2=GND 3=FB 4=EN 5=IN 6=NC）",
+      "pins": [
+        {"pins": ["6"], "name": "NC", "pattern": "^NC$", "role": "nc", "status": "allow",
+         "why": "芯片本身没有内部连接（No Connect），接不接都不影响功能。"},
+        {"pins": ["1", "2", "3", "4", "5"], "role": "power_path", "status": "forbid",
+         "why": "SW/GND/FB/EN/IN 全部参与功率回路或反馈，空一个即失效。"}
+      ]
+    },
+    {
+      "key": "AMS1117",
+      "match": ["AMS1117"],
+      "class": "power_ic",
+      "source": "引脚号取自本机器件库实测（SOT-223：1=ADJ/GND 2=VOUT 3=VIN 4=VOUT）",
+      "pins": [
+        {"pins": ["1", "2", "3", "4"], "role": "power_path", "status": "forbid",
+         "why": "线性稳压器只有四个脚且全在电流通路上；两个 VOUT 脚尤其不能只接一个（载流与热阻都靠它们）。"}
+      ]
+    },
+    {
+      "key": "TP4056",
+      "match": ["TP4056"],
+      "class": "charger",
+      "source": "脚名取自本机器件库实测（VCC/BAT/GND/PROG/CE/TEMP）",
+      "pins": [
+        {"pins": ["1", "2", "3", "4", "5", "6", "7", "8"], "role": "power_path", "status": "forbid",
+         "why": "充电管理没有可省的脚：PROG 定电流、CE 使能、TEMP 不接要接地（悬空会被判成超温而停充）。"}
+      ]
+    },
+    {
+      "key": "CH340",
+      "match": ["CH340"],
+      "class": "usb_bridge",
+      "source": "引脚号取自本机器件库实测（--export-facts C84681：1=GND 2=TXD 3=RXD 4=V3 5=D+ 6=D- 7=NC 8=OUT# 9~14=CTS#/DSR#/RI#/DCD#/DTR#/RTS# 15=R232 16=VCC）",
+      "pins": [
+        {"pins": ["7"], "name": "NC", "pattern": "^NC$", "role": "nc", "status": "allow",
+         "why": "芯片内部无连接。"},
+        {"pins": ["8", "9", "10", "11", "12", "13", "14", "15"], "role": "unused_modem",
+         "status": "allow",
+         "why": "调制解调器控制脚与 R232/OUT#。只做 USB 转串口时这些脚按设计不接，DRC 报 review 级，不是错误。"},
+        {"pins": ["1", "2", "3", "4", "5", "6", "16"], "role": "power_or_bus", "status": "forbid",
+         "why": "GND/TXD/RXD/V3/D+/D-/VCC：电源与 USB 数据全在这几个脚上，空一个就枚举不到设备。"}
+      ]
+    },
+    {
+      "key": "NE555",
+      "match": ["555"],
+      "class": "analog_timer",
+      "source": "脚名取自本机器件库实测；不同符号复位脚写成 RESET 或 RST，故按名字正则两种都收",
+      "pins": [
+        {"pattern": "^(VCC|GND|OUT|TRIG|THRES|DISCH)$", "role": "core", "status": "forbid",
+         "why": "555 的振荡核心：电源、输出、两个比较器输入、放电管。空一个就不振荡。"},
+        {"pattern": "^RST$|^RESET$", "role": "reset", "status": "forbid",
+         "why": "复位脚悬空会被干扰拉低，定时器随机停振；标准做法是接 VCC。"},
+        {"pattern": "^CONT$", "role": "control_node", "status": "forbid",
+         "why": "这是内部 5k×3 分压链的 2/3Vcc 抽头，必须经 0.01~0.1µF 旁路到地；悬空等于把两个比较器的参考都交给噪声。"}
+      ]
+    },
+    {
+      "key": "SHT30",
+      "match": ["SHT30", "SHT3"],
+      "class": "sensor",
+      "source": "脚名全部取自 2026-12-13 v38 网表实测（DFN-8 + 散热焊盘共 9 脚）：1=SDA 2=ADDR 3=ALERT 4=SCL 5=VDD 6=nRESET 7=R 8=VSS 9=EP。第一版按数据手册写成 6=NC、没有 EP，真机立刻把它俩落成 unknown —— 说明兜底是对的，但名单是照想象写的。",
+      "pins": [
+        {"pattern": "^VDD$|^VSS$", "role": "power_ground", "status": "forbid",
+         "why": "传感器供电与地，悬空即读不到数据。"},
+        {"pattern": "^SDA$|^SCL$", "role": "bus", "status": "forbid",
+         "why": "I2C 总线脚，悬空等于这颗传感器不存在。"},
+        {"pattern": "^NRESET$", "role": "reset", "status": "forbid",
+         "why": "低有效复位输入，数据手册要求不用时接 VDD。悬空是高阻输入，噪声一拉低传感器就复位 —— 表现为随机读失败，最难查的一类故障。本设计的规则表里没有它，属真实缺陷。"},
+        {"pattern": "^EP$|^PAD$", "role": "exposed_pad", "status": "forbid",
+         "why": "DFN 散热焊盘，必须接地：既是热通路也是机械固定，还影响回流。悬空等于只靠 8 个周边焊盘散热。"},
+        {"pattern": "^ADDR$", "role": "addr_strap", "status": "allow",
+         "why": "地址选择脚，悬空为默认地址 0x44。单颗传感器时悬空是标准做法。"},
+        {"pattern": "^ALERT$", "role": "alert_unused", "status": "allow",
+         "why": "报警输出（开漏），不用报警功能时悬空即可，需要时靠上拉。"},
+        {"pattern": "^NC$", "role": "nc", "status": "allow",
+         "why": "芯片内部无连接。有的 SHT3x 符号把保留脚写成 NC，此条为兼容那种写法保留。"},
+        {"pattern": "^R$", "role": "reserved", "status": "decide",
+         "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"}
+      ]
+    },
+    {
+      "key": "SSD1306",
+      "match": ["SSD1306", "OLED"],
+      "class": "display_module",
+      "source": "0.96 寸 I2C OLED 模块四脚，2026-12-11 库实测（1=GND 2=VCC 3=SCL 4=SDA）",
+      "pins": [
+        {"pattern": "^(GND|VCC|SCL|SDA)$", "role": "module_pin", "status": "forbid",
+         "why": "模块只有四根线，每根都必须接。2026-12-10 事故就是这四个脚一个网没接、复核还 50/50 全绿 —— 这条明确判 forbid 就是为了那类事故再发生时能被抓住。"}
+      ]
+    },
+    {
+      "key": "TYPEC_16P",
+      "match": ["TYPE-C", "TYPEC", "16P"],
+      "class": "usb_connector",
+      "source": "脚名取自本机库实测（VBUS/GND/CC1/CC2 与 C165948 的 DP1/DN1/DP2/DN2）",
+      "pins": [
+        {"pattern": "^VBUS|^GND|^CC\\d|^DP\\d|^DN\\d", "role": "power_or_data", "status": "forbid",
+         "why": "供电、配置通道与 USB2.0 数据对。CC 悬空会拿不到 5V（UFP 靠 CC 下拉申请），DP/DN 少一对则线缆反插没数据。"},
+        {"pattern": "^SBU\\d", "role": "sbu", "status": "allow",
+         "why": "边带使用脚，USB2.0 设备用不到，悬空是标准做法。"},
+        {"pattern": "^TX\\d|^RX\\d|^SSTX|^SSRX", "role": "superspeed", "status": "allow",
+         "why": "超速差分对，只做 USB2.0 时按设计不接。"}
+      ]
+    }
+  ],
+  "known_gaps": [
+    {
+      "id": "stm32-vbat",
+      "part": "STM32F103",
+      "pin": "VBAT",
+      "found_by": "2026-12-13 v37/v38 规则外审计",
+      "status": "decide",
+      "note": "接 3V3 更规范（备份域有供电）；不接靠内部 VDD 切换。规则表未覆盖，补规则会让期望网络集合与 pinCheck 分母变化，须单独一次提交。"
+    },
+    {
+      "id": "sht30-nreset",
+      "part": "SHT30",
+      "pin": "nRESET",
+      "found_by": "2026-12-13 v38 规则外审计（第一版名单把它写成 NC，真机打回）",
+      "status": "defect",
+      "note": "数据手册要求不用时接 VDD。现规则表只接 SDA/SCL/VDD/VSS，这个脚悬空 —— 真实缺陷，须补规则。"
+    },
+    {
+      "id": "sht30-ep",
+      "part": "SHT30",
+      "pin": "EP",
+      "found_by": "2026-12-13 v38 规则外审计",
+      "status": "defect",
+      "note": "DFN 散热焊盘必须接地。现规则表没有它 —— 真实缺陷，须补规则。"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "stm32-vbat",
+      "part": "STM32F103",
+      "pin": "VBAT",
+      "question": "VBAT 接 3V3 还是不接？",
+      "impact": "接：RTC/备份寄存器在 VDD 掉电后仍走备份域，更规范。不接：省一根线，靠内部 VDD 切换，掉电即丢备份数据。",
+      "current": "悬空（规则表未覆盖）",
+      "if_connect": "在 _net_rules 的 STM32 块加 (ref, 'VBAT', VCC3)；会让期望网络集合与 pinCheck 分母变化，需单独一次提交与验证"
+    },
+    {
+      "id": "sht30-r",
+      "part": "SHT30",
+      "pin": "R",
+      "question": "保留脚 R 接 VSS 还是悬空？",
+      "impact": "数据手册建议接 VSS；实测多数模块悬空也正常。接更稳。",
+      "current": "悬空",
+      "if_connect": "ST 手册口径，接 VSS 即可"
+    }
+  ]
+}

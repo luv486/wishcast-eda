@@ -153,10 +153,11 @@ const kit2 = WISHCAST_REPAIR.makeKit({
   router: WISHCAST_ROUTER, refreshDocs: kitRefresh,
 });
 let pc = null;
-// 规则外引脚审计的落盘裁剪（与生成链路同口径）：明细给人看，不参与判定，20 条够定位。
+// 规则外引脚审计的落盘裁剪（与生成链路同口径）。这是**明细**不是抽样：名单要逐条
+// 分类，裁到 20 会让 42 个空脚里的后 22 个漏算。全板最多 96 个脚，60 够且不占空间。
 // 这条审计来自 kit2.check() 的 unruled —— 生成链路与修复链路共用同一份 check()，
 // 所以不需要在这里重算，只是把它带出来。
-const CUT = 20;
+const CUT = 60;
 const packAudit = (p) => {
   const u = p && p.unruled;
   if (!u) return null;

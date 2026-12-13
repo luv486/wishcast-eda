@@ -1123,8 +1123,10 @@ try {
 
   out.stage = 'pinCheck';
   let pc0 = null;
-  // 规则外引脚审计的落盘裁剪条数：明细只用来给人看，不参与判定，20 条够定位
-  const CUT = 20;
+  // 规则外引脚审计的落盘裁剪条数。这里是**审计明细**不是抽样：名单要逐条分类，
+  // 裁到 20 会让 42 个空脚里的后 22 个漏算（第一版就是这样，计数与明细自相矛盾）。
+  // 全板引脚最多 96 个、空脚只会更少，60 足够且不占空间。
+  const CUT = 60;
   const packAudit = (pc) => {
     const u = pc && pc.unruled;
     if (!u) return null;
@@ -1714,7 +1716,7 @@ class LcedaBackend:
         if result.get("error"):
             raise BackendError(f"修复失败（stage={result.get('stage')}）：{result['error']}")
 
-        pc = result.get("pinCheck") or {}
+        pc = _apply_float_policy(result.get("pinCheck") or {}, bom)
         rep = result.get("repair") or {}
         out = {
             "backend": "lceda",
@@ -1798,7 +1800,7 @@ class LcedaBackend:
 
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
-        pc = result.get("pinCheck") or {}
+        pc = _apply_float_policy(result.get("pinCheck") or {}, bom)
         rp = result.get("repair") or {}
         # 把计划摘要并进执行报告，单看一个文件就能还原"改了什么、波及哪些网络"
         dev_by_ref = {d["ref"]: d for d in devices}
@@ -1969,6 +1971,9 @@ class LcedaBackend:
         placed = result.get("placed") or []
         placed_ok = [p for p in placed if p.get("ok")]
         placed_fail = [p for p in placed if not p.get("ok")]
+        # 规则外空脚在这里按「允许悬空名单」分类。放在 Python 是因为这属于设计决策，
+        # JS 只该负责摆事实（哪些脚没网），判断留给人能单独测的地方。
+        pin_check = _apply_float_policy(result.get("pinCheck"), bom)
         return {
             "backend": "lceda",
             "simulated": False,
@@ -2033,7 +2038,7 @@ class LcedaBackend:
             "infer_orphans": result.get("inferOrphans") or [],
             "infer_gaps": result.get("inferGaps") or [],
             "infer_error": result.get("inferErr"),
-            "pin_check": result.get("pinCheck"),
+            "pin_check": pin_check,
             "pin_check_error": result.get("pinCheckErr"),
             "pin_nets": result.get("pinNets") or {},
             "flags_added": result.get("flagsAdded"),
@@ -2470,6 +2475,164 @@ def _apply_quality_gate(res: dict[str, Any], spec: Any = None,
         # 隔天回看分不清这块板是验过还是没有。
         res["quality"] = {"grade": "OK", "reasons": [], "detail": det}
     return res
+
+
+# ---------------------------------------------------------------------------
+# 规则外引脚：允许悬空名单（策略层）
+#
+# 为什么策略落在 Python 而不是 JS：JS 那侧只负责**摆事实**（哪个位号的哪个脚
+# 没有网），判断"这个脚该不该有网"是设计决策，要能单独测、单独改、单独 review。
+# 名单是 JSON，加一条型号不用改代码。
+#
+# 三条硬规矩（都是踩过的坑）：
+# 1. 按**型号**匹配，不按位号。EDA 会把电阻编号成 U3，"U3 是 STM32"只是这块板
+#    的巧合；换块板 U3 可能是电感。
+# 2. 未收录一律 unknown，**绝不默认放行**。默认放行等于把"没检查"伪装成"没问题"，
+#    这正是 54/54 全绿那次事故的形状。
+# 3. 引脚号与引脚名两套键都收。同一颗芯片换个符号会把 VDD_1 写成 VDD1，只认号
+#    或只认名都会在换符号时静默失效（本项目同类错误已复发三次）。
+# ---------------------------------------------------------------------------
+_FLOAT_ALLOWLIST_PATH = Path(__file__).parent / "baselines" / "float_allowlist.json"
+_FLOAT_ALLOWLIST_CACHE: dict[str, Any] | None = None
+_FLOAT_STATUSES = ("allow", "forbid", "decide", "unknown")
+
+
+def _load_float_allowlist() -> dict[str, Any]:
+    """读一次缓存。文件不在就当空名单（于是全部落 unknown，照样报出来）。"""
+    global _FLOAT_ALLOWLIST_CACHE
+    if _FLOAT_ALLOWLIST_CACHE is None:
+        try:
+            _FLOAT_ALLOWLIST_CACHE = json.loads(
+                _FLOAT_ALLOWLIST_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _FLOAT_ALLOWLIST_CACHE = {"parts": []}
+    return _FLOAT_ALLOWLIST_CACHE
+
+
+def _float_match_part(allow: dict[str, Any], part: str | None) -> dict[str, Any] | None:
+    """型号 → 名单条目。空型号直接不匹配（否则 "" in "" 会把任何型号都匹上）。"""
+    up = str(part or "").strip().upper()
+    if not up:
+        return None
+    for ent in allow.get("parts") or []:
+        for m in ent.get("match") or []:
+            mm = str(m or "").upper()
+            if mm and mm in up:
+                return ent
+    return None
+
+
+def _float_pin_status(allow: dict[str, Any] | None, part: str | None,
+                      pin_no: Any, pin_name: str | None) -> dict[str, Any]:
+    """单个引脚 → {status, role, why, class, part_key}。
+
+    匹配顺序：先按引脚号精确匹配，再按引脚名正则。都没命中 → unknown，
+    并说清是"型号没收录"还是"型号收了但这个脚没声明"——两种情况补救动作不同。
+    """
+    allow = allow if allow is not None else _load_float_allowlist()
+    name = str(pin_name or "").strip().upper()
+    no = "" if pin_no is None else str(pin_no).strip()
+
+    ent = _float_match_part(allow, part)
+    if not ent:
+        return {"status": "unknown", "role": None, "class": None, "part_key": None,
+                "why": f"型号「{part or '-'}」不在允许悬空名单里"}
+
+    cls = ent.get("class")
+    for spec in ent.get("pins") or []:
+        nums = [str(x).strip() for x in (spec.get("pins") or [])]
+        if no and no in nums:
+            return {"status": spec.get("status") or "unknown", "role": spec.get("role"),
+                    "class": cls, "part_key": ent.get("key"), "why": spec.get("why")}
+    if name:
+        for spec in ent.get("pins") or []:
+            pat = spec.get("pattern")
+            if not pat:
+                continue
+            try:
+                if re.search(str(pat), name):
+                    return {"status": spec.get("status") or "unknown",
+                            "role": spec.get("role"), "class": cls,
+                            "part_key": ent.get("key"), "why": spec.get("why")}
+            except re.error:
+                # 正则写错不能静默变成"没匹配上"：这条名单本身有 bug，要让它显形
+                return {"status": "unknown", "role": "allowlist_regex_error",
+                        "class": cls, "part_key": ent.get("key"),
+                        "why": f"名单里的正则写错了：{pat}"}
+    return {"status": "unknown", "role": None, "class": cls, "part_key": ent.get("key"),
+            "why": f"型号「{ent.get('key')}」已收录，但引脚 "
+                    f"{no or '?'}/{name or '?'} 未声明"}
+
+
+def _classify_unruled_pins(unruled: dict[str, Any] | None,
+                           bom: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """给规则外空脚逐条打标签，并汇总成四类计数。
+
+    只处理 `empty`（空网）。`wired`（规则外却有网）不动：那种情况本身就是
+    "有人绕过规则接了线"，加不加标签都得人看，别用名单把它盖掉。
+    """
+    if not unruled:
+        return None
+    # 没有空脚就没有可判的东西。这里不能返回全 0 的结论 —— 那会印出
+    # 「全部已知允许」，让"没数据"看起来像"没问题"（本项目的标准坑）。
+    if not (unruled.get("empty") or []) and not unruled.get("emptyCount"):
+        return None
+    allow = _load_float_allowlist()
+    part_of_ref = {}
+    for b in bom or []:
+        r = str(b.get("ref") or "").strip()
+        if r:
+            part_of_ref[r] = str(b.get("part") or b.get("value") or "").strip()
+
+    rows, counter = [], {s: 0 for s in _FLOAT_STATUSES}
+    for rec in unruled.get("empty") or []:
+        ref = str(rec.get("ref") or "")
+        # rec.ref 在生成链路里是 EDA 重排后的位号；BOM 里的位号才是原始 ref。
+        # 两条链路的说法不同，所以两个键都试（JS 侧同时给了 ref 与 designator）。
+        key_ref = str(rec.get("bomRef") or "").strip() or ref
+        part = part_of_ref.get(key_ref) or ""
+        if not part:
+            # 位号对不上 BOM：不给它编一个型号，如实落 unknown
+            st = {"status": "unknown", "role": None, "class": None, "part_key": None,
+                  "why": f"位号 {ref} 在 BOM 里找不到，无法确定型号"}
+        else:
+            st = _float_pin_status(allow, part, rec.get("pin"), rec.get("name"))
+        status = st.get("status") if st.get("status") in _FLOAT_STATUSES else "unknown"
+        counter[status] += 1
+        rows.append({"ref": ref, "pin": str(rec.get("pin") or ""),
+                     "name": str(rec.get("name") or ""), "part": part,
+                     "status": status, "role": st.get("role"), "class": st.get("class"),
+                     "part_key": st.get("part_key"), "why": st.get("why")})
+
+    has_decide = counter["decide"] > 0
+    return {
+        "policy": "float_allowlist",
+        "allow": counter["allow"], "forbid": counter["forbid"],
+        "decide": counter["decide"], "unknown": counter["unknown"],
+        "byClass": {c: sum(1 for r in rows if r["class"] == c)
+                    for c in sorted({r["class"] for r in rows if r["class"]})},
+        # 明细只留需要人看的：允许悬空的不占版面
+        "pins": [r for r in rows if r["status"] != "allow"],
+        "allowPins": [r for r in rows if r["status"] == "allow"],
+        "needsDecision": [r for r in rows if r["status"] == "decide"],
+        "verdictHint": ("有缺陷" if counter["forbid"] else
+                        ("有待定" if has_decide else
+                         ("有待收录" if counter["unknown"] else "全部已知允许"))),
+    }
+
+
+def _apply_float_policy(pin_check: dict[str, Any] | None,
+                        bom: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """把名单标签挂到 pin_check.unruled 上（就地改，幂等）。"""
+    if not pin_check:
+        return pin_check
+    u = pin_check.get("unruled")
+    if not u:
+        return pin_check
+    cls = _classify_unruled_pins(u, bom)
+    if cls:
+        u["classified"] = cls
+    return pin_check
 
 
 if __name__ == "__main__":  # 手工探测入口

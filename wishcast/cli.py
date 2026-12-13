@@ -80,12 +80,16 @@ def _quality_reason_text(q: dict | None) -> str:
 
 
 def _print_pin_audit(pc: dict, style: str = "  · ") -> None:
-    """印「规则外还有多少个脚没人管」。
+    """印「规则外还有多少个脚没人管」，并按允许悬空名单分类。
 
     为什么非印不可：`引脚复核 46/46` 的分母是**规则条数**，不是板上引脚数 ——
     它只证明"规则写到的 46 个脚接对了"。2026-12-10 的 OLED 事故就是 4 个脚
     一个网都没接、复核照样全绿。所以这里把全景摊开：规则内多少、规则外多少、
-    其中多少还空着（空着的就是漏接候选），并把空脚明细印出来给人判断。
+    其中多少还空着；再按名单分成 允许悬空 / 缺陷 / 待定 / 未收录 四类。
+
+    分类只影响"要不要人看"：allow 折叠掉，forbid/decide/unknown 逐个列出并带上
+    名单里写的理由。**未收录不被当作没问题**，它和缺陷一样会被印出来 —— 默认
+    放行等于把"没检查"包装成"没问题"，正是这次审计要消灭的东西。
     `style` 区分两种报告的缩进（正常流程 / 修复流程）。
     """
     u = pc.get("unruled") or {}
@@ -93,17 +97,51 @@ def _print_pin_audit(pc: dict, style: str = "  · ") -> None:
         return
     empty = u.get("empty") or []
     wired = u.get("wired") or []
+    cls = u.get("classified") or {}
     tail = ""
     if wired:
         tail += f"，另有 {u.get('wiredCount') or len(wired)} 个规则外脚已被接上（意外连接？）"
     print(f"{style}引脚全景：全板 {u['allPins']} 个脚，规则内 {u.get('ruled') or 0} 个"
           f"（复核只覆盖这些），规则外 {u.get('unruled') or 0} 个"
           f"（空网 {u.get('emptyCount', len(empty))} 个{tail}）")
+
+    if cls:
+        print(f"{style}  名单判定：允许悬空 {cls.get('allow', 0)}，缺陷 {cls.get('forbid', 0)}，"
+              f"待定 {cls.get('decide', 0)}，未收录 {cls.get('unknown', 0)}"
+              f"（{_float_verdict_text(cls.get('verdictHint'))}）")
+        by = {"forbid": ("! 悬空即缺陷", 6), "decide": ("? 待定·需设计决定", 6),
+              "unknown": ("… 未收录·名单待补", 8)}
+        for status in ("forbid", "decide", "unknown"):
+            items = [r for r in (cls.get("pins") or []) if r.get("status") == status]
+            if not items:
+                continue
+            label, cap = by[status]
+            for r in items[:cap]:
+                nm = f"（{r.get('name')}）" if r.get("name") else ""
+                part = f" {r.get('part')}" if r.get("part") else ""
+                print(f"{style}  {label} {r.get('ref')}.{r.get('pin')}{nm}{part}")
+                if r.get("why"):
+                    print(f"{style}      {r['why']}")
+            if len(items) > cap:
+                print(f"{style}      …另有 {len(items) - cap} 个，见 pin_check.unruled.classified")
+        return
+
+    # 没有名单（名单文件缺失或这条链路没跑策略）时退回旧口径：全部如实列出
     for e in empty[:6]:
         name = f"（{e['name']}）" if e.get("name") else ""
         print(f"{style}  ! {e.get('ref')}.{e.get('pin')}{name} 没有任何网络")
     if len(empty) > 6:
         print(f"{style}  …另有 {len(empty) - 6} 个空脚，见 eda_project.json 的 pin_check.unruled")
+
+
+def _float_verdict_text(hint: str | None) -> str:
+    """把落盘的判定提示翻成人话；未知值原样印，不吞。"""
+    return {
+        "有缺陷": "有脚悬空且名单说这脚必须有网，先看缺陷那几条",
+        "有待定": "没有缺陷，但有脚等你决定接不接",
+        "有待收录": "没有缺陷，但有型号/引脚不在名单里，需要补名单",
+        "全部已知允许": "空脚都在名单的允许范围内",
+    }.get(str(hint or ""), str(hint or "-"))
 
 
 def _parse_fault(text: str | None) -> dict | None:

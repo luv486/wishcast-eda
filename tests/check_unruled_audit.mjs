@@ -83,6 +83,17 @@ eq('缺名字 → 空串，不拿引脚号冒充', classifyUnruled({ U1: { '7': 
 // U10 的脚不属于规则 U1.1；前缀相似也不许被当成规则内。
 eq('前缀近似的位号不许被当成规则内', classifyUnruled({ U10: { '1': 'GND' } }, {}, { 'U1.1': 1 }).unruled, 1);
 
+// ---- 形态 H：位号 → BOM 原始位号 ----
+// 「允许悬空」要按型号判，而型号只有 BOM 里有；EDA 会把位号重排（电阻被编成 U3），
+// 所以每条空脚必须带上能追回 BOM 的键。映射缺失时退回位号本身 —— 宁可让下游落
+// unknown，也不许在这里编一个型号出来。
+eq('无映射时 bomRef 退回位号本身',
+  classifyUnruled({ U3: { '1': '' } }, {}, {}).empty[0].bomRef, 'U3');
+const mapped = classifyUnruled({ U3: { '1': '' }, U5: { '2': '' } }, {},
+  {}, { U3: 'U1', U5: 'R_FB1' });
+eq('有映射时 bomRef 指向原始位号', mapped.empty.map((x) => x.bomRef), ['U1', 'R_FB1']);
+eq('ref 仍是 EDA 位号，不被改写', mapped.empty.map((x) => x.ref), ['U3', 'U5']);
+
 console.log('------------------------------------------------------------');
 if (fail) { console.log(`规则外审计点验失败 ${fail} 项`); process.exit(1); }
 console.log('规则外审计点验通过');
