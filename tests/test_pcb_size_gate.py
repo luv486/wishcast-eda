@@ -74,6 +74,27 @@ class TestSizeTarget(unittest.TestCase):
         self.assertEqual(t["basis"], "median")
         self.assertIsNone(t["run"])
 
+    def test_swap_policy_fields(self):
+        """转置阈值必须随目标一起下发，且目标"有多方"要如实算出来。
+
+        2026-12-13 v29/v32 的教训：目标 33.13×33.26 只差 0.39%，转置在几何上等于
+        原地转圈，规则只剩副作用 —— 它把长边允许范围翻倍，让 34.51/34.54×32.63
+        （长边 +4.17%/+4.26%）被判"命中"。所以目标越方，越要禁转置。
+        """
+        t = _size_target(_SPEC, baseline=_BASE)
+        self.assertEqual(t["swapMinAspectPct"], 2.0)
+        # 33.13 vs 33.26 → 0.13/33.26 = 0.39%
+        self.assertAlmostEqual(t["targetAspectPct"], 0.39, places=2)
+        # 0.39% < 2% → 该禁（判定在 JS 侧，Python 只负责把数算对）
+        self.assertLess(t["targetAspectPct"], t["swapMinAspectPct"])
+
+    def test_rectangular_target_allows_swap(self):
+        """真长方形目标必须**不**触发禁转置，否则命中率白掉。"""
+        rect = {"groups": {_KEY: {"n": 8, "sizeNominalMm": [33, 36], "nominalRun": "x"}}}
+        t = _size_target(_SPEC, baseline=rect)
+        self.assertAlmostEqual(t["targetAspectPct"], 8.33, places=2)
+        self.assertGreaterEqual(t["targetAspectPct"], t["swapMinAspectPct"])
+
     def test_spec_object_from_parser(self):
         spec = parse_wish("12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器")
         self.assertEqual(_size_key(spec), _KEY)

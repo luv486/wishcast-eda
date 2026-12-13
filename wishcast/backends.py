@@ -2295,6 +2295,12 @@ def _area_mm2(size_mm: Any) -> float | None:
 
 _SIZE_GATE_TOL_PCT = 4.0     # 目标外形容差：实测同版本六跑最大差 9%，收到 4% 靠重抽
 _SIZE_GATE_MAX_TRIES = 4     # 一次布局 10~15s，抽 4 次上限 ~60s，不拖垮总预算
+# 允许"转置命中"的最小目标长宽差（%）。转置的本意是：真长方形的板（33×36）被布局
+# 转 90° 出来，那还是同一块板，不该判不合格。但目标接近正方形时，"旋转"在几何上
+# 毫无意义，规则实际只起到"把长边允许范围翻倍"的作用 —— 2026-12-13 v29/v32 就是这么
+# 以 +4.17%/+4.26% 的长边偏差被判"命中"（目标 ±4%、目标本身只差 0.39%）。
+# 所以目标越方，越不给转置。取 2%：33×36 是 8.3%，给；33.1×33.3 是 0.39%，不给。
+_SIZE_GATE_SWAP_MIN_ASPECT_PCT = 2.0
 
 
 def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
@@ -2333,6 +2339,10 @@ def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
             if w > 0 and h > 0:
                 return {"mm": [round(w, 2), round(h, 2)],
                         "tolPct": _SIZE_GATE_TOL_PCT, "maxTries": _SIZE_GATE_MAX_TRIES,
+                        # 目标有多"方"由目标自己决定：近方形目标不给转置，
+                        # 否则长边允许范围会被悄悄翻倍（见常量处说明与 v29/v32）。
+                        "swapMinAspectPct": _SIZE_GATE_SWAP_MIN_ASPECT_PCT,
+                        "targetAspectPct": round(abs(w - h) / max(w, h) * 100, 2),
                         "source": "baseline",
                         "run": grp.get("nominalRun"),
                         "n": grp.get("n"),

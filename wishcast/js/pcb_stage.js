@@ -419,6 +419,21 @@ const restoreLayoutBase = async (base) => {
   return { moved, missed };
 };
 
+// 转置命中是否开放：目标越"方"，转置越没有几何意义，越不该开放。
+// 33×36（长宽差 8.3%）转 90° 出来还是同一块板 → 给；
+// 33.13×33.26（差 0.39%）转 90° 等于原地转圈 → 不给，否则长边允许范围被翻倍。
+const swapAllowed = (t0, t1, minPct) => {
+  const a = Math.abs(Number(t0)), b = Math.abs(Number(t1));
+  if (!isFinite(a) || !isFinite(b)) return false;     // NaN 一律不给，宁可重抽
+  const mx = Math.max(a, b);
+  if (!(mx > 0)) return false;
+  // 注意 `Number(null) === 0`、`Number('') === 0`：直接 Number() 会让"没传阈值"
+  // 变成"阈值 0%"，也就是**什么都允许转置**——比不判还糟。必须先挡掉空值。
+  const raw = (minPct === null || minPct === undefined || minPct === '') ? NaN : Number(minPct);
+  const min = Number.isFinite(raw) ? raw : 2.0;
+  return (Math.abs(a - b) / mx) * 100 >= min;
+};
+
 const layoutWithSizeGate = async (withDecoupling) => {
   const T = [Number(SIZE_GATE.mm[0]), Number(SIZE_GATE.mm[1])];
   const tol = Math.max(0.1, Number(SIZE_GATE.tolPct) || 4) / 100;
@@ -451,14 +466,20 @@ const layoutWithSizeGate = async (withDecoupling) => {
     const w = (bb.x1 - bb.x0 + 2 * M) * 0.0254;
     const h = (bb.y1 - bb.y0 + 2 * M) * 0.0254;
     const dW = (w - T[0]) / T[0], dH = (h - T[1]) / T[1];
-    // 允许转置：布局能把板子转 90°，33×36 和 36×33 是同一块板。
-    // 不认转置的话，一半合格的抽签会被当成不合格，白抽。
+    // 转置命中只对**真长方形**目标开放（判定见 swapAllowed）：33×36 被布局转 90°
+    // 出来还是同一块板，不认转置等于白抽一半合格签；但目标接近正方形时，
+    // "旋转"在几何上没有意义，规则只剩副作用 —— 把长边允许范围悄悄翻倍。
+    // 2026-12-13 v29/v32：目标 33.13×33.26（只差 0.39%），实际 34.51/34.54×32.63
+    // 长边已 +4.17%/+4.26%（超 ±4%），仅因允许转置被判"命中"，等于放过 4.2% 的
+    // 尺寸差 —— 对外壳、装配孔这就是装不进去。
+    const allowSwap = swapAllowed(T[0], T[1], SIZE_GATE.swapMinAspectPct);
     const dW2 = (w - T[1]) / T[1], dH2 = (h - T[0]) / T[0];
     const ok1 = Math.abs(dW) <= tol && Math.abs(dH) <= tol;
-    const ok2 = Math.abs(dW2) <= tol && Math.abs(dH2) <= tol;
+    const ok2 = allowSwap && Math.abs(dW2) <= tol && Math.abs(dH2) <= tol;
     const rec = { try: i + 1, sizeMm: [+w.toFixed(2), +h.toFixed(2)],
                   devPct: [+(dW * 100).toFixed(1), +(dH * 100).toFixed(1)],
                   decoupled: dec ? dec.placed : null, restored,
+                  swapAllowed: allowSwap,
                   swapped: ok2 && !ok1, hit: ok1 || ok2 };
     tries.push(rec);
     const score = ok1 ? Math.abs(dW) + Math.abs(dH)
@@ -2547,6 +2568,16 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     dec = gate.dec || null;
     (out.sizeGate = out.sizeGate || []).push({
       round, target: SIZE_GATE.mm, tolPct: SIZE_GATE.tolPct,
+      // 转置是否开放、以及目标本身多"方"。落盘这两个数才能回答
+      // "这次命中是正着命中的，还是靠转置放过的"。
+      swapMinAspectPct: (function () {
+        // 同 swapAllowed 的空值坑：Number(null)=0 会把"没配阈值"记成"阈值 0%"
+        const v = SIZE_GATE.swapMinAspectPct;
+        if (v === null || v === undefined || v === '') return 2.0;
+        return Number.isFinite(Number(v)) ? Number(v) : 2.0;
+      })(),
+      targetAspectPct: Math.round(Math.abs(Number(SIZE_GATE.mm[0]) - Number(SIZE_GATE.mm[1]))
+        / Math.max(Number(SIZE_GATE.mm[0]), Number(SIZE_GATE.mm[1])) * 10000) / 100,
       source: SIZE_GATE.source || null, run: SIZE_GATE.run || null,
       n: SIZE_GATE.n || null,
       hit: gate.hit, fatal: !!gate.fatal, tries: gate.tries });

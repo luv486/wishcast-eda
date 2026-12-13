@@ -765,9 +765,17 @@ def main(argv: list[str] | None = None) -> int:
                             _sizes = "、".join(
                                 f"{x['sizeMm'][0]}×{x['sizeMm'][1]}"
                                 for x in _tr if isinstance(x.get("sizeMm"), list) and len(x["sizeMm"]) == 2)
+                            # 转置是否开放必须印出来：近方形目标不给转置，
+                            # 这是"命中"含金量的分界线 —— 开放时 4.2% 的长边差也叫命中。
+                            _asp = _s.get("targetAspectPct")
+                            _swp = ("；已禁转置·近方形目标转置无意义"
+                                    if _asp is not None and _asp < (_s.get("swapMinAspectPct") or 2.0)
+                                    else ("；允许转置" if _asp is not None else ""))
                             print(f"  · 尺寸守门 目标 {_t[0]}×{_t[1]}mm"
                                   f"（同类基线 {_s.get('run') or '-'}，n={_s.get('n') or '-'}，"
-                                  f"容差 ±{_s.get('tolPct')}%）"
+                                  f"容差 ±{_s.get('tolPct')}%"
+                                  + (f"，目标长宽差 {_asp}%" if _asp is not None else "")
+                                  + _swp + "）"
                                   + (f"；抽 {len(_tr)} 次命中" if _s.get("hit")
                                      else f"；抽 {len(_tr)} 次未命中，取最接近的")
                                   + (f"：{_sizes}" if _sizes else ""))
