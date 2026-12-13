@@ -2320,9 +2320,20 @@ def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
     所以改成**只挑样本**：布局仍由引擎自由发挥（通过率不变），量一下外形，
     不合格就重抽，抽满 maxTries 就取最接近的并标记 miss（`sizeGate.hit=false`）。
 
-    目标为什么取 `sizeNominalMm`：它是基线里**面积最接近中位数、真实跑出来过的那一块**。
-    不用"W 中位 × H 中位"拼的组合值 —— 33.13 与 32.89 各自都是常见值，
-    但拼出来的 33.13×32.89 从来没有任何一跑做出过，拿虚构目标守门会永远判不合格。
+    目标取**中位**（`sizeMedianMm`），不取 nominal —— 2026-12-13 17:00 改，代价有账：
+      · 原先取 `sizeNominalMm`（面积最接近中位、真实跑出来过的那一块，DS1 是 33.13×33.26，
+        来自 v16）。顾虑是"W 中位 × H 中位"拼出的组合值历史上没出现过。
+      · 真数据打了脸：DS1 八跑的 H 高频模态是 **32.63**（v30/v31/v35/v36 全是），
+        33.26 反而是低频值。拿低频值当锚点，H 允许区间被抬到 31.93–34.59，
+        v33 的 34.26（相对真实中位 32.89 偏 +4.17%）就被 ±4% 放行了。
+      · 换中位后 H 允许区间收到 31.57–34.21，v33 自动出界；W 侧一个数都不用动
+        （W 中位 33.13 与 nominal 相同）。
+      · 为什么不干脆把容差收到 3%：33.26×1.03 = **34.26，与 v33 实测值完全相等**，
+        判定会随浮点抖动翻转 —— 那是 v4 `size_outlier` 骑在 15.02%/14.83% 上的同型坑。
+        纠锚点而不是砍容差，判定余量是 0.05mm（34.26 越 34.21）而方向明确，
+        且 W 侧的允许区间不会被无谓地砍窄。
+    组合值"从未出现"的顾虑用 `nominal-fallback` 兜：中位与真实出现过的值
+    任一边差超过容差本身，说明样本散到中位不代表聚集区，此时回落真实值。
 
     有 `max_size_mm`（需求写了"不超过 W×H"）时返回 None：上限是"不得超过"，
     不是"必须等于某个尺寸"，硬守标称值既可能永远抽不到，也毫无意义。
@@ -2332,24 +2343,43 @@ def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
     baseline = baseline if baseline is not None else _load_size_baseline()
     key = _size_key(spec) if spec is not None else ""
     grp = (baseline.get("groups") or {}).get(key) or {}
-    nom = grp.get("sizeNominalMm") or grp.get("sizeMedianMm")
-    try:
-        if nom and len(nom) >= 2:
-            w, h = float(nom[0]), float(nom[1])
-            if w > 0 and h > 0:
-                return {"mm": [round(w, 2), round(h, 2)],
-                        "tolPct": _SIZE_GATE_TOL_PCT, "maxTries": _SIZE_GATE_MAX_TRIES,
-                        # 目标有多"方"由目标自己决定：近方形目标不给转置，
-                        # 否则长边允许范围会被悄悄翻倍（见常量处说明与 v29/v32）。
-                        "swapMinAspectPct": _SIZE_GATE_SWAP_MIN_ASPECT_PCT,
-                        "targetAspectPct": round(abs(w - h) / max(w, h) * 100, 2),
-                        "source": "baseline",
-                        "run": grp.get("nominalRun"),
-                        "n": grp.get("n"),
-                        "basis": "nominal" if grp.get("sizeNominalMm") else "median"}
-    except (TypeError, ValueError, IndexError):
-        pass
-    return None
+
+    def _pair(v: Any) -> list[float] | None:
+        """基线里的 [W,H] 可能是 list/tuple/字符串数字，一律转 float；读不通就 None。"""
+        try:
+            if v and len(v) >= 2:
+                w, h = float(v[0]), float(v[1])
+                if w > 0 and h > 0:
+                    return [w, h]
+        except (TypeError, ValueError, IndexError):
+            pass
+        return None
+
+    med, nom = _pair(grp.get("sizeMedianMm")), _pair(grp.get("sizeNominalMm"))
+    mm: list[float] | None = None
+    basis: str | None = None
+    if med:
+        mm, basis = med, "median"
+        if nom and any(abs(a - b) / b * 100.0 > _SIZE_GATE_TOL_PCT
+                       for a, b in zip(med, nom)):
+            # 中位离真实出现过的值超过一个容差 → 样本很散，中位不代表聚集区，回落。
+            mm, basis = nom, "nominal-fallback"
+    elif nom:
+        mm, basis = nom, "nominal"
+    if not mm:
+        return None
+    w, h = mm
+    return {"mm": [round(w, 2), round(h, 2)],
+            "tolPct": _SIZE_GATE_TOL_PCT, "maxTries": _SIZE_GATE_MAX_TRIES,
+            # 目标有多"方"由目标自己决定：近方形目标不给转置，
+            # 否则长边允许范围会被悄悄翻倍（见常量处说明与 v29/v32）。
+            "swapMinAspectPct": _SIZE_GATE_SWAP_MIN_ASPECT_PCT,
+            "targetAspectPct": round(abs(w - h) / max(w, h) * 100, 2),
+            "source": "baseline",
+            # median 时 run 只是"最接近中位的那一跑"，供人回溯用，不是目标的精确尺寸。
+            "run": grp.get("nominalRun"),
+            "n": grp.get("n"),
+            "basis": basis}
 
 
 def _apply_quality_gate(res: dict[str, Any], spec: Any = None,

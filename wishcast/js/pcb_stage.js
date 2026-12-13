@@ -2579,6 +2579,9 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       targetAspectPct: Math.round(Math.abs(Number(SIZE_GATE.mm[0]) - Number(SIZE_GATE.mm[1]))
         / Math.max(Number(SIZE_GATE.mm[0]), Number(SIZE_GATE.mm[1])) * 10000) / 100,
       source: SIZE_GATE.source || null, run: SIZE_GATE.run || null,
+      // 锚点类型：median / nominal / nominal-fallback。目标 33.13×32.89 与基线里
+      // 某一跑的 33.13×33.26 不是同一个数，不落盘就没法解释"目标怎么来的"。
+      basis: SIZE_GATE.basis || null,
       n: SIZE_GATE.n || null,
       hit: gate.hit, fatal: !!gate.fatal, tries: gate.tries });
   } else {

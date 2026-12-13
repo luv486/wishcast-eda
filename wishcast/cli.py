@@ -771,8 +771,18 @@ def main(argv: list[str] | None = None) -> int:
                             _swp = ("；已禁转置·近方形目标转置无意义"
                                     if _asp is not None and _asp < (_s.get("swapMinAspectPct") or 2.0)
                                     else ("；允许转置" if _asp is not None else ""))
+                            # 锚点类型必须印：目标 33.13×32.89 与基线里某一跑的 33.13×33.26
+                            # 不是同一个数，不标"中位"会让人以为目标抄错了。
+                            _run = _s.get("run") or "-"
+                            _basis = _s.get("basis")
+                            if _basis == "median":
+                                _src = f"中位，参考 {_run}"
+                            elif _basis == "nominal-fallback":
+                                _src = f"真实样本 {_run}（中位离群已回落）"
+                            else:
+                                _src = _run
                             print(f"  · 尺寸守门 目标 {_t[0]}×{_t[1]}mm"
-                                  f"（同类基线 {_s.get('run') or '-'}，n={_s.get('n') or '-'}，"
+                                  f"（同类基线 {_src}，n={_s.get('n') or '-'}，"
                                   f"容差 ±{_s.get('tolPct')}%"
                                   + (f"，目标长宽差 {_asp}%" if _asp is not None else "")
                                   + _swp + "）"
