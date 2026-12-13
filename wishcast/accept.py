@@ -32,18 +32,55 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = Path("D:/ai_work/accept")
 
-# L0/L1 的检查项：(名称, 命令, 是否属于 quick 层)
-L0_QUICK: list[tuple[str, list[str]]] = [
-    ("案例回归", [sys.executable, "tests/run_cases.py"]),
-    ("外部 BOM 单测", [sys.executable, "tests/test_bomfile.py"]),
-    ("增量改版单测", [sys.executable, "tests/test_revise.py"]),
-    ("高压电容单测", [sys.executable, "tests/test_lcsc_cap.py"]),
-    ("需求预检单测", [sys.executable, "tests/test_parser_unknown.py"]),
-    ("预检契约单测", [sys.executable, "tests/test_preflight.py"]),
-    ("布线器单测", ["node", "tests/test_router.mjs"]),
-    ("规则推断单测", ["node", "tests/test_rules_infer.mjs"]),
-    ("事实导出单测", ["node", "tests/test_facts.mjs"]),
-]
+# L0 的检查项不再手写清单 —— 手写必然漏。
+#
+# 2026-12-14 实测：仓库里 17 个 python 单测，手写清单只列了 9 个，漏掉的 8 个恰好
+# 是最硬的几条（注入失败审计、允许悬空名单、尺寸守门、质量门分档、规则表对账、
+# 量化测量、模板语法体检、gild 预处理）。而"一键验收"的整个意义就是防"漏掉
+# 看起来没问题的那一步"—— 用一份手写清单去防漏，等于把漏做成结构性的。
+#
+# 所以改成：扫描 + 显式豁免 + 未归类即失败。新增测试文件会自动进 L0；
+# 不想让它进来，必须在 _L0_EXEMPT 里写理由。
+_L0_EXEMPT: dict[str, str] = {
+    "check_js_syntax.mjs": "参数化工具（必须传 *file.js 参数），可运行的等价物是 check_js_template_syntax.py",
+    "run_cases.py": "单独作为「案例回归」执行（它是入口不是单测，且要单独报告 5 个案例）",
+}
+
+
+def _discover_l0(tests_dir: Path | None = None) -> tuple[list[tuple[str, list[str]]], dict[str, str]]:
+    """扫 tests/ 下所有可执行检查。返回 (检查项, 未归类文件->为什么没被扫到)。"""
+    import shutil
+
+    tests = tests_dir or (ROOT / "tests")
+    items: list[tuple[str, list[str]]] = []
+    covered: set[str] = set()
+
+    # 纯 python 单测 / 自执行检查
+    for p in sorted(list(tests.glob("test_*.py")) + list(tests.glob("check_*.py"))):
+        covered.add(p.name)
+        if p.name in _L0_EXEMPT:
+            continue
+        items.append((f"py 单测 {p.name}", [sys.executable, f"tests/{p.name}"]))
+
+    # node 单测。node 不走 sys.executable，找不到就当成"未执行"，绝不当成"通过"
+    # （同一个坑 G33 已经踩过：检查器没跑起来不许报成板子有错）。
+    node = shutil.which("node")
+    for p in sorted(list(tests.glob("test_*.mjs")) + list(tests.glob("check_*.mjs"))):
+        covered.add(p.name)
+        if p.name in _L0_EXEMPT:
+            continue
+        if node:
+            items.append((f"js 单测 {p.name}", [node, f"tests/{p.name}"]))
+
+    unclassified: dict[str, str] = {}
+    for p in sorted(tests.iterdir()):
+        if not p.is_file() or p.suffix not in (".py", ".mjs"):
+            continue
+        if p.name in covered or p.name in _L0_EXEMPT:
+            continue
+        unclassified[p.name] = "既没被扫到，也没写进 _L0_EXEMPT"
+    return items, unclassified
+
 
 L1_ITEMS: list[tuple[str, list[str]]] = [
     ("立创编号真机回查", [sys.executable, "-m", "wishcast", "--verify-lcsc"]),
@@ -273,8 +310,21 @@ def run_accept(level: str, out_dir: Path) -> dict[str, Any]:
         report["ok"] = False
 
     # ---- L0：本地单测 ----
+    # 「案例回归」先跑（它同时是 L0 里唯一检查整条 mock 链路的），再跑扫出来的单测。
     l0_items = []
-    for name, cmd in L0_QUICK:
+    discovered, unclassified = _discover_l0()
+
+    # 未归类的测试文件必须让验收变红：安静地不跑，比跑失败更危险。
+    if unclassified:
+        detail = "、".join(f"{k}（{v}）" for k, v in unclassified.items())
+        l0_items.append({"name": "L0 清单完整性", "ok": False, "seconds": 0,
+                         "error": f"tests/ 下这些文件既没被扫到也没豁免：{detail}",
+                         "last_lines": [], "stderr_tail": []})
+        report["layers"].append({"layer": "L0", "ok": False, "items": l0_items})
+        _stop("L0 清单完整性失败，后续层未执行")
+        return report
+
+    for name, cmd in [("案例回归", [sys.executable, "tests/run_cases.py"])] + discovered:
         r = _run(cmd, ROOT, timeout=300)
         l0_items.append({"name": name, **r})
         if not r["ok"]:

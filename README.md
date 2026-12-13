@@ -427,10 +427,16 @@ python -m wishcast.accept --level full  --out D:/ai_work/accept   # 加真机 L2
 
 | 层 | 内容 | 耗时量级 | 何时跑 |
 |---|---|---|---|
-| L0 | 全部本地单测（3+27+30+20+8+14+router+rules+facts） | 秒级 | 每次提交前 |
+| L0 | 案例回归 + **扫描 `tests/` 下全部 `test_*.py` / `check_*.py` / `*.mjs`（当前 34 项）** | 约 40 秒 | 每次提交前 |
 | L1 | `--verify-lcsc` 编号真机回查 + mock E2E | 分钟级 | 每次提交前 |
 | L2 | 真机基线 → 增量改版 → 重开自愈（**共用同一工程**） | 分钟级 | 发版前 |
 | L3 | 真机关键指标回读 + 残余风险清单 | 分钟级 | 发版前 |
+
+L0 不维护手写清单：**扫目录 + 显式豁免 + 未归类即失败**。2026-12-14 实测，手写清单
+在单测从 9 个长到 17 个之后仍停在 9 个，漏掉的 8 个恰好是最硬的几条（注入失败审计、
+允许悬空名单、尺寸守门、质量门分档、规则表对账、量化测量、模板语法体检、gild 预处理）。
+新写的 `test_*.py` 会被自动扫进来；不想让它跑，必须在 `wishcast/accept.py` 的
+`_L0_EXEMPT` 里写理由；名字不合规的检查脚本会让 L0 直接变红，不会被安静跳过。
 
 设计约束：**失败即停**（任一层失败就不往下跑）、**现场不自动删**（失败时保留
 目录便于复现）、**产物一律在 D 盘**、**真机每轮只新建 1 个工程**（脚本 API 删不掉
@@ -530,6 +536,7 @@ tests/test_lcsc_cap.py       # 高压电容编号与耐压降额单测（python�
 tests/test_parser_unknown.py # unknown_terms 单测（python，不启动 EDA）
 tests/test_preflight.py      # 预检契约单测（python，不启动 EDA）
 tests/test_cli_preflight_gate.py # 生成前闸门：认不出的需求必须拒绝且不落产物（python，不启动 EDA）
+tests/test_accept_discovery.py  # 一键验收 L0 清单完整性：扫目录+豁免带理由+未归类即红（python，不启动 EDA）
 tests/check_js_syntax.mjs    # EDA 侧 JS 模板语法体检（node，不启动 EDA）
 tests/test_router.mjs        # 布线器几何单测（node，不启动 EDA）
 tests/test_rules_infer.mjs   # 规则推断单测（node，喂真实引脚名，不启动 EDA）
