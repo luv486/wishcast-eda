@@ -1416,6 +1416,8 @@ class LcedaBackend:
         - MT3608   SOT23-6：1=SW 2=GND 3=FB 4=EN 5=IN 6=NC
         - MP1584EN SOIC-8-EP：1=SW 2=EN 3=COMP 4=FB 5=GND 6=FREQ 7=VIN 8=BST 9=EP
         - AMS1117  SOT-223：1=ADJ(GND) 2=VOUT 3=VIN 4=VOUT
+        - SHT30    DFN-8-EP：1=SDA 2=ADDR 3=ALERT 4=SCL 5=VDD 6=nRESET 7=R 8=VSS 9=EP
+        - STM32F103C8T6 LQFP-48：1=VBAT 7=NRST 44=BOOT0，电源脚名是 VDD_1~3/VSS_1~3/VDDA/VSSA
         - SS34     SMA：1=K 2=A；功率电感：1/2；NE555：RST/RESET 两种写法都有
         - LED 0805：引脚名是符号 "+"/"-"，名字匹配会退化，只能按引脚号（#1/#2）
         位号用 BOM 的设计位号；EDA 会自动重排（电阻常被编成 U3），
@@ -1573,7 +1575,7 @@ class LcedaBackend:
 
         # ---- 主控 / 传感器 / I2C ----
         # 引脚名实测：STM32F103C8T6 是 VDD_1/2/3、VSS_1/2/3、VDDA/VSSA、PB6/PB7；
-        # SHT30 是 1=SDA 4=SCL 5=VDD 8=VSS
+        # SHT30 是 1=SDA 2=ADDR 3=ALERT 4=SCL 5=VDD 6=nRESET 7=R 8=VSS 9=EP
         for b in bom:
             ref = str(b.get("ref") or "")
             part = str(b.get("part") or "").upper()
@@ -1583,12 +1585,25 @@ class LcedaBackend:
                     (ref, "VDDA", VCC3),
                     (ref, "VSS_1", GND), (ref, "VSS_2", GND), (ref, "VSS_3", GND),
                     (ref, "VSSA", GND),
+                    # VBAT（LQFP-48 第 1 脚）此前没有规则：备份域靠内部从 VDD 切换也能跑，
+                    # 所以从没被发现 —— 但 RTC/备份寄存器一旦 VDD 掉电就丢，且悬空脚在
+                    # PCB 侧等于一颗没人认领的焊盘。2026-12-13 定为**接 3V3**：规范做法，
+                    # 代价只有一根线，不必等"以后要 RTC 时再说"。
+                    (ref, "VBAT", VCC3),
                     (ref, "BOOT0", GND), (ref, "NRST", VCC3),
                     (ref, "PB6", SCL), (ref, "PB7", SDA),
                 ]
             elif "SHT30" in part:
+                # 规则外审计（v37/v38）在这里抓出两个真实缺陷，都是"少了就随机坏、不好查"那类：
+                # · nRESET（6）：低有效复位输入，数据手册要求不用时接 VDD。悬空是高阻输入，
+                #   噪声一拉低传感器就复位 —— 表现为偶发读失败，不像没接那样必定失败。
+                #   名字按脚名匹配而不是 #6：这颗料换符号时脚号会变，"nRESET" 才是身份。
+                # · EP（9）：DFN-8 散热焊盘，既是热通路也是机械固定与回流路径。悬空时 8 个
+                #   周边焊盘要独吞全部热阻。这里用 "EP|PAD" 两套名字：不同符号把它写成
+                #   EP 或 PAD，只认一种会在换符号时静默失效（本文件里这类错已犯过多次）。
                 rules += [(ref, "SDA", SDA), (ref, "SCL", SCL),
-                          (ref, "VDD", VCC3), (ref, "VSS", GND)]
+                          (ref, "VDD", VCC3), (ref, "VSS", GND),
+                          (ref, "nRESET", VCC3), (ref, "EP|PAD", GND)]
             elif "OLED" in part:
                 # 0.96 寸 I2C OLED 模块：1=GND 2=VCC 3=SCL 4=SDA（2026-12-11 库实测）。
                 # 这条规则此前**完全缺失**，后果不是"少接几根线"：OLED 的 4 个脚在原理图侧
@@ -1724,6 +1739,9 @@ class LcedaBackend:
             "steps": result.get("steps"),
             "net_rules_applied": result.get("netRulesApplied"),
             "net_rules_missed": result.get("netRulesMissed") or [],
+            # 同名引脚被合并（Type-C 两个 VBUS、AMS1117 两个 VOUT）——合并本身对，
+            # 但若符号里同名脚其实是不同信号，这条就是唯一的线索。
+            "multi_pin_rules": result.get("multiPinRules") or [],
             "pin_count": result.get("pinCount"),
             "comps_missing": result.get("compsMissing") or [],
             "pin_check": pc,
@@ -2024,6 +2042,9 @@ class LcedaBackend:
             "unwired_refs": unwired,
             "net_rules_applied": result.get("netRulesApplied"),
             "net_rules_missed": result.get("netRulesMissed") or [],
+            # 同名引脚被合并（Type-C 两个 VBUS、AMS1117 两个 VOUT）——合并本身对，
+            # 但若符号里同名脚其实是不同信号，这条就是唯一的线索。
+            "multi_pin_rules": result.get("multiPinRules") or [],
             "route_mode": result.get("routeMode") or route_mode,
             "route_plan": result.get("routePlan"),
             "routes_added": result.get("routesAdded"),

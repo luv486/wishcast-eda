@@ -32,7 +32,9 @@
           "pattern": "^VBAT$",
           "role": "backup_power",
           "status": "decide",
-          "why": "备份域供电。接 3V3 或纽扣电池最规范；不接时内部从 VDD 切换，RTC/备份寄存器掉电即丢。本设计的规则表里没有它，属规则遗漏候选而不是'允许悬空'。"
+          "decided": {"choice": "connect", "net": "3V3", "on": "2026-12-13",
+                      "by": "设计要求（用户定：1+2 一起做）"},
+          "why": "备份域供电。悬空本身不算板子坏（内部会从 VDD 切换），所以判 decide 而不是 forbid。2026-12-13 定为**接 3V3**：代价只有一根线，换来 RTC/备份寄存器在有电期间始终走备份域。decided 一旦写了 connect，本文件就要求规则表里真有这条规则（见 tests/test_net_rules.py 的跨文件不变量）。"
         },
         {
           "pins": ["2", "3", "4", "5", "6"],
@@ -164,9 +166,13 @@
         {"pattern": "^SDA$|^SCL$", "role": "bus", "status": "forbid",
          "why": "I2C 总线脚，悬空等于这颗传感器不存在。"},
         {"pattern": "^NRESET$", "role": "reset", "status": "forbid",
-         "why": "低有效复位输入，数据手册要求不用时接 VDD。悬空是高阻输入，噪声一拉低传感器就复位 —— 表现为随机读失败，最难查的一类故障。本设计的规则表里没有它，属真实缺陷。"},
+         "decided": {"choice": "connect", "net": "3V3", "on": "2026-12-13",
+                     "by": "数据手册要求；v39 起规则表已接"},
+         "why": "低有效复位输入，数据手册要求不用时接 VDD。悬空是高阻输入，噪声一拉低传感器就复位 —— 表现为随机读失败，最难查的一类故障。v38 审计抓到的真实缺陷，v39 已补规则。"},
         {"pattern": "^EP$|^PAD$", "role": "exposed_pad", "status": "forbid",
-         "why": "DFN 散热焊盘，必须接地：既是热通路也是机械固定，还影响回流。悬空等于只靠 8 个周边焊盘散热。"},
+         "decided": {"choice": "connect", "net": "GND", "on": "2026-12-13",
+                     "by": "DFN 散热焊盘；v39 起规则表已接"},
+         "why": "DFN 散热焊盘，必须接地：既是热通路也是机械固定，还影响回流。悬空等于只靠 8 个周边焊盘散热（v38 审计抓到的真实缺陷，v39 已补规则）。"},
         {"pattern": "^ADDR$", "role": "addr_strap", "status": "allow",
          "why": "地址选择脚，悬空为默认地址 0x44。单颗传感器时悬空是标准做法。"},
         {"pattern": "^ALERT$", "role": "alert_unused", "status": "allow",
@@ -209,7 +215,8 @@
       "pin": "VBAT",
       "found_by": "2026-12-13 v37/v38 规则外审计",
       "status": "decide",
-      "note": "接 3V3 更规范（备份域有供电）；不接靠内部 VDD 切换。规则表未覆盖，补规则会让期望网络集合与 pinCheck 分母变化，须单独一次提交。"
+      "fixed": {"on": "2026-12-13", "how": "定为接 3V3，_net_rules 的 STM32 块新增 (ref,'VBAT',VCC3)"},
+      "note": "接 3V3 更规范（备份域有供电）；不接靠内部 VDD 切换。v39 起规则表已覆盖。"
     },
     {
       "id": "sht30-nreset",
@@ -217,7 +224,8 @@
       "pin": "nRESET",
       "found_by": "2026-12-13 v38 规则外审计（第一版名单把它写成 NC，真机打回）",
       "status": "defect",
-      "note": "数据手册要求不用时接 VDD。现规则表只接 SDA/SCL/VDD/VSS，这个脚悬空 —— 真实缺陷，须补规则。"
+      "fixed": {"on": "2026-12-13", "how": "_net_rules 的 SHT30 块新增 (ref,'nRESET',VCC3)"},
+      "note": "数据手册要求不用时接 VDD。v39 起规则表已覆盖。"
     },
     {
       "id": "sht30-ep",
@@ -225,7 +233,8 @@
       "pin": "EP",
       "found_by": "2026-12-13 v38 规则外审计",
       "status": "defect",
-      "note": "DFN 散热焊盘必须接地。现规则表没有它 —— 真实缺陷，须补规则。"
+      "fixed": {"on": "2026-12-13", "how": "_net_rules 的 SHT30 块新增 (ref,'EP|PAD',GND)，两套名字兼容不同符号"},
+      "note": "DFN 散热焊盘必须接地。v39 起规则表已覆盖。"
     }
   ],
   "decisions": [
@@ -235,8 +244,8 @@
       "pin": "VBAT",
       "question": "VBAT 接 3V3 还是不接？",
       "impact": "接：RTC/备份寄存器在 VDD 掉电后仍走备份域，更规范。不接：省一根线，靠内部 VDD 切换，掉电即丢备份数据。",
-      "current": "悬空（规则表未覆盖）",
-      "if_connect": "在 _net_rules 的 STM32 块加 (ref, 'VBAT', VCC3)；会让期望网络集合与 pinCheck 分母变化，需单独一次提交与验证"
+      "decided": {"on": "2026-12-13", "choice": "connect", "net": "3V3",
+                  "why": "1+2 一起做：补规则表时顺手把 VBAT 也接上，代价一根线"}
     },
     {
       "id": "sht30-r",

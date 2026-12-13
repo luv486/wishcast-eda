@@ -474,9 +474,13 @@ def main(argv: list[str] | None = None) -> int:
                 rec["pcb_drc_blockers"] = pcb.get("drcBlockers")
             if pcb.get("drcBlockersWithPour") is not None:
                 rec["pcb_drc_blockers_with_pour"] = pcb.get("drcBlockersWithPour")
+        # designator_map 与 net_rules_missed 是"为什么漏接"的唯一事后证据：
+        # v39 有 4 条规则报「网表中无此器件」，但这两个字段都没落盘，只能重连工程再查一遍 ——
+        # 和 2026-12-11 那次 drcBlockers 算出来却没写进文件是同一个毛病。
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
-                    "labels_added", "net_rules_applied", "wire_ids"):
+                    "labels_added", "net_rules_applied", "net_rules_missed",
+                    "designator_map", "multi_pin_rules", "wire_ids"):
             if key in artifacts:
                 rec[key] = artifacts[key]
         proj_json.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
