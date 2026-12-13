@@ -2437,7 +2437,9 @@ def _size_target(spec: Any = None, baseline: dict[str, Any] | None = None,
         2 分钟 PASS、std-grid、偏离网格 0%。框把器件挤紧，通过率被确定性换掉了。
 
     所以改成**只挑样本**：布局仍由引擎自由发挥（通过率不变），量一下外形，
-    不合格就重抽，抽满 maxTries 就取最接近的并标记 miss（`sizeGate.hit=false`）。
+    不合格就重抽，抽满 maxTries 仍不合格时交付**最后一次**抽的那一块并标 miss
+    （`sizeGate.hit=false` / `chosen="last"`）—— 抽签没有"回到上一张图"，
+    所以这里没有"取最接近"这回事，只有"最接近的是谁"这个记录（`best`）。
 
     目标取**中位**（`sizeMedianMm`），不取 nominal —— 2026-12-13 17:00 改，代价有账：
       · 原先取 `sizeNominalMm`（面积最接近中位、真实跑出来过的那一块，DS1 是 33.13×33.26，
@@ -2538,6 +2540,27 @@ def _apply_quality_gate(res: dict[str, Any], spec: Any = None,
         if len(atts) > 1:
             det["widthProfiles"] = [a.get("profile") for a in atts if isinstance(a, dict)]
 
+    # 布线代价：过孔数与走线总长。
+    #
+    # 这两个数一直没人看，但它们直接决定成品率与报价：过孔是钻孔+电镀，是 PCB
+    # 失效的主要来源之一；走线总长是寄生参数与串扰的来源。
+    # 实测（同需求 DS1，33 个 PASS 跑）：过孔 10~36（3.6 倍）、走线 253~399mm（1.6 倍），
+    # 全部 PASS、全部 quality=OK —— 差异整整一个量级，报告里一个字都没有。
+    #
+    # 只记录不判定：判阈值需要同类基线（像 size_baseline 那样离线生成进 git），
+    # 而"骑在阈值上翻转"的坑已经踩过（v4 的 size_outlier 在 n=7 与 n=8 之间翻标签）。
+    # 先把数字摆出来，等有 20 跑以上的基线再谈门槛。
+    via_dump = ((res.get("pour") or {}).get("netlessVias") or {}).get("rounds") or []
+    if via_dump and isinstance(via_dump[-1], dict):
+        tot = via_dump[-1].get("total")
+        if isinstance(tot, int):
+            det["viaCount"] = tot
+    wg = res.get("widthGrid") or {}
+    if wg.get("totalLenMm") is not None:
+        det["traceLenMm"] = round(float(wg["totalLenMm"]), 1)
+    if wg.get("totalSegs") is not None:
+        det["traceSegs"] = wg["totalSegs"]
+
     # 尺寸合理性：同样的需求、同一代代码，板子该在一个量级。
     # 2026-12-12 的十次真机里同时出现过 941mm²（板框旋转方向错之前的板子）和
     # 1988mm²（板框翻倍那次）—— 两次 DRC 都是 0、都判了 PASS。
@@ -2566,6 +2589,39 @@ def _apply_quality_gate(res: dict[str, Any], spec: Any = None,
         # 查过表、没命中（新需求或老产物）—— 写 null 而不是不写。
         # 「没基线所以没判」和「判过、没问题」必须能区分开。
         det["sizeBaseline"] = None
+
+    # 尺寸守门到底守住了没有。
+    #
+    # 背景（2026-12-13 v38，真机）:目标 33.13×32.89，四抽实测 36.10/39.32/35.68/38.61
+    # 全部超容差（+9.0%/+18.7%/+7.7%/+16.5%），守门 hit=false，JS 硬着头皮用最后一块
+    # 继续布线，交付 38.61×32.63。面积 1259.8mm² 只偏离中位 +14.1% —— 刚好卡在 15%
+    # 面积阈值内侧，于是 PASS + quality=OK。
+    #
+    # 面积判据回答的是"这块板多大"，守门回答的是"它是不是这块板该有的形状"。
+    # v38 上后者明明没过（宽 +16.5%，装不进外壳），却因为前者的阈值比它松而全绿。
+    # 两个判据各管一段、谁都没错，合起来就漏了 —— 所以这里补一条：守门没守住就降级。
+    gate = res.get("sizeGate")
+    if isinstance(gate, list) and gate and isinstance(gate[-1], dict):
+        last = gate[-1]
+        if last.get("hit") is False:
+            why.append("size_gate_missed")
+            det["sizeGateHit"] = False
+            tries = [t for t in (last.get("tries") or []) if isinstance(t, dict)]
+            det["sizeGateTries"] = len(tries)
+            det["sizeGateTarget"] = last.get("target")
+            if tries:
+                # 交付的是最后抽的那一块（抽签没法"回到上一张图"），所以记它的偏差；
+                # 同时记下抽签里偏差最小的那次，两者不一样就说明"最接近"只是记账。
+                dev = tries[-1].get("devPct") or [None, None]
+                det["sizeGateDevPct"] = dev
+                best = min(tries, key=lambda t: abs((t.get("devPct") or [0, 0])[0])
+                           + abs((t.get("devPct") or [0, 0])[1]))
+                det["sizeGateBestDevPct"] = best.get("devPct")
+                # 单一标量给 CLI 用人话讲，不逼读的人去比两个数谁大
+                pairs = [(abs(dev[0] or 0), "宽"), (abs(dev[1] or 0), "高")]
+                worst, edge = max(pairs)
+                det["sizeGateWorstPct"] = round(worst, 1)
+                det["sizeGateWorstEdge"] = edge
 
     if why:
         q = dict(res.get("quality") or {})

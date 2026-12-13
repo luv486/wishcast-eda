@@ -440,6 +440,8 @@ const layoutWithSizeGate = async (withDecoupling) => {
   const maxT = Math.max(1, Math.min(Number(SIZE_GATE.maxTries) || 4, 6));
   const tries = [];
   let best = null;
+  let lastLay = null;            // 最后一次抽完时画布上真实存在的那个布局
+  let lastDec = null;            // 与 lastLay 配套的去耦挪动记录
   for (let i = 0; i < maxT; i++) {
     let restored = null;
     if (i > 0) {
@@ -482,14 +484,26 @@ const layoutWithSizeGate = async (withDecoupling) => {
                   swapAllowed: allowSwap,
                   swapped: ok2 && !ok1, hit: ok1 || ok2 };
     tries.push(rec);
+    lastLay = lay; lastDec = dec;
     const score = ok1 ? Math.abs(dW) + Math.abs(dH)
                 : ok2 ? Math.abs(dW2) + Math.abs(dH2)
                 : 99 + Math.abs(dW) + Math.abs(dH);
     if (!best || score < best.score) best = { rec, lay, dec, score, hit: rec.hit };
     if (rec.hit) break;
   }
-  return { hit: !!(best && best.hit), lay: best ? best.lay : { state: 'failed', err: '抽签全失败' },
-           dec: best ? best.dec : null, best, tries };
+  // 抽满仍不合格时，板子上留下来的只有**最后一次**抽的那张图 —— 抽签没有"回到上一张图"
+  // 这回事，restoreLayoutBase 只能退回导入态。所以 best 只是记账（谁最接近），
+  // 不是"选中的那一块"。
+  //
+  // 2026-12-13 v38 就是被旧说法骗过的：tries 是 +9.0% / +18.7% / +7.7% / +16.5%，
+  // 最接近的是 +7.7%，交付的却是 38.61mm（+16.5%）。文档写着"取最接近"，代码交付的是
+  // "最后一个"，而两者都被标成 hit=false，谁也看不出来。
+  // 现在把 chosen 落盘：'hit' = 真命中的那次，'last' = 没命中、交付的是最后一次。
+  const chosen = (best && best.hit) ? 'hit' : 'last';
+  return { hit: !!(best && best.hit), chosen,
+           lay: lastLay || (best ? best.lay : { state: 'failed', err: '抽签全失败' }),
+           dec: lastDec || (best ? best.dec : null),
+           best, tries };
 };
 
 // ---- 板框-槽：以 DRC 为准的兜底 ----
@@ -2583,7 +2597,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       // 某一跑的 33.13×33.26 不是同一个数，不落盘就没法解释"目标怎么来的"。
       basis: SIZE_GATE.basis || null,
       n: SIZE_GATE.n || null,
-      hit: gate.hit, fatal: !!gate.fatal, tries: gate.tries });
+      hit: gate.hit, chosen: gate.chosen || null, fatal: !!gate.fatal, tries: gate.tries });
   } else {
     lay = await doAutoLayout();
   }

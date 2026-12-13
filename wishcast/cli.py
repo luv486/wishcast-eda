@@ -57,6 +57,8 @@ _QUALITY_REASON_TEXT = {
     "off_grid_width": "{offGridPct}% 的走线长度不在标准线宽网格上",
     "size_outlier": ("面积 {areaMm2}mm² 偏离同类中位数 {sizeMedianMm2}mm² 达 {sizeDevPct}%"
                      "（基线 n={sizeBaselineN}）"),
+    "size_gate_missed": ("尺寸守门没守住：抽满 {sizeGateTries} 次仍不合格，"
+                         "交付的这块{sizeGateWorstEdge}偏 {sizeGateWorstPct}%"),
     "pour_incomplete": "GND 覆铜缺面",
     "pour_rolled_back": "覆铜已回滚",
     "unwired_refs": "有器件焊盘没连网络",
@@ -993,7 +995,7 @@ def main(argv: list[str] | None = None) -> int:
                                   + (f"，目标长宽差 {_asp}%" if _asp is not None else "")
                                   + _swp + "）"
                                   + (f"；抽 {len(_tr)} 次命中" if _s.get("hit")
-                                     else f"；抽 {len(_tr)} 次未命中，取最接近的")
+                                     else f"；抽 {len(_tr)} 次未命中，交付的是最后一块")
                                   + (f"：{_sizes}" if _sizes else ""))
                         # 尺寸基准：不降级时也要印。只印「面积 1136mm²」没有参照系，
                         # 用户没法判断这块是不是偏大；同类中位数与偏离百分比才让人有数。
@@ -1002,6 +1004,17 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"  · 尺寸基准：面积 {_qd['areaMm2']}mm²"
                                   f"，同类中位数 {_qd['sizeMedianMm2']}mm²"
                                   f"（n={_qd.get('sizeBaselineN')}），偏离 {_qd.get('sizeDevPct')}%")
+                        # 布线代价：过孔数 + 走线总长。这块板同需求的 33 个 PASS 跑里，
+                        # 过孔 10~36（3.6 倍）、走线 253~399mm（1.6 倍）—— 全都 PASS、
+                        # 全都 quality=OK，数字没人摆出来就没人管。只报不判：阈值要同类基线。
+                        _via, _tl = _qd.get("viaCount"), _qd.get("traceLenMm")
+                        if _via or _tl:
+                            _nets = (pcb.get("routing") or {}).get("total")
+                            _pernet = (f"，均 {round(_tl / _nets, 1)}mm/网"
+                                       if _tl and _nets else "")
+                            print(f"  · 布线代价：过孔 {_via if _via else '—'} 个 · "
+                                  f"走线 {_tl if _tl else '—'}mm{_pernet}"
+                                  f"（不计入判定：阈值需同类基线）")
                         if pcb.get("note"):
                             print(f"  ! {pcb.get('note')}")
                         # 去耦重定位：配对、距离、跳过原因。只报「已优化」等于没证据，

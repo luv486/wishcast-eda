@@ -363,5 +363,171 @@ class TestRealSizeReplay(unittest.TestCase):
                          f"判定与偏差不一致：dev={dev_pct:.2f}% 却判 size_outlier={got}")
 
 
+class TestSizeGateMissed(unittest.TestCase):
+    """尺寸守门 hit=false：抽满次数都没守住，交付的那块必须判降级。
+
+    为什么单独一组：面积判据（±15%）和守门（长宽各 ±4%）是两个口径，
+    v38 上它们各自都没错、合起来就漏了 —— 宽 +16.5%（明显装不进外壳），
+    面积只偏 +14.1%（刚好在 15% 阈值内侧），于是 PASS + quality=OK。
+    这就是"两个判据各管一段"的经典漏法，只能靠"守门自己报"补上。
+
+    另外钉住一个说法：抽满后交付的是**最后一次**抽的那块，不是"最接近的那块"
+    （抽签回不到上一张图）。v38 的最接近是 +7.7%，交付的是 +16.5%。
+    """
+
+    def _gate(self, tries, hit=False, target=None):
+        return [{"round": 1, "target": target or [33.13, 32.89], "tolPct": 4,
+                 "hit": hit, "chosen": "hit" if hit else "last", "tries": tries}]
+
+    def _try(self, i, w, h, dev, hit=False):
+        return {"try": i, "sizeMm": [w, h], "devPct": dev, "hit": hit,
+                "swapAllowed": False, "swapped": False}
+
+    def _run(self, gate, size=(33.13, 32.63), verdict="PASS"):
+        r = _res(rows=[_row(10, 100.0, True)], verdict=verdict)
+        r["layout"] = {"sizeMm": [str(size[0]), str(size[1])]}
+        r["sizeGate"] = gate
+        return _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+
+    def test_missed_gate_is_degraded(self):
+        """v38 原样：四抽全不合格，交付最后一块 → DEGRADED。"""
+        r = self._run(self._gate([
+            self._try(1, 36.10, 32.63, [9.0, -0.8]),
+            self._try(2, 39.32, 32.63, [18.7, -0.8]),
+            self._try(3, 35.68, 32.63, [7.7, -0.8]),
+            self._try(4, 38.61, 32.63, [16.5, -0.8]),
+        ]), size=(38.61, 32.63))
+        q = r["quality"]
+        self.assertEqual(q["grade"], "DEGRADED")
+        self.assertIn("size_gate_missed", q["reasons"])
+
+    def test_missed_gate_records_worst_edge(self):
+        """detail 要能直接说清哪条边偏了多少，不逼读的人去比两个数。"""
+        r = self._run(self._gate([
+            self._try(1, 36.10, 32.63, [9.0, -0.8]),
+            self._try(2, 38.61, 32.63, [16.5, -0.8]),
+        ]), size=(38.61, 32.63))
+        d = r["quality"]["detail"]
+        self.assertEqual(d["sizeGateHit"], False)
+        self.assertEqual(d["sizeGateTries"], 2)
+        self.assertEqual(d["sizeGateWorstEdge"], "宽")
+        self.assertEqual(d["sizeGateWorstPct"], 16.5)
+        self.assertEqual(d["sizeGateDevPct"], [16.5, -0.8])
+
+    def test_delivered_is_last_not_closest(self):
+        """交付的是最后一次，'最接近'只当记录 —— 两个数都要落盘。"""
+        r = self._run(self._gate([
+            self._try(1, 36.10, 32.63, [9.0, -0.8]),
+            self._try(2, 39.32, 32.63, [18.7, -0.8]),
+            self._try(3, 35.68, 32.63, [7.7, -0.8]),
+            self._try(4, 38.61, 32.63, [16.5, -0.8]),
+        ]), size=(38.61, 32.63))
+        d = r["quality"]["detail"]
+        self.assertEqual(d["sizeGateDevPct"], [16.5, -0.8], "交付的是最后一次抽的")
+        self.assertEqual(d["sizeGateBestDevPct"], [7.7, -0.8], "最接近的是第三次")
+
+    def test_hit_is_not_degraded(self):
+        """守住了就不许降级（v41：第 3 抽 +3.6% 命中）。"""
+        r = self._run(self._gate([
+            self._try(1, 33.13, 34.48, [0, 4.8]),
+            self._try(2, 35.24, 32.63, [6.4, -0.8]),
+            self._try(3, 33.13, 34.08, [0, 3.6], hit=True),
+        ], hit=True), size=(33.13, 34.08))
+        self.assertEqual(r["quality"]["grade"], "OK")
+        self.assertNotIn("size_gate_missed", r["quality"]["reasons"])
+
+    def test_no_gate_no_judgement(self):
+        """没开守门（自由布局）时不许凭空判 —— 字段缺失 = 没查，不是合格也不是不合格。"""
+        r = _res(rows=[_row(10, 100.0, True)])
+        r["layout"] = {"sizeMm": ["38.61", "32.63"]}
+        r = _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+        self.assertNotIn("size_gate_missed", (r["quality"].get("reasons") or []))
+
+    def test_failed_board_not_graded(self):
+        """FAILED 板子不判质量（与 G35 同一节奏：差一点就成是最误导人的标签）。"""
+        r = self._run(self._gate([
+            self._try(1, 38.61, 32.63, [16.5, -0.8]),
+        ]), size=(38.61, 32.63), verdict="FAILED")
+        self.assertIsNone(r.get("quality"))
+
+    def test_reason_text_is_readable(self):
+        """CLI 不能印出 ['16.5', '-0.8'] 这种给机器看的字面量。"""
+        r = self._run(self._gate([
+            self._try(1, 36.10, 32.63, [9.0, -0.8]),
+            self._try(2, 38.61, 32.63, [16.5, -0.8]),
+        ]), size=(38.61, 32.63))
+        txt = _quality_reason_text(r["quality"])
+        self.assertIn("尺寸守门没守住", txt)
+        self.assertIn("宽偏 16.5%", txt)
+        self.assertNotIn("[", txt)
+
+    def test_v38_replay(self):
+        """唯一不是我自己编的数据：v38 真机产物改判 DEGRADED。"""
+        p = ROOT / "out" / "ds1_v38" / "eda_project.json"
+        if not p.exists():
+            self.skipTest("out/ds1_v38 不在本机（out/ 不进 git）")
+        d = json.loads(p.read_text(encoding="utf-8"))
+        sp = ROOT / "out" / "ds1_v38" / "spec.json"
+        spec = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None
+        r = _apply_quality_gate({
+            "verdict": d.get("pcb_verdict"),
+            "widthClasses": d.get("pcb_width_classes"),
+            "widthGrid": d.get("pcb_width_grid"),
+            "widthAttempts": d.get("pcb_width_attempts"),
+            "layout": d.get("pcb_layout"),
+            "sizeGate": d.get("pcb_size_gate"),
+        }, spec=spec)
+        reasons = (r.get("quality") or {}).get("reasons") or []
+        self.assertIn("size_gate_missed", reasons,
+                      f"v38 四抽全不合格却仍判 {r.get('quality', {}).get('grade')}")
+
+
+class TestTraceCost(unittest.TestCase):
+    """布线代价（过孔数 / 走线总长）必须落盘，且不许臆造。
+
+    为什么记：同需求 33 个 PASS 跑里过孔 10~36、走线 253~399mm，全都 PASS、
+    全都 quality=OK。不摆出来的数字等于不存在 —— 这种"没人看的指标"最容易长歪。
+    为什么**不判**：阈值要有同类基线，v4 的 size_outlier 已经在 n=7/n=8 之间翻过标签。
+    """
+
+    def test_records_via_and_len(self):
+        r = _res(rows=[_row(10, 100.0, True)])
+        r["widthGrid"] = {"rows": [_row(10, 100.0, True)], "totalSegs": 305,
+                          "totalLenMm": 291.6}
+        r["pour"] = {"netlessVias": {"rounds": [{"attempt": 1, "total": 27,
+                                                 "netless": 0, "removed": 0}]}}
+        r = _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+        d = r["quality"]["detail"]
+        self.assertEqual(d["viaCount"], 27)
+        self.assertEqual(d["traceLenMm"], 291.6)
+        self.assertEqual(d["traceSegs"], 305)
+
+    def test_takes_last_via_round(self):
+        """多轮时取最后一轮：前面几轮是作废的现场，记它等于虚报。"""
+        r = _res(rows=[_row(10, 100.0, True)])
+        r["pour"] = {"netlessVias": {"rounds": [{"attempt": 1, "total": 40},
+                                                 {"attempt": 2, "total": 22}]}}
+        r = _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+        self.assertEqual(r["quality"]["detail"]["viaCount"], 22)
+
+    def test_missing_fields_not_invented(self):
+        """读不到就不写 —— 不能给 0，0 会被当成「一个孔都没有」。"""
+        r = _res(rows=[_row(10, 100.0, True)])
+        r = _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+        d = r["quality"]["detail"]
+        self.assertNotIn("viaCount", d)
+        self.assertNotIn("traceLenMm", d)
+
+    def test_cost_is_not_a_reason(self):
+        """代价不进 reasons：这次只测量，不判级（阈值还没基线）。"""
+        r = _res(rows=[_row(10, 100.0, True)])
+        r["widthGrid"] = {"rows": [_row(10, 100.0, True)], "totalLenMm": 399.0,
+                          "totalSegs": 999}
+        r["pour"] = {"netlessVias": {"rounds": [{"attempt": 1, "total": 36}]}}
+        r = _apply_quality_gate(r, spec=None, baseline={"groups": {}})
+        self.assertEqual(r["quality"]["grade"], "OK")
+        self.assertEqual(r["quality"]["reasons"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
