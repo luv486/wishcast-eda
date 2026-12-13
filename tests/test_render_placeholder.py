@@ -10,9 +10,14 @@
   1. 数据里合法出现的百分号（%RH、%vol、%LEL……）不误报；
   2. 模板里真的少给实参 / 真的没替换，仍然必须报错（不能为了不误报而放宽到失效）。
 """
+import sys
 import unittest
+from pathlib import Path
 
-from wishcast.backends import BackendError, _render_pcb_js
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from wishcast.backends import BackendError, _render_pcb_js  # noqa: E402
 
 
 class TestRenderPlaceholder(unittest.TestCase):

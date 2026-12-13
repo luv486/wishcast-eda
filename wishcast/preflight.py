@@ -149,7 +149,7 @@ def _ai_prompt(spec: DesignSpec, gaps: list[dict[str, str]],
 
 
 def _native_hint(spec: DesignSpec, gaps: list[dict[str, str]],
-                unsupported: list[dict[str, str]]) -> str:
+                unsupported: list[dict[str, str]], board_recognized: bool = True) -> str:
     """不接入 AI 时，用户该怎么改需求才能直接跑通。"""
     if unsupported and spec.board_type in ("buck", "boost"):
         # 部分能做：给出"只做能做部分"的路径，而不是让用户以为全盘没救
@@ -162,6 +162,11 @@ def _native_hint(spec: DesignSpec, gaps: list[dict[str, str]],
         terms = "、".join(u["term"] for u in unsupported)
         return (f"这句需求里的「{terms}」超出工具当前能力，即使补齐参数也做不出来。"
                 f"建议改成工具支持的板型（{'、'.join(BOARD_TYPES[k] for k in BOARD_TYPES if k != 'generic')}）。")
+    if not board_recognized:
+        # 这句原本会说"缺电压电流，补上就能生成" —— 对"随便做点什么"是错的：
+        # 缺的是"要做什么板"，照着补数字还是会被拒。
+        return ("这句需求认不出要做什么板（不是缺参数）。先说清板型再补数字，例如"
+                "\"12V 转 3.3V/500mA 的降压板\"或\"5V 转 12V/1A 的升压板\"。")
     if gaps:
         labels = "、".join(g["label"] for g in gaps)
         return f"这句需求缺 {labels}。直接跑会用默认值猜，置信度只有 {spec.confidence:.2f}。补上就能直接生成。"
@@ -198,10 +203,15 @@ def preflight(text: str) -> dict[str, Any]:
 
     can_do: list[str] = []
     cannot_do: list[dict[str, str]] = []
-    if spec.board_type in BOARD_TYPES:
+    # generic 不是一种能力，是"认不出是什么板"的占位。把它写进 can_do 会变成
+    # 一句自相矛盾的结论：上面说"整句都认不出"，下面说"能做的部分：通用电源板"。
+    if spec.board_type in BOARD_TYPES and spec.board_type != "generic":
         can_do.append(BOARD_TYPES[spec.board_type])
     if spec.functions:
-        can_do.append("、".join(spec.functions))
+        # functions 里可能混着板型枚举本身（"buck"），和上面那行重复且没人看得懂
+        feats = [f for f in spec.functions if f not in BOARD_TYPES]
+        if feats:
+            can_do.append("、".join(feats))
     for u in unsupported:
         cannot_do.append(u)
 
@@ -217,7 +227,7 @@ def preflight(text: str) -> dict[str, Any]:
                     "超出范围的部分如实列出，不做残板",
         },
         "ai_prompt": _ai_prompt(spec, gaps, unsupported),
-        "native_hint": _native_hint(spec, gaps, unsupported),
+        "native_hint": _native_hint(spec, gaps, unsupported, board_recognized),
         "summary": {
             "board_type": spec.board_type,
             "board_label": BOARD_TYPES.get(spec.board_type, "未识别"),

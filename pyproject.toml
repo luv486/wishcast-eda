@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wishcast"
+dynamic = ["version"]
+description = "一句话需求 → 结构化设计意图 → 选型/BOM → 电气规则校验 → 嘉立创EDA 工程与制造文件"
+readme = "README.md"
+requires-python = ">=3.10"
+# 运行时零第三方依赖（纯标准库），这也是"同一输入永远同一输出"的前提。
+dependencies = []
+keywords = ["eda", "pcb", "lceda", "jlcpcb", "bom", "schematic", "llm-free"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
+  "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+  "Topic :: Software Development :: Code Generators",
+]
+
+[project.urls]
+Homepage = "https://github.com/luv486/wishcast-eda"
+Source = "https://github.com/luv486/wishcast-eda"
+
+[project.scripts]
+wishcast = "wishcast.cli:main"
+
+[tool.setuptools]
+# gild（图片 → 沉金露铜 PCB）作为配套工具一起装上，用法见 README「配套工具 gild」。
+packages = ["wishcast", "gild"]
+
+[tool.setuptools.dynamic]
+version = { attr = "wishcast.__version__" }
+
+[tool.setuptools.package-data]
+# 这些不是"可选资源"：backends.py 在 import 时就把它们读进内存（JS 模板 +
+# 基线表）。漏一个就是 ImportError，不是功能降级 —— 所以显式列出来，
+# 并在发版前用 `pip install --target` 实测一次。
+wishcast = ["*.js", "js/*.js", "baselines/*.json"]

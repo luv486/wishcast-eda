@@ -30,8 +30,17 @@ python -m wishcast "请做一块锂电池供电的555呼吸灯板，要能Type-C
 # 2) 跑全部测试案例
 python tests/run_cases.py
 
-# 3) 查看 EDA 客户端/CLI 状态
+# 3) 查看 EDA 客户端/CLI 状态（给人看的结论，--json 才出原始字段）
 python -m wishcast --probe
+```
+
+也可以装成命令（`pyproject.toml` 已配好，零运行时依赖）：
+
+```bash
+pip install -e .        # 装完即可直接用 wishcast，不必 python -m
+wishcast --version
+wishcast --help         # 参数分「常用 / 进阶 / 自测」三组
+wishcast "5V 输入转 12V 输出，输出电流 1A" --out out/boost
 ```
 
 Windows 下控制台若出现中文乱码，先执行 `chcp 65001`。
@@ -520,6 +529,7 @@ tests/test_revise.py         # 增量改版单测（python，不启动 EDA）
 tests/test_lcsc_cap.py       # 高压电容编号与耐压降额单测（python，不启动 EDA）
 tests/test_parser_unknown.py # unknown_terms 单测（python，不启动 EDA）
 tests/test_preflight.py      # 预检契约单测（python，不启动 EDA）
+tests/test_cli_preflight_gate.py # 生成前闸门：认不出的需求必须拒绝且不落产物（python，不启动 EDA）
 tests/check_js_syntax.mjs    # EDA 侧 JS 模板语法体检（node，不启动 EDA）
 tests/test_router.mjs        # 布线器几何单测（node，不启动 EDA）
 tests/test_rules_infer.mjs   # 规则推断单测（node，喂真实引脚名，不启动 EDA）

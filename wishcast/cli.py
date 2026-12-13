@@ -12,8 +12,9 @@ import csv
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
-from . import lcsc
+from . import __version__, lcsc
 from .backends import BackendError, LcedaBackend, MockBackend
 from .bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file
 from .design import bom_total_cost, build_bom, make_plan
@@ -204,53 +205,104 @@ def _parse_fault(text: str | None) -> dict | None:
     return {"ref": ref, "pinNumber": pin, "net": net}
 
 
+_EPILOG = """\
+下一步看哪里：
+  python tests/run_cases.py    5 个离线案例，不需要 EDA 客户端
+  README.md                    上手说明与各案例的预期数值
+  docs/目标验收表.md            每条目标 + 量化验收标准 + 复现命令
+
+关于 PCB 层数：接口没有 setLayerType，内层默认是 SIGNAL 且参与布线，拿不到
+「独立干净的 GND 平面」——实测 4 层时层 15 被布了 11 段非 GND 走线、GND 铜皮
+被切碎、耗时翻倍。所以默认 2 层。详见
+docs/2026-12-08_2300_四层叠层实测_内层被当信号层用.md
+"""
+
+
+def _probe_text(info: dict[str, Any]) -> str:
+    """把 probe() 的 JSON 说成人话：一句结论 + 下一步该敲什么。"""
+    if not info.get("found"):
+        return "\n".join([
+            "EDA 客户端：未找到",
+            f"  原因：{info.get('reason') or '未知'}",
+            f"  下一步：装嘉立创EDA专业版（≥ {info.get('min_required') or '4.1.70'}），"
+            "或用环境变量 LCEDA_PRO_EXE 指向 lceda-pro.exe",
+            "  现在能做什么：--backend mock 不需要客户端，5 个案例照样全跑",
+        ])
+    ok = bool(info.get("cli_ready"))
+    lines = [
+        f"EDA 客户端：{'就绪' if ok else '版本不足'}",
+        f"  路径：{info.get('exe')}",
+        f"  版本：{info.get('version') or '未识别'}（最低 {info.get('min_required')}，"
+        f"推荐 {info.get('recommended')}）",
+    ]
+    if ok:
+        lines.append('  下一步：python -m wishcast "<需求>" --backend lceda --out out/x')
+    else:
+        lines.append(f"  下一步：升级到 {info.get('recommended')} 或更高；"
+                     "升级前只能用 --backend mock")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="wishcast", description="许愿式硬件开发：一句话生成可校验的电路设计")
+    ap = argparse.ArgumentParser(
+        prog="wishcast",
+        description="许愿式硬件开发：一句话生成可校验的电路设计",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("wish", nargs="?", help="自然语言需求，例如：锂电池供电的555呼吸灯板，Type-C 充电")
-    ap.add_argument("--out", default="out", help="输出目录（默认 out）")
-    ap.add_argument("--backend", default="mock", choices=["mock", "lceda"], help="EDA 后端")
-    ap.add_argument("--json", action="store_true", help="打印完整 JSON 结果")
-    ap.add_argument("--probe", action="store_true", help="仅探测 EDA 客户端与 CLI 状态")
-    ap.add_argument("--verify-lcsc", action="store_true",
-                    help="用真实器件库回查预置的立创编号表，确认编号与封装仍然对得上")
-    ap.add_argument("--export-facts", metavar="型号或立创编号",
-                    help="导出一颗真实器件的事实 JSON（引脚/库字段/当前识别情况），作为 AI 提议的经验素材")
-    ap.add_argument("--route-mode", default="own", choices=["own", "auto"],
-                    help="own=自研网格对齐布线（默认）；auto=EDA 自动布线（仅对照实验）")
-    ap.add_argument("--stub", type=int, default=20,
-                    help="引脚逃逸段长度（原理图单位，会向下取到 5 的倍数，默认 20）")
-    ap.add_argument("--no-repair", action="store_true",
-                    help="关闭自愈：引脚复核发现错接时不再自动删除重画（默认开启）")
-    ap.add_argument("--topology", choices=["buck", "boost", "linear"],
-                    help="模板认不出主芯片时，直接指定电源拓扑（降压/升压/线性），覆盖证据不足的情形")
-    ap.add_argument("--no-infer", action="store_true",
-                    help="关闭规则推断：模板里没有的型号直接拒绝，不再按引脚签名推断")
-    ap.add_argument("--no-pcb", action="store_true",
-                    help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
-    ap.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
-                    help="PCB 铜箔层数（默认 2 层）。**必须知道 4 层的真实效果**：内层默认是 "
-                         "SIGNAL 类型且参与布线，接口没有 setLayerType，所以拿不到「独立干净的 "
-                         "GND 平面」——实测层 15 被布了 11 段非 GND 走线，GND 铜皮被切碎，"
-                         "且耗时翻倍。详见 docs/2026-12-08_2300_四层叠层实测_内层被当信号层用.md")
-    ap.add_argument("--pcb-rounds", type=int, default=3, choices=[1, 2, 3, 4, 5],
-                    help="PCB 布局重试轮数（默认 3）：布不通就重跑布局、重画板框再布，"
-                         "用来对冲 autoLayout 的随机性；1 表示不重试")
-    ap.add_argument("--fault", metavar="REF.PIN=NET",
-                    help="自测用：在某引脚上注入一个别的网络的符号，制造错接，用来自证自愈有效")
-    ap.add_argument("--project", metavar="UUID",
-                    help="修一个已存在的 EDA 工程（配 --repair-only）：按同一套规则复核引脚网络，错接就删了重画")
-    ap.add_argument("--repair-only", action="store_true",
-                    help="只做复核与自愈，不新建工程、不动元件（需要 --project 与需求文本）")
-    ap.add_argument("--bom", metavar="FILE.json",
-                    help="外部 BOM 覆盖文件：按位号换料（patch）或整份替换（replace），让换料可复现")
-    ap.add_argument("--revise-from", metavar="DIR",
-                    help="增量改版：以该目录的上次产物为基线，只重算受影响子图（G14）")
-    ap.add_argument("--preflight", action="store_true",
-                    help="只做需求预检：输出缺口、能力边界与对齐提示词，不生成任何工程（给前端弹窗用）")
+    ap.add_argument("--version", action="version", version=f"wishcast {__version__}")
+
+    g = ap.add_argument_group("常用")
+    g.add_argument("--out", default="out", help="输出目录（默认 out）")
+    g.add_argument("--backend", default="mock", choices=["mock", "lceda"], help="EDA 后端")
+    g.add_argument("--json", action="store_true", help="打印完整 JSON 结果（--probe 也适用）")
+    g.add_argument("--probe", action="store_true", help="仅探测 EDA 客户端与 CLI 状态")
+    g.add_argument("--no-pcb", action="store_true",
+                   help="只生成原理图，不推进 PCB 阶段（默认开启：布局/布线/覆铜/制造三件套）")
+    g.add_argument("--topology", choices=["buck", "boost", "linear"],
+                   help="模板认不出主芯片时，直接指定电源拓扑（降压/升压/线性），覆盖证据不足的情形")
+    g.add_argument("--bom", metavar="FILE.json",
+                   help="外部 BOM 覆盖文件：按位号换料（patch）或整份替换（replace），让换料可复现")
+    g.add_argument("--revise-from", metavar="DIR",
+                   help="增量改版：以该目录的上次产物为基线，只重算受影响子图（G14）")
+    g.add_argument("--project", metavar="UUID",
+                   help="修一个已存在的 EDA 工程（配 --repair-only）：按同一套规则复核引脚网络，错接就删了重画")
+    g.add_argument("--repair-only", action="store_true",
+                   help="只做复核与自愈，不新建工程、不动元件（需要 --project 与需求文本）")
+    g.add_argument("--preflight", action="store_true",
+                   help="只做需求预检：输出缺口、能力边界与对齐提示词，不生成任何工程（给前端弹窗用）")
+
+    g_adv = ap.add_argument_group("进阶（改变画出来的板子本身）")
+    g_adv.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
+                       help="PCB 铜箔层数（默认 2 层）。4 层的真实副作用见 --help 末尾")
+    g_adv.add_argument("--pcb-rounds", type=int, default=3, choices=[1, 2, 3, 4, 5],
+                       help="PCB 布局重试轮数（默认 3）：布不通就重跑布局、重画板框再布，"
+                            "用来对冲 autoLayout 的随机性；1 表示不重试")
+    g_adv.add_argument("--no-infer", action="store_true",
+                       help="关闭规则推断：模板里没有的型号直接拒绝，不再按引脚签名推断")
+    g_adv.add_argument("--no-repair", action="store_true",
+                       help="关闭自愈：引脚复核发现错接时不再自动删除重画（默认开启）")
+    g_adv.add_argument("--stub", type=int, default=20,
+                       help="引脚逃逸段长度（原理图单位，会向下取到 5 的倍数，默认 20）")
+    g_adv.add_argument("--verify-lcsc", action="store_true",
+                       help="用真实器件库回查预置的立创编号表，确认编号与封装仍然对得上")
+
+    g_dev = ap.add_argument_group("自测 / 实验（给自己造故障用，正常使用用不到）")
+    g_dev.add_argument("--fault", metavar="REF.PIN=NET",
+                       help="在某引脚上注入一个别的网络的符号，制造错接，用来自证自愈有效")
+    g_dev.add_argument("--route-mode", default="own", choices=["own", "auto"],
+                       help="own=自研网格对齐布线（默认）；auto=EDA 自动布线（仅对照实验）")
+    g_dev.add_argument("--export-facts", metavar="型号或立创编号",
+                       help="导出一颗真实器件的事实 JSON（引脚/库字段/当前识别情况），作为 AI 提议的经验素材")
+    g_dev.add_argument("--no-preflight", action="store_true",
+                       help="跳过生成前的需求预检，强制按默认值猜（会把认不出的需求也硬做成一块板，调试用）")
     args = ap.parse_args(argv)
 
     if args.probe:
-        print(json.dumps(LcedaBackend().probe(), ensure_ascii=False, indent=2))
+        info = LcedaBackend().probe()
+        print(json.dumps(info, ensure_ascii=False, indent=2) if args.json
+              else _probe_text(info))
         return 0
 
     if args.export_facts:
@@ -333,6 +385,39 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.wish:
         ap.error("缺少需求文本，例如：python -m wishcast \"锂电池供电的555呼吸灯板\"")
+
+    # 生成前的需求预检：判为「超出能力」就在建任何东西之前拒绝。
+    # 不设这道闸的话，"随便做点什么" 会被按默认值猜成一块只有 1 颗电容的板，
+    # 校验印 PASS、制造文件照落 —— 那是把"没听懂"包装成"做完了"，
+    # 比直接报错更坏（G25：证据不足不猜）。
+    if not args.no_preflight:
+        from .preflight import BOARD_TYPES, preflight
+        pf = preflight(args.wish)
+        if pf["verdict"] == "unsupported":
+            print("拒绝生成：这句需求超出了工具当前能力，没有建任何工程。")
+            print(f"  原话：{args.wish}")
+            print(f"  识别结果：板型={pf['summary']['board_label']}"
+                  f"  置信度={pf['summary']['confidence']}")
+            supported = "、".join(v for k, v in BOARD_TYPES.items() if k != "generic")
+            if pf["unsupported"]:
+                print("  做不了的部分：")
+                for u in pf["unsupported"]:
+                    print(f"    - {u['term']}：{u['reason']}")
+                # native_hint 在这一支里已经把"建议改成哪些板型"写全了
+                print(f"  怎么改：{pf['native_hint']}")
+            else:
+                # 注意：这里不能复用 native_hint —— 它只会说"缺电压电流"，
+                # 而缺的其实是"要做什么板"，照着补数字还是会被拒。
+                print("  做不了的部分：整句都认不出要做什么板（不是缺参数，补数字没用）")
+                print(f"  能做的板型：{supported}")
+                print('  怎么改：先说清要做什么板，例如"12V 转 3.3V/500mA 的降压板"'
+                      '或"5V 转 12V/1A 的升压板"，再补电压电流数字。')
+            if pf["capability"]["can_do"]:
+                print(f"  这句里能做的部分：{'、'.join(pf['capability']['can_do'])}")
+            print('  看全量预检（含给 AI 的对齐提示词）：'
+                  f'python -m wishcast --preflight "{args.wish}"')
+            print("  确实要按默认值硬跑（会得到一块没有意义的板，仅供调试）：加 --no-preflight")
+            return 2
 
     spec = parse_wish(args.wish)
     bom = build_bom(spec)
