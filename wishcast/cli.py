@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, lcsc
+from . import __version__, delivery, lcsc
 from .backends import BackendError, LcedaBackend, MockBackend
 from .bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file
 from .design import bom_total_cost, build_bom, make_plan
@@ -392,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     # 不设这道闸的话，"随便做点什么" 会被按默认值猜成一块只有 1 颗电容的板，
     # 校验印 PASS、制造文件照落 —— 那是把"没听懂"包装成"做完了"，
     # 比直接报错更坏（G25：证据不足不猜）。
+    capability: dict[str, Any] | None = None
     if not args.no_preflight:
         from .preflight import BOARD_TYPES, preflight
         pf = preflight(args.wish)
@@ -420,6 +421,16 @@ def main(argv: list[str] | None = None) -> int:
                   f'python -m wishcast --preflight "{args.wish}"')
             print("  确实要按默认值硬跑（会得到一块没有意义的板，仅供调试）：加 --no-preflight")
             return 2
+
+        # partial：能做一部分、另一部分做不了 —— 放行生成，但"做不了什么"必须带进
+        # 报告并明确指出。此前这一步只放行不带话，于是 "做个USB供电的降压板，带蓝牙"
+        # 出一块 MP1584 板、校验 PASS、全文没提 USB 和蓝牙 —— 用户拿到一块没有这两样
+        # 东西的板，报告说成功（G40 只拦了 unsupported 这一半）。
+        capability = {
+            "verdict": pf["verdict"],
+            "not_covered": [str(u.get("term")) for u in pf.get("unsupported") or []],
+            "can_do": list((pf.get("capability") or {}).get("can_do") or []),
+        }
 
     spec = parse_wish(args.wish)
     bom = build_bom(spec)
@@ -512,17 +523,24 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = report["summary"]
     cov = lcsc.coverage(bom)
+    # 交付结论：把电气规则、PCB、引脚名单、器件悬空、需求缺口合成一个词。
+    # 各子系统自己 PASS 不算证据 —— 这里的判据是"没有任何一方报没做到"。
+    dv = delivery.judge(report, artifacts, backend_note, capability,
+                        mode="repair" if args.repair_only else "generate")
     result = {
         "spec": spec.to_dict(),
         "bom_total_cost_cny": bom_total_cost(bom),
         "lcsc_coverage": cov,
         "checks": report,
+        "delivery": dv,
         "bom_override": bom_note,
         "revision": revision,
         "artifacts": artifacts,
         "backend_note": backend_note,
         "out_dir": str(out.resolve()),
     }
+    (out / "delivery.json").write_text(
+        json.dumps(dv, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 工程 UUID 只有跑完才知道，但它是"重开工程复核"的唯一入口——
     # 落到 eda_project.json 里，下次可以直接用 audit 脚本重开这个工程逐脚核对网络。
@@ -539,6 +557,9 @@ def main(argv: list[str] | None = None) -> int:
                 rec = {}
         rec["project_uuid"] = artifacts["project_uuid"]
         rec["schematic_uuid"] = artifacts.get("schematic_uuid")
+        # 交付结论也进这个文件：eda_project.json 是"重开工程复核"的唯一入口，
+        # 只把结论放在 delivery.json 里，回看一份旧产物时要多开一个文件才知道结论。
+        rec["delivery"] = dv
         # 悬空器件：有接线规则没覆盖到的位号。它们的焊盘在 PCB 侧**无网络**——
         # 不是"少接两根线"，而是布局引擎不知道它归谁、只能随机摆，功能等于没有。
         # pin_check 校验的是引脚名对不对、DRC 校验的是间距，两者都看不见这个洞；
@@ -624,9 +645,16 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"需求：{spec.raw_text}")
+        # 缺失一律印「—」：之前输入侧漏了保护，同一行里出现 "输入=NoneV 输出=—V"，
+        # 而这一行正是用户判断"它听懂没有"的唯一依据，一个 None 就让人以为程序坏了。
+        _vin = "—" if spec.power.input_voltage_v is None else f"{spec.power.input_voltage_v}"
+        _vout = "—" if spec.power.output_voltage_v is None else f"{spec.power.output_voltage_v}"
         print(f"解析：板型={spec.board_type} 功能={','.join(spec.functions) or '—'} "
-              f"输入={spec.power.input_voltage_v}V 输出={spec.power.output_voltage_v or '—'}V "
-              f"置信度={spec.confidence}")
+              f"输入={_vin}V 输出={_vout}V 置信度={spec.confidence}")
+        _miss = (capability or {}).get("not_covered") or []
+        if _miss:
+            print(f"  ! 这句里做不了：{'、'.join(_miss)} —— 只做能做的那部分，"
+                  f"板子上不会有这些，报告里也不会假装有")
         print(f"选型：{len(bom)} 项，BOM 估算 ¥{bom_total_cost(bom):.2f}")
         if revision:
             sub = revision["subgraph"]
@@ -654,8 +682,12 @@ def main(argv: list[str] | None = None) -> int:
         for b in bom:
             tag = b.get("lcsc") or (f"料号 {b['lcsc_pn']}" if b.get("lcsc_pn") else "运行时解析")
             print(f"  {b['ref']:<8} {b['value']:<10} {str(b['package']):<8} {tag}")
-        print(f"校验：{summary['verdict']}（通过 {summary['passed']}/{summary['total']}，"
-              f"错误 {summary['errors']}，警告 {summary['warnings']}）")
+        # 分母必须写清是"电气规则条数"。buck 板 3/3、555 板 7/7 都印 PASS，
+        # 检查量差一倍多，而全板引脚数是 90+ —— 一句「PASS 3/3」很容易被读成
+        # "板子检查过了"。逐脚核对接线是另一行（引脚全景），两者不能互相冒充。
+        print(f"校验：{summary['verdict']}（电气规则 {summary['passed']}/{summary['total']} 条，"
+              f"错误 {summary['errors']}，警告 {summary['warnings']}）"
+              + ("｜分母是规则条数，不是全板引脚" if artifacts else ""))
         for c in report["checks"]:
             if not c["passed"]:
                 print(f"  - [{c['level']}] {c['rule']}: {c['detail']}")
@@ -1112,7 +1144,14 @@ def main(argv: list[str] | None = None) -> int:
             for line in rest:
                 print(f"  {line}")
 
-    return 0 if summary["errors"] == 0 else 1
+        # 结论放在最后一行：此前退出码只看 3~7 条电气规则，PCB 失败、DRC 没跑起来、
+        # 器件悬空、需求做不了全都可以 exit 0 —— 给机器调用的产品里最不该有的缺陷。
+        for line in delivery.format_lines(dv):
+            print(line)
+
+    # 退出码语义见 delivery.EXIT_BY_STATE：0 达成 / 1 有缺陷（改板）/ 3 未判定（修环境）。
+    # 拒绝与用法错仍是 2（main 前面的分支返回）。
+    return int(dv.get("exit") or 0)
 
 
 if __name__ == "__main__":

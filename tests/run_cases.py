@@ -117,6 +117,12 @@ def main() -> int:
         print("-" * 78)
         passed = sum(1 for r in results if r["passed"])
         print(f"结果：{passed}/{len(results)} 通过")
+        # 这行不是客套：5/5 全是 mock 后端，Gerber 内容是 "# simulated"、网表里
+        # 硬编码 NET VCC U1.8 C1.1（不管什么板型都一样）。当成产品效果看，
+        # 就会以为它能画图能布线 —— 它连原理图都没画。
+        print("注意：以上全部走 mock 后端 —— 只验证需求解析/选型/电气规则，"
+              "没有画原理图、没有 PCB。")
+        print('      真实效果请用：python -m wishcast "<需求>" --backend lceda')
         print(f"工件：{OUT_DIR.resolve()}")
 
     return 0 if all(r["passed"] for r in results) else 1
