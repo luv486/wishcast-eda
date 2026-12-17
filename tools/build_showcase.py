@@ -21,7 +21,16 @@ from pathlib import Path
 
 MIL_PER_MM = 39.3701
 
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = ROOT / "showcase" / "data.json"
+
 WISH = "12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器"
+
+# 页面上用到的 eda_project.json 字段。快照只留这些：out/ 在 .gitignore 里，
+# 不把数据快照进仓库，别人 clone 之后既不能重建这页、也核对不了页上任何一个数字。
+RUN_KEYS = ("pcb_outline", "pcb_quality", "pin_check", "pcb_size_gate",
+            "pcb_routing", "pcb_drc", "pcb_drc_verified", "drc",
+            "pcb_via_snapshot")
 
 
 def _md(text: str) -> str:
@@ -46,8 +55,11 @@ def _load(run_dir: Path) -> dict:
 def _history() -> list[dict]:
     """扫全部历史跑，拿面积与判定 —— 稳定性只能靠历史说，单次跑说明不了。"""
     rows = []
-    for p in glob.glob("out/ds1_v*/eda_project.json"):
-        m = re.search(r"ds1_v(\d+)", p)
+    for p in sorted(glob.glob(str(ROOT / "out" / "ds1_v*" / "eda_project.json"))):
+        # 只收严格的 ds1_v<数字> 目录：ds1_v37_rep 这类复跑变体不计入历史，
+        # 否则同一个 n 会出现两次（折线图/x 轴都对不上）。
+        run_name = Path(p).parent.name
+        m = re.fullmatch(r"ds1_v(\d+)", run_name)
         if not m:
             continue
         try:
@@ -62,6 +74,31 @@ def _history() -> list[dict]:
                      "dev": d.get("sizeDevPct")})
     rows.sort(key=lambda r: r["n"])
     return rows
+
+
+def make_snapshot(run_dir: Path) -> dict:
+    """从 out/ 生成可入库的数据快照（只留页面用到的字段）。"""
+    a = _load(run_dir)
+    return {
+        "meta": {
+            "source": f"{run_dir.as_posix()}/eda_project.json 与 out/ds1_v*/ 历史落盘",
+            "run_dir": run_dir.as_posix(),
+            "note": "由 tools/build_showcase.py --write-snapshot 生成；out/ 不入库，"
+                    "这份快照是作品页在干净 clone 里可重建的唯一数据来源。",
+        },
+        "run": {k: a.get(k) for k in RUN_KEYS if k in a},
+        "history": _history(),
+    }
+
+
+def _load_snapshot(path: Path) -> dict:
+    if not path.exists():
+        raise SystemExit(f"没有 out/ 也找不到快照 {path} —— 先在有真机产物的环境里"
+                         f"跑 `python tools/build_showcase.py --write-snapshot`")
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(snap, dict) or "run" not in snap or "history" not in snap:
+        raise SystemExit(f"快照 {path} 结构不对：需要 run / history / meta")
+    return snap
 
 
 def _layout_svg(outline: dict, w_px: int = 340) -> str:
@@ -205,8 +242,19 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 """
 
 
-def build(run_dir: Path) -> str:
-    a = _load(run_dir)
+def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
+          from_snapshot: bool = False) -> str:
+    live = (run_dir / "eda_project.json").exists()
+    if from_snapshot or not live:
+        snap = _load_snapshot(snapshot)
+        a = snap["run"]
+        hist = snap["history"]
+        source_label = f"<code>{snapshot.name}</code> 快照（取自 {snap.get('meta', {}).get('source', '?')}）"
+    else:
+        a = _load(run_dir)
+        hist = _history()
+        source_label = (f"<code>{run_dir.as_posix()}/eda_project.json</code> 与 "
+                        f"<code>out/ds1_v*/</code> 历史落盘")
     outline = a.get("pcb_outline") or {}
     q = a.get("pcb_quality") or {}
     det = q.get("detail") or {}
@@ -217,10 +265,11 @@ def build(run_dir: Path) -> str:
     rout = a.get("pcb_routing") or {}
     drc = a.get("pcb_drc") or []
     sch = (a.get("drc") or {})
-    hist = _history()
     with_area = [r for r in hist if r.get("area")]
     passes = sum(1 for r in hist if r["verdict"] == "PASS")
     w_mm, h_mm = outline.get("sizeMm") or ["?", "?"]
+    _m = re.search(r"_v(\d+)", run_dir.as_posix())
+    run_n = int(_m.group(1)) if _m else max(r["n"] for r in hist)
     tries = sg.get("tries") or []
     hit = sg.get("hit")
 
@@ -289,7 +338,7 @@ def build(run_dir: Path) -> str:
 <div class="tag">wishcast · 许愿式硬件开发</div>
 <h1>一句话，一块能下单的板</h1>
 <p class="lede">输入一句中文需求，输出原理图、PCB、BOM 和嘉立创下单用的 Gerber。
-下面这一页不是效果图，是第 {max(r['n'] for r in hist)} 次真机跑的落盘数据 —— 包含它失败的那几次。</p>
+下面这一页不是效果图，是第 {run_n} 次真机跑的落盘数据 —— 包含它失败的那几次。</p>
 
 <h2>输入</h2>
 <div class="card mono" style="font-size:14px">{WISH}</div>
@@ -352,8 +401,9 @@ def build(run_dir: Path) -> str:
 </ul>
 
 <div class="foot">
-数据来源：<code>{run_dir.as_posix()}/eda_project.json</code> 与 <code>out/ds1_v*/</code> 历史落盘 ·
-本页由 <code>tools/build_showcase.py</code> 生成，每个数字都从落盘读，不手抄
+数据来源：{source_label} ·
+本页由 <code>tools/build_showcase.py</code> 生成，每个数字都从落盘读，不手抄；
+干净 clone 里没有 <code>out/</code> 时读 <code>showcase/data.json</code> 快照重建这一页。
 </div>
 
 </div>
@@ -370,9 +420,22 @@ def main() -> int:
     # 而这一页是要交付、要发布的东西，必须进仓库 —— 放在 out/ 下会被静默忽略，
     # 下次 clone 的人根本看不到"原来还有这一页"。
     ap.add_argument("--out", default="showcase")
+    ap.add_argument("--snapshot", default=str(SNAPSHOT),
+                    help="数据快照路径（默认 showcase/data.json）")
+    ap.add_argument("--from-snapshot", action="store_true",
+                    help="强制只读快照（不读 out/），用来验证干净 clone 能重建同一页")
+    ap.add_argument("--write-snapshot", action="store_true",
+                    help="从 --run 重新生成数据快照写回 --snapshot（需要本机有 out/）")
     args = ap.parse_args()
     run_dir = Path(args.run)
-    html = build(run_dir)
+    snap_path = Path(args.snapshot)
+    if args.write_snapshot:
+        snap = make_snapshot(run_dir)
+        snap_path.parent.mkdir(parents=True, exist_ok=True)
+        snap_path.write_text(json.dumps(snap, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+        print(f"已写快照 {snap_path}（{len(snap['history'])} 条历史跑）")
+    html = build(run_dir, snapshot=snap_path, from_snapshot=args.from_snapshot)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     f = out_dir / "index.html"

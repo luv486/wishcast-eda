@@ -80,7 +80,7 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
   <div class="stat"><b>0</b><span>PCB DRC（引擎已验证跑过）</span></div>
   <div class="stat"><b>11/11</b><span>布线网络</span></div>
   <div class="stat"><b>1081.0</b><span>板面积 mm²（中位偏离 -2.11%）</span></div>
-  <div class="stat"><b>33/42</b><span>历史真机跑通过次数</span></div>
+  <div class="stat"><b>36/44</b><span>历史真机跑通过次数</span></div>
 </div>
 
 <h2>每条指标，都能用另一种方式骗人</h2>
@@ -91,13 +91,13 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 </table></div>
 
 <h2>稳定性：不是一次跑得好</h2>
-<p>同一句需求、同一份代码，跑了 42 次（33 次走到出板）。
+<p>同一句需求、同一份代码，跑了 44 次（36 次走到出板）。
 早期那几次正在暴露问题 —— 板子外形在 ±8.9% 之间跳，因为布局引擎的随机在它内部，
 没有种子可传。后来不试图控制它，改成<b>布局完量一次外形，不合格就重抽</b>：</p>
-<svg viewBox="0 0 720 180" width="100%" role="img" aria-label="历次真机跑的板面积" xmlns="http://www.w3.org/2000/svg"><rect x="46" y="12" width="662" height="142" fill="#f6f4ef"/><line x1="46" y1="47.5" x2="708" y2="47.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="83.0" x2="708" y2="83.0" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="118.5" x2="708" y2="118.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="128.0" x2="708" y2="128.0" stroke="#b45309" stroke-width="1" stroke-dasharray="4 3"/><text x="40" y="131.0" font-size="10" fill="#b45309" text-anchor="end" font-family="ui-monospace,monospace">1099</text><path d="M46.0,137.6 L128.8,74.0 L156.3,108.7 L183.9,137.6 L211.5,28.4 L239.1,85.6 L266.7,100.5 L294.2,128.3 L321.8,113.4 L349.4,137.6 L377.0,137.6 L404.6,112.9 L432.2,108.6 L459.8,136.2 L487.3,137.6 L514.9,137.6 L542.5,124.1 L570.1,41.7 L597.7,137.6 L625.2,137.6 L652.8,111.8 L680.4,128.0 L708.0,137.6" fill="none" stroke="#1f4e79" stroke-width="1.5" stroke-linejoin="round"/><circle cx="46.0" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="128.8" cy="74.0" r="2.6" fill="#1f4e79"/><circle cx="156.3" cy="108.7" r="2.6" fill="#1f4e79"/><circle cx="183.9" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="211.5" cy="28.4" r="2.6" fill="#1f4e79"/><circle cx="239.1" cy="85.6" r="2.6" fill="#1f4e79"/><circle cx="266.7" cy="100.5" r="2.6" fill="#1f4e79"/><circle cx="294.2" cy="128.3" r="2.6" fill="#1f4e79"/><circle cx="321.8" cy="113.4" r="2.6" fill="#1f4e79"/><circle cx="349.4" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="377.0" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="404.6" cy="112.9" r="2.6" fill="#1f4e79"/><circle cx="432.2" cy="108.6" r="2.6" fill="#1f4e79"/><circle cx="459.8" cy="136.2" r="2.6" fill="#1f4e79"/><circle cx="487.3" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="514.9" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="542.5" cy="124.1" r="2.6" fill="#1f4e79"/><circle cx="570.1" cy="41.7" r="2.6" fill="#1f4e79"/><circle cx="597.7" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="625.2" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="652.8" cy="111.8" r="2.6" fill="#1f4e79"/><circle cx="680.4" cy="128.0" r="2.6" fill="#1f4e79"/><circle cx="708.0" cy="137.6" r="2.6" fill="#1f4e79"/><text x="46" y="172" font-size="10" fill="#8a8578" font-family="ui-monospace,monospace">v19</text><text x="708" y="172" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">v43</text><text x="708" y="23" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">单位 mm²</text></svg>
+<svg viewBox="0 0 720 180" width="100%" role="img" aria-label="历次真机跑的板面积" xmlns="http://www.w3.org/2000/svg"><rect x="46" y="12" width="662" height="142" fill="#f6f4ef"/><line x1="46" y1="47.5" x2="708" y2="47.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="83.0" x2="708" y2="83.0" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="118.5" x2="708" y2="118.5" stroke="#e6e1d6" stroke-width="0.5"/><line x1="46" y1="126.1" x2="708" y2="126.1" stroke="#b45309" stroke-width="1" stroke-dasharray="4 3"/><text x="40" y="129.1" font-size="10" fill="#b45309" text-anchor="end" font-family="ui-monospace,monospace">1103</text><path d="M46.0,137.6 L119.6,74.0 L144.1,108.7 L168.6,137.6 L193.1,28.4 L217.6,85.6 L242.1,100.5 L266.7,128.3 L291.2,113.4 L315.7,137.6 L340.2,137.6 L364.7,112.9 L389.3,108.6 L413.8,136.2 L438.3,137.6 L462.8,137.6 L487.3,124.1 L511.9,41.7 L536.4,137.6 L560.9,137.6 L585.4,111.8 L609.9,128.0 L634.4,137.6 L659.0,116.3 L683.5,137.6 L708.0,115.2" fill="none" stroke="#1f4e79" stroke-width="1.5" stroke-linejoin="round"/><circle cx="46.0" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="119.6" cy="74.0" r="2.6" fill="#1f4e79"/><circle cx="144.1" cy="108.7" r="2.6" fill="#1f4e79"/><circle cx="168.6" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="193.1" cy="28.4" r="2.6" fill="#1f4e79"/><circle cx="217.6" cy="85.6" r="2.6" fill="#1f4e79"/><circle cx="242.1" cy="100.5" r="2.6" fill="#1f4e79"/><circle cx="266.7" cy="128.3" r="2.6" fill="#1f4e79"/><circle cx="291.2" cy="113.4" r="2.6" fill="#1f4e79"/><circle cx="315.7" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="340.2" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="364.7" cy="112.9" r="2.6" fill="#1f4e79"/><circle cx="389.3" cy="108.6" r="2.6" fill="#1f4e79"/><circle cx="413.8" cy="136.2" r="2.6" fill="#1f4e79"/><circle cx="438.3" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="462.8" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="487.3" cy="124.1" r="2.6" fill="#1f4e79"/><circle cx="511.9" cy="41.7" r="2.6" fill="#1f4e79"/><circle cx="536.4" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="560.9" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="585.4" cy="111.8" r="2.6" fill="#1f4e79"/><circle cx="609.9" cy="128.0" r="2.6" fill="#1f4e79"/><circle cx="634.4" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="659.0" cy="116.3" r="2.6" fill="#1f4e79"/><circle cx="683.5" cy="137.6" r="2.6" fill="#1f4e79"/><circle cx="708.0" cy="115.2" r="2.6" fill="#1f4e79"/><text x="46" y="172" font-size="10" fill="#8a8578" font-family="ui-monospace,monospace">v19</text><text x="708" y="172" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">v46</text><text x="708" y="23" font-size="10" fill="#8a8578" text-anchor="end" font-family="ui-monospace,monospace">单位 mm²</text></svg>
 <p class="mono" style="color:#6b6f76;margin-top:10px">
-23 次有完整面积数据，中位 1098.9 mm²，
-最近 6 跑 1259.8, 1081.0, 1081.0, 1129.1, 1098.9, 1081.0</p>
+26 次有完整面积数据，中位 1102.6 mm²，
+最近 6 跑 1129.1, 1098.9, 1081.0, 1120.8, 1081.0, 1122.8</p>
 <p class='mono' style='margin-top:12px;color:#6b6f76'>逐抽：33.13×32.63<span class='ok'>✓</span></p>
 
 <h2>可复现的提示词</h2>
@@ -108,15 +108,16 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 
 <h2>它明确不做的事</h2>
 <ul>
-  <li><b>不保证一次成功。</b>最近 33 次里有失败，失败原因都留在 <code>out/</code> 里没删。</li>
+  <li><b>不保证一次成功。</b>最近 36 次里有失败，失败原因都留在 <code>out/</code> 里没删。</li>
   <li><b>不接任意需求。</b>拓扑识别覆盖降压/升压/线性稳压 + 常见外设，认不出的会直说，不猜。</li>
   <li><b>不替你拍板。</b>VBAT 接不接 3V3、保留脚 R 接不接，是取舍不是知识，工具只摆事实、给建议、把你的决定记下来。</li>
   <li><b>不假装 DRC 是全部。</b>DRC 0 只说明引擎没报错，不说明这块板能过产线。</li>
 </ul>
 
 <div class="foot">
-数据来源：<code>out/ds1_v43/eda_project.json</code> 与 <code>out/ds1_v*/</code> 历史落盘 ·
-本页由 <code>tools/build_showcase.py</code> 生成，每个数字都从落盘读，不手抄
+数据来源：<code>data.json</code> 快照（取自 out/ds1_v43/eda_project.json 与 out/ds1_v*/ 历史落盘） ·
+本页由 <code>tools/build_showcase.py</code> 生成，每个数字都从落盘读，不手抄；
+干净 clone 里没有 <code>out/</code> 时读 <code>showcase/data.json</code> 快照重建这一页。
 </div>
 
 </div>

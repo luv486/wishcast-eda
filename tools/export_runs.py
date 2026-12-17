@@ -1,0 +1,129 @@
+"""把真机跑的落盘摘要导出成入库证据：docs/evidence/runs.json。
+
+为什么需要：`out/` 在 `.gitignore` 里（每跑 400KB 左右、含 EDA 工程 UUID、两个 G
+量级的 Gerber）。验收表十几处把 `out/ds1_vXX` 当证据，但仓库里没有这些文件 ——
+对读仓库的人来说，等于"证据在作者硬盘上"。
+
+这里只导出可核对的**摘要**（判定、板框、面积、守门逐抽、引脚分类、DRC 计数等），
+每个数字都能在 out/ 里原样找到；完整产物仍留在本机，不入库。
+
+    python tools/export_runs.py
+
+生成后 `docs/evidence/runs.json` 会被 tests/test_evidence_snapshot.py 校验：
+验收表引用的每一次跑都必须在文件里有记录。
+"""
+from __future__ import annotations
+
+import glob
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "docs" / "evidence" / "runs.json"
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def one(run_dir: Path) -> dict | None:
+    run = run_dir.name
+    m = re.fullmatch(r"ds1_v(\d+)(.*)", run)
+    if not m:
+        return None
+    n = int(m.group(1))
+    p = run_dir / "eda_project.json"
+    if not p.exists():
+        return {"run": run, "n": n, "verdict": None,
+                "note": "无 eda_project.json（这一跑没推进 PCB 阶段，只到数据层）"}
+    d = json.loads(p.read_text(encoding="utf-8"))
+    q = d.get("pcb_quality") or {}
+    det = q.get("detail") or {}
+    ol = d.get("pcb_outline") or {}
+    sg = d.get("pcb_size_gate") or []
+    sg = sg[0] if isinstance(sg, list) and sg else (sg if isinstance(sg, dict) else {})
+    tries = sg.get("tries") or []
+    pc = d.get("pin_check") or {}
+    unruled = pc.get("unruled") or {}
+    cls = unruled.get("classified") or {}
+    rout = d.get("pcb_routing") or {}
+    rec = {
+        "run": run,
+        "n": n,
+        "verdict": d.get("pcb_verdict"),
+        "delivery_state": (d.get("delivery") or {}).get("state"),
+        "quality": {"grade": q.get("grade"), "reasons": q.get("reasons") or []},
+        "sizeMm": ol.get("sizeMm"),
+        "areaMm2": _num(det.get("areaMm2")),
+        "sizeDevPct": _num(det.get("sizeDevPct")),
+        "sizeMedianMm2": _num(det.get("sizeMedianMm2")),
+        "sizeBaselineN": det.get("sizeBaselineN"),
+        "profile": det.get("profile"),
+        "onGridPct": _num(det.get("onGridPct")),
+        "viaCount": det.get("viaCount"),
+        "traceLenMm": _num(det.get("traceLenMm")),
+        "traceSegs": det.get("traceSegs"),
+        "viaSnapshot": d.get("pcb_via_snapshot"),
+        "sizeGate": {
+            "target": sg.get("target"),
+            "tolPct": sg.get("tolPct"),
+            "hit": sg.get("hit"),
+            "chosen": sg.get("chosen"),
+            "tries": [{"sizeMm": t.get("sizeMm"), "hit": t.get("hit"),
+                       "devPct": t.get("devPct")} for t in tries],
+        },
+        "routing": {"done": rout.get("done"), "total": rout.get("total")},
+        "drc": {
+            "errors": len(d.get("pcb_drc") or []),
+            "verified": d.get("pcb_drc_verified"),
+            "blocked": d.get("pcb_drc_blocked"),
+            "blockers": len(d.get("pcb_drc_blockers") or []),
+        },
+        "pin": {
+            "matched": pc.get("matched"),
+            "total": pc.get("total"),
+            "allPins": unruled.get("allPins"),
+            "ruled": unruled.get("ruled"),
+            "unruled": unruled.get("unruled"),
+            "classified": {k: cls.get(k) for k in
+                           ("allow", "forbid", "decide", "unknown", "injectFailed")
+                           if k in cls},
+        },
+    }
+    if d.get("pcb_error"):
+        rec["pcbError"] = str(d["pcb_error"])[:300]
+    return rec
+
+
+def main() -> int:
+    runs = []
+    for d in sorted(glob.glob(str(ROOT / "out" / "ds1_v*"))):
+        rec = one(Path(d))
+        if rec:
+            runs.append(rec)
+    runs.sort(key=lambda r: (r["n"], r["run"]))
+    payload = {
+        "meta": {
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "source": "out/ds1_v*/eda_project.json（真机 lceda 后端，同一句 DS1 需求）",
+            "note": "只含可核对摘要；完整产物（Gerber/PCB/工程 UUID）不入库。"
+                    "用 python tools/export_runs.py 从 out/ 重新生成。",
+            "count": len(runs),
+        },
+        "runs": runs,
+    }
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    print(f"已导出 {OUT}（{len(runs)} 跑，{OUT.stat().st_size // 1024} KB）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

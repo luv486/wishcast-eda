@@ -1,0 +1,2718 @@
+{
+  "meta": {
+    "generated_at": "2026-12-17 18:49",
+    "source": "out/ds1_v*/eda_project.json（真机 lceda 后端，同一句 DS1 需求）",
+    "note": "只含可核对摘要；完整产物（Gerber/PCB/工程 UUID）不入库。用 python tools/export_runs.py 从 out/ 重新生成。",
+    "count": 47
+  },
+  "runs": [
+    {
+      "run": "ds1_v1",
+      "n": 1,
+      "verdict": null,
+      "note": "无 eda_project.json（这一跑没推进 PCB 阶段，只到数据层）"
+    },
+    {
+      "run": "ds1_v2",
+      "n": 2,
+      "verdict": null,
+      "note": "无 eda_project.json（这一跑没推进 PCB 阶段，只到数据层）"
+    },
+    {
+      "run": "ds1_v3",
+      "n": 3,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v4",
+      "n": 4,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v5",
+      "n": 5,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 17
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "重试 1 轮布局（板框 31.92×28.41 mm）× 线宽阶梯仍未通过 DRC：最后一轮各档 → std-grid 11/11条/剩错2/改孔网4、relaxed 11/11条/剩错2/改孔网4、engine-default 11/11条/剩错1/改孔网4、relaxed+escape 11/11条/剩错2/改孔网4、completion 11/11条/剩错1/改孔网4、completion+escape 11/11条/剩错5/改孔网4、strict 11/11条/剩错10/改孔网4；冲突共 17 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）；冲突清单"
+    },
+    {
+      "run": "ds1_v6",
+      "n": 6,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v7",
+      "n": 7,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "37.50"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 24
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "重试 1 轮布局（板框 33.13×37.50 mm）× 线宽阶梯仍未通过 DRC：最后一轮各档 → std-grid 11/11条/剩错6/改孔网4、relaxed 11/11条/剩错2/改孔网4、engine-default 11/11条/剩错2/改孔网4、relaxed+escape 11/11条/剩错4/改孔网4、completion 11/11条/剩错1/改孔网4、completion+escape 11/11条/剩错9/改孔网4、strict 11/11条/剩错14/改孔网4；冲突共 38 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）；冲突清单"
+    },
+    {
+      "run": "ds1_v8",
+      "n": 8,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "34.05"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v9",
+      "n": 9,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.14"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 24
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "重试 1 轮布局（板框 33.13×33.14 mm）× 线宽阶梯仍未通过 DRC：最后一轮各档 → std-grid 11/11条/剩错3/改孔网4、relaxed 11/11条/剩错2/改孔网4、engine-default 11/11条/剩错2/改孔网4、relaxed+escape 11/11条/剩错3/改孔网4、completion 11/11条/剩错6/改孔网4、completion+escape 11/11条/剩错5/改孔网4、strict 11/11条/剩错10/改孔网4；冲突共 31 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）；冲突清单"
+    },
+    {
+      "run": "ds1_v10",
+      "n": 10,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 24
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "重试 1 轮布局（板框 33.13×32.63 mm）× 线宽阶梯仍未通过 DRC：最后一轮各档 → std-grid 11/11条/剩错12/改孔网4、relaxed 11/11条/剩错10/改孔网4、engine-default 11/11条/剩错4/改孔网4、relaxed+escape 11/11条/剩错11/改孔网4、completion 11/11条/剩错8/改孔网4、completion+escape 11/11条/剩错10/改孔网4、strict 11/11条/剩错20/改孔网4；冲突共 75 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）；"
+    },
+    {
+      "run": "ds1_v11",
+      "n": 11,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "PCB 阶段执行异常：invoke 失败：{\"ok\": false, \"error\": {\"code\": \"EXECUTION_ERROR\", \"message\": \"Cannot access 'snapshotExistingVias' before initialization\", \"cause\": {\"name\": \"ReferenceError\"}}}"
+    },
+    {
+      "run": "ds1_v12",
+      "n": 12,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.16"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 50,
+        "total": 50,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v13",
+      "n": 13,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.22"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v14",
+      "n": 14,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.92",
+        "32.63"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v15",
+      "n": 15,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "36.10",
+        "32.63"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v16",
+      "n": 16,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.26"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v17",
+      "n": 17,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "36.03"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v18",
+      "n": 18,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "34.83",
+        "32.63"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v19",
+      "n": 19,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.33,
+      "sizeMedianMm2": 1106.8,
+      "sizeBaselineN": 7,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v20",
+      "n": 20,
+      "verdict": null,
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": null,
+        "total": null,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v21",
+      "n": 21,
+      "verdict": "FAILED",
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": [
+        "36.15",
+        "35.23"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 15
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      },
+      "pcbError": "重试 1 轮布局（板框 36.15×35.23 mm）× 线宽阶梯仍未通过 DRC（已到时间预算上限，停止重试）：最后一轮各档 → std-grid 11/11条/剩错5、relaxed 11/11条/剩错4、engine-default 11/11条/剩错4、relaxed+escape 11/11条/剩错5；冲突共 15 条，逐条明细见 drcBlockers（已落盘 pcb_drc_blockers）；冲突清单见 drcBlockers（对象类型 / 实测间距 / 规则要求 / 坐标）"
+    },
+    {
+      "run": "ds1_v22",
+      "n": 22,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "36.21"
+      ],
+      "areaMm2": 1199.6,
+      "sizeDevPct": 8.63,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100.1,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v23",
+      "n": 23,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "34.78",
+        "32.63"
+      ],
+      "areaMm2": 1134.9,
+      "sizeDevPct": 2.77,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v24",
+      "n": 24,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v25",
+      "n": 25,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "DEGRADED",
+        "reasons": [
+          "size_outlier"
+        ]
+      },
+      "sizeMm": [
+        "39.37",
+        "32.63"
+      ],
+      "areaMm2": 1284.6,
+      "sizeDevPct": 16.33,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.5,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              1.1,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v26",
+      "n": 26,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "36.10",
+        "32.63"
+      ],
+      "areaMm2": 1177.9,
+      "sizeDevPct": 6.67,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": false,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              36.1,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              9,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              36.1,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              9,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              36.1,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              9,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              36.1,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              9,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v27",
+      "n": 27,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "35.25",
+        "32.63"
+      ],
+      "areaMm2": 1150.2,
+      "sizeDevPct": 4.16,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": false,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              35.25,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              6.4,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              35.25,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              6.4,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              35.25,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              6.4,
+              -1.9
+            ]
+          },
+          {
+            "sizeMm": [
+              35.25,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              6.4,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v28",
+      "n": 28,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.66",
+        "32.63"
+      ],
+      "areaMm2": 1098.3,
+      "sizeDevPct": -0.54,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.66,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              1.6,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v29",
+      "n": 29,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "34.51",
+        "32.63"
+      ],
+      "areaMm2": 1126.1,
+      "sizeDevPct": 1.97,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100.1,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              34.51,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              4.2,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v30",
+      "n": 30,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v31",
+      "n": 31,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100.1,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v32",
+      "n": 32,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "34.54",
+        "32.63"
+      ],
+      "areaMm2": 1127,
+      "sizeDevPct": 2.06,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              34.54,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              4.2,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v33",
+      "n": 33,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "34.26"
+      ],
+      "areaMm2": 1135,
+      "sizeDevPct": 2.78,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              34.26
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              3
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v34",
+      "n": 34,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.71"
+      ],
+      "areaMm2": 1083.7,
+      "sizeDevPct": -1.87,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.71
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -1.7
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v35",
+      "n": 35,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v36",
+      "n": 36,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          33.26
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -1.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": null,
+        "ruled": null,
+        "unruled": null,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v37",
+      "n": 37,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.39"
+      ],
+      "areaMm2": 1106.2,
+      "sizeDevPct": 0.17,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              33.39
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              1.5
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": 96,
+        "ruled": 54,
+        "unruled": 42,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v37_rep",
+      "n": 37,
+      "verdict": null,
+      "delivery_state": null,
+      "quality": {
+        "grade": null,
+        "reasons": []
+      },
+      "sizeMm": null,
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": null,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": null,
+        "total": null
+      },
+      "drc": {
+        "errors": 0,
+        "verified": null,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": 96,
+        "ruled": 54,
+        "unruled": 42,
+        "classified": {}
+      }
+    },
+    {
+      "run": "ds1_v38",
+      "n": 38,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "38.61",
+        "32.63"
+      ],
+      "areaMm2": 1259.8,
+      "sizeDevPct": 14.09,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100.1,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": false,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              36.1,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              9,
+              -0.8
+            ]
+          },
+          {
+            "sizeMm": [
+              39.32,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              18.7,
+              -0.8
+            ]
+          },
+          {
+            "sizeMm": [
+              35.68,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              7.7,
+              -0.8
+            ]
+          },
+          {
+            "sizeMm": [
+              38.61,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              16.5,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 54,
+        "total": 54,
+        "allPins": 96,
+        "ruled": 54,
+        "unruled": 42,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 2,
+          "unknown": 2
+        }
+      }
+    },
+    {
+      "run": "ds1_v39",
+      "n": 39,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 53,
+        "total": 53,
+        "allPins": 96,
+        "ruled": 53,
+        "unruled": 43,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 4
+        }
+      }
+    },
+    {
+      "run": "ds1_v40",
+      "n": 40,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v41",
+      "n": 41,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "34.08"
+      ],
+      "areaMm2": 1129.1,
+      "sizeDevPct": 2.24,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              34.48
+            ],
+            "hit": false,
+            "devPct": [
+              0,
+              4.8
+            ]
+          },
+          {
+            "sizeMm": [
+              35.24,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              6.4,
+              -0.8
+            ]
+          },
+          {
+            "sizeMm": [
+              33.13,
+              34.08
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              3.6
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v42",
+      "n": 42,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.17"
+      ],
+      "areaMm2": 1098.9,
+      "sizeDevPct": -0.49,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              33.17
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v43",
+      "n": 43,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": null,
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v44",
+      "n": 44,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "33.83"
+      ],
+      "areaMm2": 1120.8,
+      "sizeDevPct": 1.49,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": "hit",
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              33.83
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              2.9
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v45",
+      "n": 45,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 21,
+      "traceLenMm": 299.7,
+      "traceSegs": 252,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": "hit",
+        "tries": [
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v46",
+      "n": 46,
+      "verdict": "PASS",
+      "delivery_state": null,
+      "quality": {
+        "grade": "DEGRADED",
+        "reasons": [
+          "profile_downgraded"
+        ]
+      },
+      "sizeMm": [
+        "34.41",
+        "32.63"
+      ],
+      "areaMm2": 1122.8,
+      "sizeDevPct": 1.68,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "engine-default",
+      "onGridPct": 100,
+      "viaCount": 20,
+      "traceLenMm": 263.6,
+      "traceSegs": 259,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": "hit",
+        "tries": [
+          {
+            "sizeMm": [
+              34.41,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              3.8,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 57,
+        "total": 57,
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    }
+  ]
+}

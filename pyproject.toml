@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "一句话需求 → 结构化设计意图 → 选型/BOM → 电气规则校验 → 嘉立创EDA 工程与制造文件"
 readme = "README.md"
 requires-python = ">=3.10"
-# 运行时零第三方依赖（纯标准库），这也是"同一输入永远同一输出"的前提。
+# 运行时零第三方依赖（纯标准库）。注意口径：这只保证「解析/选型/规则/原理图」可复现，
+# PCB 布局由 EDA 引擎抽样产生，见 README「确定性到哪一层」。
 dependencies = []
 keywords = ["eda", "pcb", "lceda", "jlcpcb", "bom", "schematic", "llm-free"]
 classifiers = [
@@ -20,6 +21,12 @@ classifiers = [
   "Topic :: Software Development :: Code Generators",
 ]
 
+[project.optional-dependencies]
+# gild（图片 → 沉金露铜 PCB）是仓库里的配套工具，**不打进 wishcast 安装包**：
+# 它依赖 Pillow，混进来会让 `pip install wishcast` 一 import gild 就崩。
+# 想从源码目录跑 gild，用它把自己的依赖装上即可。
+gild = ["Pillow>=9"]
+
 [project.urls]
 Homepage = "https://github.com/luv486/wishcast-eda"
 Source = "https://github.com/luv486/wishcast-eda"
@@ -28,8 +35,9 @@ Source = "https://github.com/luv486/wishcast-eda"
 wishcast = "wishcast.cli:main"
 
 [tool.setuptools]
-# gild（图片 → 沉金露铜 PCB）作为配套工具一起装上，用法见 README「配套工具 gild」。
-packages = ["wishcast", "gild"]
+# 只打包 wishcast。gild 只在仓库源码里用 `python -m gild` 跑
+# （见 README「配套工具 gild」），不随安装包分发。
+packages = ["wishcast"]
 
 [tool.setuptools.dynamic]
 version = { attr = "wishcast.__version__" }

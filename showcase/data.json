@@ -1,0 +1,1310 @@
+{
+  "meta": {
+    "source": "out/ds1_v43/eda_project.json 与 out/ds1_v*/ 历史落盘",
+    "run_dir": "out/ds1_v43",
+    "note": "由 tools/build_showcase.py --write-snapshot 生成；out/ 不入库，这份快照是作品页在干净 clone 里可重建的唯一数据来源。"
+  },
+  "run": {
+    "pcb_outline": {
+      "ok": true,
+      "rect": [
+        1039.8754863072127,
+        -1508.3004811905575,
+        2344.3614863072125,
+        -223.49948119055773
+      ],
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "marginMil": 100,
+      "bodies": [
+        {
+          "ref": "C_BST",
+          "box": [
+            1520.5,
+            -469.8,
+            1595.3,
+            -424.5
+          ]
+        },
+        {
+          "ref": "C_COMP",
+          "box": [
+            1986.4,
+            -1001.8,
+            2031.7,
+            -927
+          ]
+        },
+        {
+          "ref": "C_IN",
+          "box": [
+            1693.9,
+            -717.9,
+            1901.7,
+            -625.9
+          ]
+        },
+        {
+          "ref": "C_MCU1",
+          "box": [
+            1789.6,
+            -1198.3,
+            1864.4,
+            -1153
+          ]
+        },
+        {
+          "ref": "C_MCU2",
+          "box": [
+            1790.6,
+            -1265.1,
+            1835.9,
+            -1190.3
+          ]
+        },
+        {
+          "ref": "C_OUT",
+          "box": [
+            1609.3,
+            -1230.1,
+            1769.9,
+            -1153
+          ]
+        },
+        {
+          "ref": "D1",
+          "box": [
+            1693.9,
+            -506.2,
+            1945.8,
+            -387.7
+          ]
+        },
+        {
+          "ref": "DS1",
+          "box": [
+            1139.9,
+            -1408.3,
+            2244.4,
+            -323.5
+          ]
+        },
+        {
+          "ref": "L1",
+          "box": [
+            1252.4,
+            -1079.5,
+            1488.4,
+            -778.3
+          ]
+        },
+        {
+          "ref": "R_COMP",
+          "box": [
+            1986.4,
+            -907.3,
+            2031.6,
+            -826.9
+          ]
+        },
+        {
+          "ref": "R_FB1",
+          "box": [
+            1758.8,
+            -606.2,
+            1804.1,
+            -525.9
+          ]
+        },
+        {
+          "ref": "R_FB2",
+          "box": [
+            1693.9,
+            -606.2,
+            1739.1,
+            -525.9
+          ]
+        },
+        {
+          "ref": "R_PU1",
+          "box": [
+            2051.3,
+            -907.3,
+            2096.6,
+            -826.9
+          ]
+        },
+        {
+          "ref": "R_PU2",
+          "box": [
+            1921.4,
+            -907.3,
+            1966.7,
+            -826.9
+          ]
+        },
+        {
+          "ref": "U1",
+          "box": [
+            1375.9,
+            -721.4,
+            1674.2,
+            -503
+          ]
+        },
+        {
+          "ref": "U3",
+          "box": [
+            1508,
+            -1133.3,
+            1901.7,
+            -737.6
+          ]
+        },
+        {
+          "ref": "U4",
+          "box": [
+            1921.4,
+            -771.8,
+            2037.1,
+            -635.3
+          ]
+        }
+      ],
+      "bodyClearMil": 99.96,
+      "bodiesSkipped": []
+    },
+    "pcb_quality": {
+      "grade": "OK",
+      "reasons": [],
+      "detail": {
+        "profile": "std-grid",
+        "onGridPct": 100.0,
+        "widthAttempts": 1,
+        "areaMm2": 1081.0,
+        "sizeMedianMm2": 1104.3,
+        "sizeDevPct": -2.11,
+        "sizeBaselineN": 8
+      }
+    },
+    "pin_check": {
+      "total": 57,
+      "matched": 57,
+      "mismatched": [],
+      "unruled": {
+        "allPins": 96,
+        "ruled": 57,
+        "unruled": 39,
+        "wiredCount": 0,
+        "emptyCount": 39,
+        "wired": [],
+        "empty": [
+          {
+            "ref": "U1",
+            "bomRef": "U1",
+            "pin": "6",
+            "name": "FREQ",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "2",
+            "name": "PC13-TAMPER-RTC",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "3",
+            "name": "PC14-OSC32_IN",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "4",
+            "name": "PC15-OSC32_OUT",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "5",
+            "name": "PD0-OSC_IN",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "6",
+            "name": "PD1-OSC_OUT",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "10",
+            "name": "PA0-WKUP",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "11",
+            "name": "PA1",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "12",
+            "name": "PA2",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "13",
+            "name": "PA3",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "14",
+            "name": "PA4",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "15",
+            "name": "PA5",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "16",
+            "name": "PA6",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "17",
+            "name": "PA7",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "18",
+            "name": "PB0",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "19",
+            "name": "PB1",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "20",
+            "name": "PB2",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "21",
+            "name": "PB10",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "22",
+            "name": "PB11",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "25",
+            "name": "PB12",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "26",
+            "name": "PB13",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "27",
+            "name": "PB14",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "28",
+            "name": "PB15",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "29",
+            "name": "PA8",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "30",
+            "name": "PA9",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "31",
+            "name": "PA10",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "32",
+            "name": "PA11",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "33",
+            "name": "PA12",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "34",
+            "name": "PA13",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "37",
+            "name": "PA14",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "38",
+            "name": "PA15",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "39",
+            "name": "PB3",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "40",
+            "name": "PB4",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "41",
+            "name": "PB5",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "45",
+            "name": "PB8",
+            "net": ""
+          },
+          {
+            "ref": "U3",
+            "bomRef": "U3",
+            "pin": "46",
+            "name": "PB9",
+            "net": ""
+          },
+          {
+            "ref": "U4",
+            "bomRef": "U4",
+            "pin": "2",
+            "name": "ADDR",
+            "net": ""
+          },
+          {
+            "ref": "U4",
+            "bomRef": "U4",
+            "pin": "3",
+            "name": "ALERT",
+            "net": ""
+          },
+          {
+            "ref": "U4",
+            "bomRef": "U4",
+            "pin": "7",
+            "name": "R",
+            "net": ""
+          }
+        ],
+        "classified": {
+          "policy": "float_allowlist",
+          "allow": 38,
+          "forbid": 0,
+          "decide": 1,
+          "unknown": 0,
+          "byClass": {
+            "mcu": 35,
+            "power_ic": 1,
+            "sensor": 3
+          },
+          "pins": [
+            {
+              "ref": "U4",
+              "pin": "7",
+              "name": "R",
+              "part": "SHT30 温湿度传感器",
+              "status": "decide",
+              "role": "reserved",
+              "class": "sensor",
+              "part_key": "SHT30",
+              "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"
+            }
+          ],
+          "allowPins": [
+            {
+              "ref": "U1",
+              "pin": "6",
+              "name": "FREQ",
+              "part": "MP1584EN 同步降压",
+              "status": "allow",
+              "role": "freq_set",
+              "class": "power_ic",
+              "part_key": "MP1584",
+              "why": "开关频率设定脚，悬空走内部默认 1MHz。同一块板的 DRC 自己也举例说'如频率设定脚'，两个独立来源对上。"
+            },
+            {
+              "ref": "U3",
+              "pin": "2",
+              "name": "PC13-TAMPER-RTC",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_or_osc",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+            },
+            {
+              "ref": "U3",
+              "pin": "3",
+              "name": "PC14-OSC32_IN",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_or_osc",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+            },
+            {
+              "ref": "U3",
+              "pin": "4",
+              "name": "PC15-OSC32_OUT",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_or_osc",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+            },
+            {
+              "ref": "U3",
+              "pin": "5",
+              "name": "PD0-OSC_IN",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_or_osc",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+            },
+            {
+              "ref": "U3",
+              "pin": "6",
+              "name": "PD1-OSC_OUT",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_or_osc",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "PC13-TAMPER-RTC / PC14-OSC32_IN / PC15-OSC32_OUT / PD0-OSC_IN / PD1-OSC_OUT。本设计用内部 HSI、不装 HSE/LSE 晶振，这些脚作普通 IO 或不用时悬空都不违反任何约束。"
+            },
+            {
+              "ref": "U3",
+              "pin": "10",
+              "name": "PA0-WKUP",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "11",
+              "name": "PA1",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "12",
+              "name": "PA2",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "13",
+              "name": "PA3",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "14",
+              "name": "PA4",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "15",
+              "name": "PA5",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "16",
+              "name": "PA6",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "17",
+              "name": "PA7",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "18",
+              "name": "PB0",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "19",
+              "name": "PB1",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "20",
+              "name": "PB2",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "21",
+              "name": "PB10",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "22",
+              "name": "PB11",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "25",
+              "name": "PB12",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "26",
+              "name": "PB13",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "27",
+              "name": "PB14",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "28",
+              "name": "PB15",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "29",
+              "name": "PA8",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "30",
+              "name": "PA9",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "31",
+              "name": "PA10",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "32",
+              "name": "PA11",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "33",
+              "name": "PA12",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "34",
+              "name": "PA13",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "37",
+              "name": "PA14",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "38",
+              "name": "PA15",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "39",
+              "name": "PB3",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "40",
+              "name": "PB4",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "41",
+              "name": "PB5",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "45",
+              "name": "PB8",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U3",
+              "pin": "46",
+              "name": "PB9",
+              "part": "STM32F103C8T6",
+              "status": "allow",
+              "role": "io_unused",
+              "class": "mcu",
+              "part_key": "STM32F103",
+              "why": "未用 GPIO。悬空是正常做法（内部弱上下拉、输入高阻）。注意这条只对已收录型号生效：换了 MCU 型号就落 unknown，不会因为'名字看着像 GPIO'被自动放行。"
+            },
+            {
+              "ref": "U4",
+              "pin": "2",
+              "name": "ADDR",
+              "part": "SHT30 温湿度传感器",
+              "status": "allow",
+              "role": "addr_strap",
+              "class": "sensor",
+              "part_key": "SHT30",
+              "why": "地址选择脚，悬空为默认地址 0x44。单颗传感器时悬空是标准做法。"
+            },
+            {
+              "ref": "U4",
+              "pin": "3",
+              "name": "ALERT",
+              "part": "SHT30 温湿度传感器",
+              "status": "allow",
+              "role": "alert_unused",
+              "class": "sensor",
+              "part_key": "SHT30",
+              "why": "报警输出（开漏），不用报警功能时悬空即可，需要时靠上拉。"
+            }
+          ],
+          "needsDecision": [
+            {
+              "ref": "U4",
+              "pin": "7",
+              "name": "R",
+              "part": "SHT30 温湿度传感器",
+              "status": "decide",
+              "role": "reserved",
+              "class": "sensor",
+              "part_key": "SHT30",
+              "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"
+            }
+          ],
+          "injectFailed": 0,
+          "injectMissed": [],
+          "injectUnmatched": [],
+          "injectIndex": {
+            "devices": [],
+            "pins": 0
+          },
+          "verdictHint": "有待定"
+        }
+      }
+    },
+    "pcb_size_gate": [
+      {
+        "round": 1,
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "swapMinAspectPct": 2,
+        "targetAspectPct": 0.72,
+        "source": "baseline",
+        "run": "ds1_v16",
+        "basis": "median",
+        "n": 8,
+        "hit": true,
+        "fatal": false,
+        "tries": [
+          {
+            "try": 1,
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "devPct": [
+              0,
+              -0.8
+            ],
+            "decoupled": 3,
+            "restored": null,
+            "swapAllowed": false,
+            "swapped": false,
+            "hit": true
+          }
+        ]
+      }
+    ],
+    "pcb_routing": {
+      "jobId": "fe-auto-mxm04fs0-azw2lt",
+      "state": "completed",
+      "progress": 100,
+      "err": null,
+      "ms": 6067,
+      "total": 11,
+      "done": 11,
+      "success": true,
+      "unrouted": []
+    },
+    "pcb_drc": [],
+    "pcb_drc_verified": true,
+    "drc": {
+      "passed": true,
+      "total": 3,
+      "tally": {
+        "fatalError": 0,
+        "error": 0,
+        "warn": 3,
+        "other": 0
+      },
+      "levels": {
+        "blocking": 0,
+        "cosmetic": 0,
+        "review": 3
+      },
+      "rules": {
+        "ATTRMATCHCODE": 1,
+        "CHECKFLOATPIN": 2
+      },
+      "items": [
+        {
+          "type": "warn",
+          "rule": "ATTRMATCHCODE",
+          "level": "review",
+          "object": "C_OUT($1I8)",
+          "pin": null,
+          "advice": "未知规则，需人工确认"
+        },
+        {
+          "type": "warn",
+          "rule": "CHECKFLOATPIN",
+          "level": "review",
+          "object": "U1",
+          "pin": "6",
+          "advice": "有引脚没接网络：确认是设计允许悬空（如频率设定脚），还是漏接"
+        },
+        {
+          "type": "warn",
+          "rule": "CHECKFLOATPIN",
+          "level": "review",
+          "object": "U3",
+          "pin": "38",
+          "advice": "有引脚没接网络：确认是设计允许悬空（如频率设定脚），还是漏接"
+        }
+      ],
+      "auto_fix": "none",
+      "auto_fix_reason": "DRC 只判读；错接由 repair 阶段按网络删除后重建（--no-repair 可关）"
+    },
+    "pcb_via_snapshot": 4
+  },
+  "history": [
+    {
+      "n": 3,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 4,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 5,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 6,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 7,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 8,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 9,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 10,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 11,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 12,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 13,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 14,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 15,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 16,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 17,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 18,
+      "verdict": "PASS",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 19,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.33
+    },
+    {
+      "n": 20,
+      "verdict": "?",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 21,
+      "verdict": "FAILED",
+      "area": null,
+      "dev": null
+    },
+    {
+      "n": 22,
+      "verdict": "PASS",
+      "area": 1199.6,
+      "dev": 8.63
+    },
+    {
+      "n": 23,
+      "verdict": "PASS",
+      "area": 1134.9,
+      "dev": 2.77
+    },
+    {
+      "n": 24,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 25,
+      "verdict": "PASS",
+      "area": 1284.6,
+      "dev": 16.33
+    },
+    {
+      "n": 26,
+      "verdict": "PASS",
+      "area": 1177.9,
+      "dev": 6.67
+    },
+    {
+      "n": 27,
+      "verdict": "PASS",
+      "area": 1150.2,
+      "dev": 4.16
+    },
+    {
+      "n": 28,
+      "verdict": "PASS",
+      "area": 1098.3,
+      "dev": -0.54
+    },
+    {
+      "n": 29,
+      "verdict": "PASS",
+      "area": 1126.1,
+      "dev": 1.97
+    },
+    {
+      "n": 30,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 31,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 32,
+      "verdict": "PASS",
+      "area": 1127.0,
+      "dev": 2.06
+    },
+    {
+      "n": 33,
+      "verdict": "PASS",
+      "area": 1135.0,
+      "dev": 2.78
+    },
+    {
+      "n": 34,
+      "verdict": "PASS",
+      "area": 1083.7,
+      "dev": -1.87
+    },
+    {
+      "n": 35,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 36,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 37,
+      "verdict": "PASS",
+      "area": 1106.2,
+      "dev": 0.17
+    },
+    {
+      "n": 38,
+      "verdict": "PASS",
+      "area": 1259.8,
+      "dev": 14.09
+    },
+    {
+      "n": 39,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 40,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 41,
+      "verdict": "PASS",
+      "area": 1129.1,
+      "dev": 2.24
+    },
+    {
+      "n": 42,
+      "verdict": "PASS",
+      "area": 1098.9,
+      "dev": -0.49
+    },
+    {
+      "n": 43,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 44,
+      "verdict": "PASS",
+      "area": 1120.8,
+      "dev": 1.49
+    },
+    {
+      "n": 45,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
+    },
+    {
+      "n": 46,
+      "verdict": "PASS",
+      "area": 1122.8,
+      "dev": 1.68
+    }
+  ]
+}
