@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import glob as _glob
 import io
@@ -19,7 +20,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -28,6 +31,41 @@ from .spec import DesignSpec
 
 MIN_CLI_VERSION = (4, 1, 70)
 RECOMMENDED_VERSION = (4, 1, 118)
+
+
+def _progress(msg: str) -> None:
+    """进度打到 **stderr**：`--json` 时 stdout 只能有那个 JSON 对象，进度行不能污染它。
+
+    改之前 PCB 阶段 3~176 秒全程无输出（问题清单 E8）：用户以为卡死，中途 Ctrl-C 把
+    已经跑了一大半的布局废掉。现在至少能看到"到了哪一步、已经跑了多久"。
+    """
+    try:
+        print(f"  · {msg}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+@contextlib.contextmanager
+def _heartbeat(label: str, interval: float = 20.0):
+    """长阻塞调用期间每 interval 秒报一次已用时间（后台线程，不阻塞主流程）。
+
+    EDA 的 invoke 是一次性阻塞调用，中间拿不到任何进度事件；没法知道第几轮，
+    但可以让人知道"还在跑、已经 N 秒"——这就够区分「慢」和「卡死」。
+    """
+    t0 = time.monotonic()
+    done = threading.Event()
+
+    def _tick():
+        while not done.wait(interval):
+            _progress(f"{label}进行中… 已 {time.monotonic() - t0:.0f}s")
+
+    th = threading.Thread(target=_tick, daemon=True)
+    th.start()
+    try:
+        yield
+    finally:
+        done.set()
+        th.join(timeout=0.5)
 
 # 自研布线器源码：纯函数，同时被 node 单测（tests/test_router.mjs）和 EDA 模板内联复用。
 # 保持单文件，避免两份实现漂移。
@@ -1674,9 +1712,14 @@ class LcedaBackend:
                 # · EP（9）：DFN-8 散热焊盘，既是热通路也是机械固定与回流路径。悬空时 8 个
                 #   周边焊盘要独吞全部热阻。这里用 "EP|PAD" 两套名字：不同符号把它写成
                 #   EP 或 PAD，只认一种会在换符号时静默失效（本文件里这类错已犯过多次）。
+                # · R（7）：Sensirion SHT3x-DIS 数据手册（Table 7）写明
+                #   "No electrical function; to be connected to VSS" —— 没有电气功能，
+                #   但手册要求接 VSS。此前留在"待定"（decide）一年多，v43 审计仍报
+                #   `decide 1`（U4.7 SHT30 R）。定案：接 GND，不再挂在待定清单里。
                 rules += [(ref, "SDA", SDA), (ref, "SCL", SCL),
                           (ref, "VDD", VCC3), (ref, "VSS", GND),
-                          (ref, "nRESET", VCC3), (ref, "EP|PAD", GND)]
+                          (ref, "nRESET", VCC3), (ref, "EP|PAD", GND),
+                          (ref, "R", GND)]
             elif "OLED" in part:
                 # 0.96 寸 I2C OLED 模块：1=GND 2=VCC 3=SCL 4=SDA（2026-12-11 库实测）。
                 # 这条规则此前**完全缺失**，后果不是"少接几根线"：OLED 的 4 个脚在原理图侧
@@ -1794,10 +1837,14 @@ class LcedaBackend:
         }
         code = _render_js(_REPAIR_ONLY_JS, cfg)
 
+        _progress("正在打开 EDA 无界面会话…")
         sid = self.open_session(headless=True)
         try:
             time.sleep(3)
-            result = self.invoke(sid, code, timeout=240)
+            _ts = time.monotonic()
+            with _heartbeat("EDA 复核阶段"):
+                result = self.invoke(sid, code, timeout=240)
+            _progress(f"EDA 复核阶段结束（{time.monotonic() - _ts:.0f}s）")
         finally:
             self.close_session(sid)
 
@@ -1883,10 +1930,14 @@ class LcedaBackend:
             ),
         )
 
+        _progress("正在打开 EDA 无界面会话…")
         sid = self.open_session(headless=True)
         try:
             time.sleep(3)
-            result = self.invoke(sid, code, timeout=240)
+            _ts = time.monotonic()
+            with _heartbeat("EDA 复核阶段"):
+                result = self.invoke(sid, code, timeout=240)
+            _progress(f"EDA 复核阶段结束（{time.monotonic() - _ts:.0f}s）")
         finally:
             self.close_session(sid)
 
@@ -2037,21 +2088,34 @@ class LcedaBackend:
         }
         code = _render_js(_JS_TEMPLATE, cfg)
 
+        _progress(f"正在打开 EDA 无界面会话（{len(devices)} 个器件待放置）…")
+        _t0 = time.monotonic()
         sid = self.open_session(headless=True)
+        _progress(f"会话已连接（{time.monotonic() - _t0:.1f}s），开始原理图阶段"
+                  f"（放置器件 → 注入规则 → 复核，通常 30~90 秒）")
         try:
             # 无界面会话打开后需要一小段初始化时间（渲染进程与用户上下文）
             time.sleep(3)
-            result = self.invoke(sid, code, timeout=180)
+            _ts = time.monotonic()
+            with _heartbeat("原理图阶段"):
+                result = self.invoke(sid, code, timeout=180)
+            _progress(f"原理图阶段结束（{time.monotonic() - _ts:.0f}s）")
             # PCB 阶段：原理图链路成功后，同一会话内继续推进到制造文件。
             # 不吞错误——失败如实写进 pcb 字段，但不回滚已交付的原理图。
             if (pcb and not result.get("error")
                     and result.get("projectUuid") and result.get("schematicUuid")):
-                result["pcb"] = self._run_pcb_stage(
-                    sid, result["projectUuid"], result["schematicUuid"],
-                    out_dir, friendly, pcb_layers, pcb_rounds,
-                    max_size_mm=(spec.constraints or {}).get("board_size_mm"),
-                    decoupling_pairs=self._decoupling_pairs(bom),
-                    spec=spec)
+                _tp = time.monotonic()
+                _progress("PCB 阶段开始：布局 → 布线 → 覆铜 → 丝印 → DRC → 制造文件"
+                          "（通常 1~3 分钟；期间每 20 秒报一次已用时间）")
+                with _heartbeat("PCB 阶段"):
+                    result["pcb"] = self._run_pcb_stage(
+                        sid, result["projectUuid"], result["schematicUuid"],
+                        out_dir, friendly, pcb_layers, pcb_rounds,
+                        max_size_mm=(spec.constraints or {}).get("board_size_mm"),
+                        decoupling_pairs=self._decoupling_pairs(bom),
+                        spec=spec)
+                _pcb_v = (result.get("pcb") or {}).get("verdict")
+                _progress(f"PCB 阶段结束（{time.monotonic() - _tp:.0f}s，verdict={_pcb_v}）")
         finally:
             self.close_session(sid)
 

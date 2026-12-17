@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-17",
   "principle": "只声明，不猜测。名单按器件功能分类，条目里一句话写清为什么这个脚可以悬空。未收录的型号或引脚一律落 unknown 并照常报出来 —— 绝不默认放行，也绝不按位号前缀去推（U3 是 STM32 只是这块板的巧合）。",
   "how_to_match": "每条规则可给 pins（引脚号，字符串数组）和/或 pattern（对引脚名的大写正则）。先按引脚号匹配，再按名字匹配；两者都没有的名字/脚号就落 unknown。用两套键是因为同一颗芯片的不同符号会把 VDD_1 写成 VDD1，只认号会在换符号时静默失效。",
   "statuses": {
@@ -179,8 +179,10 @@
          "why": "报警输出（开漏），不用报警功能时悬空即可，需要时靠上拉。"},
         {"pattern": "^NC$", "role": "nc", "status": "allow",
          "why": "芯片内部无连接。有的 SHT3x 符号把保留脚写成 NC，此条为兼容那种写法保留。"},
-        {"pattern": "^R$", "role": "reserved", "status": "decide",
-         "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"}
+        {"pattern": "^R$", "role": "reserved", "status": "forbid",
+         "decided": {"choice": "connect", "net": "GND", "on": "2026-12-17",
+                     "by": "Sensirion SHT3x-DIS 数据手册 Table 7：R 无电气功能，to be connected to VSS；2026-12-17 起规则表已接"},
+         "why": "数据手册写明「无电气功能，但要接 VSS」。此前是 decide（待定），v43 审计仍报 decide 1（U4.7 SHT30 R）。现已定案接地、规则表已接 —— 悬空不再是待定，是缺陷。"}
       ]
     },
     {
@@ -235,6 +237,15 @@
       "status": "defect",
       "fixed": {"on": "2026-12-13", "how": "_net_rules 的 SHT30 块新增 (ref,'EP|PAD',GND)，两套名字兼容不同符号"},
       "note": "DFN 散热焊盘必须接地。v39 起规则表已覆盖。"
+    },
+    {
+      "id": "sht30-r",
+      "part": "SHT30",
+      "pin": "R",
+      "found_by": "2026-12-13 v37/v38 规则外审计（当时落 decide 待定；v43 仍报 decide 1）",
+      "status": "decide",
+      "fixed": {"on": "2026-12-17", "how": "_net_rules 的 SHT30 块新增 (ref,'R',GND)；名单 ^R$ 由 decide 改 forbid"},
+      "note": "Sensirion SHT3x-DIS 数据手册 Table 7：7 R — No electrical function; to be connected to VSS。定案接 GND。"
     }
   ],
   "decisions": [

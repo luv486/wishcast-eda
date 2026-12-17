@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import __version__, delivery, lcsc
 from .backends import BackendError, LcedaBackend, MockBackend
+from .edalock import EdaBusy, EdaLock
 from .bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file
 from .design import bom_total_cost, build_bom, make_plan
 from .parser import parse_wish
@@ -47,6 +49,41 @@ def _write_plan_md(spec, plan, path: Path):
         dep = ", ".join(s["depends_on"]) or "—"
         lines.append(f"| {s['id']} | {s['title']} | {dep} | `{s['output']}` |")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# 本工具在 --out 目录里写出的顶层产物名。每次生成前先把上一次的删掉 ——
+# 否则同一目录再跑一次（尤其这次 PCB 失败 / 加了 --no-pcb）会留下上次的 gerber.zip、
+# board_preview.svg、eda_project.json：用户或脚本按目录取制造文件，拿到的是**上一块板**的
+# 文件，而且毫无提示（问题清单 F3）。只删本工具自己的名字，不动用户在目录里放的其它文件。
+_STALE_TOP_FILES = (
+    "spec.json", "plan.md", "bom.csv", "bom_effective.json", "bom_override.json",
+    "bom_lcsc.json", "checks.json", "delivery.json", "eda_project.json",
+    "board_preview.svg", "revision_plan.json", "revision_report.json",
+    "repair_report.json",
+)
+_STALE_DIRS = ("manufacturing",)
+
+
+def clean_stale_artifacts(out: Path) -> list[str]:
+    """清掉上一次在 out 里生成的产物，返回被删的相对路径（排序后）。"""
+    removed: list[str] = []
+    for name in _STALE_TOP_FILES:
+        p = out / name
+        if p.is_file():
+            try:
+                p.unlink()
+                removed.append(name)
+            except OSError:
+                pass
+    for name in _STALE_DIRS:
+        d = out / name
+        if d.is_dir():
+            try:
+                shutil.rmtree(d)
+                removed.append(name + "/")
+            except OSError:
+                pass
+    return sorted(removed)
 
 
 # 降级原因的人话。判据由 backends._apply_quality_gate 产出，这里只负责说清楚。
@@ -258,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
     g = ap.add_argument_group("常用")
     g.add_argument("--out", default="out", help="输出目录（默认 out）")
     g.add_argument("--backend", default="mock", choices=["mock", "lceda"], help="EDA 后端")
+    g.add_argument("--wait-lock", type=int, default=0, metavar="秒",
+                   help="另一个进程正在用 EDA 客户端时最多等多少秒（默认 0：直接报忙并退出 3）")
     g.add_argument("--json", action="store_true", help="打印完整 JSON 结果（--probe 也适用）")
     g.add_argument("--probe", action="store_true", help="仅探测 EDA 客户端与 CLI 状态")
     g.add_argument("--no-pcb", action="store_true",
@@ -471,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    stale_cleared = clean_stale_artifacts(out)
     (out / "spec.json").write_text(json.dumps(spec.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "plan.md").write_text("", encoding="utf-8")
     _write_plan_md(spec, plan, out / "plan.md")
@@ -489,18 +529,32 @@ def main(argv: list[str] | None = None) -> int:
     backend = MockBackend() if args.backend == "mock" else LcedaBackend()
     artifacts = None
     backend_note = None
+    eda_lock: EdaLock | None = None
+    can_run = True
     try:
         ok, msg = backend.available()
         if not ok:
             backend_note = msg
-        elif args.repair_only or args.project:
+            can_run = False
+        if can_run and args.backend == "lceda":
+            # 同一时刻只允许一个进程驱动同一个 EDA 客户端：两个进程会互相抢文档/活动页，
+            # 结果不报错但已经串了（问题清单 E7）。报忙走 backend_note -> UNVERIFIED/exit 3，
+            # 与"环境没准备好"同一档：不是板子的问题、也不是用法错，是等一下再跑。
+            eda_lock = EdaLock()
+            try:
+                eda_lock.acquire(wait_seconds=max(0, int(args.wait_lock or 0)))
+            except EdaBusy as exc:
+                backend_note = str(exc)
+                eda_lock = None
+                can_run = False
+        if can_run and (args.repair_only or args.project):
             if not args.project:
                 raise BackendError("--repair-only 需要同时给出 --project <工程 UUID>")
             if args.backend != "lceda":
                 raise BackendError("--repair-only 只对 --backend lceda 有效")
             artifacts = backend.repair_existing(args.project, bom, out,
                                                 repair=not args.no_repair)
-        elif revision and revision["verdict"] == "incremental":
+        elif can_run and revision and revision["verdict"] == "incremental":
             if args.backend == "lceda" and not baseline.get("project_uuid"):
                 backend_note = ("基线目录没有 eda_project.json，无法在已有工程上执行改版；"
                                 "已生成数据层改版计划，可用整板重建代替")
@@ -508,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
                 artifacts = backend.revise_existing(
                     (baseline or {}).get("project_uuid"), bom, out, revision,
                     repair=not args.no_repair)
-        else:
+        elif can_run:
             artifacts = backend.generate(spec, bom, out,
                                          route_mode=args.route_mode, stub=args.stub,
                                          repair=not args.no_repair,
@@ -520,6 +574,9 @@ def main(argv: list[str] | None = None) -> int:
                                          pcb_rounds=args.pcb_rounds)
     except BackendError as exc:
         backend_note = str(exc)
+    finally:
+        if eda_lock is not None:
+            eda_lock.release()
 
     summary = report["summary"]
     cov = lcsc.coverage(bom)
@@ -538,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         "artifacts": artifacts,
         "backend_note": backend_note,
         "out_dir": str(out.resolve()),
+        "stale_cleared": stale_cleared,
     }
     (out / "delivery.json").write_text(
         json.dumps(dv, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -645,6 +703,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"需求：{spec.raw_text}")
+        if stale_cleared:
+            head = "、".join(stale_cleared[:4]) + ("…" if len(stale_cleared) > 4 else "")
+            print(f"  · 已清掉上次产物 {len(stale_cleared)} 项（{head}）："
+                  f"避免旧 Gerber/PCB 被当成本次交付")
         # 缺失一律印「—」：之前输入侧漏了保护，同一行里出现 "输入=NoneV 输出=—V"，
         # 而这一行正是用户判断"它听懂没有"的唯一依据，一个 None 就让人以为程序坏了。
         _vin = "—" if spec.power.input_voltage_v is None else f"{spec.power.input_voltage_v}"

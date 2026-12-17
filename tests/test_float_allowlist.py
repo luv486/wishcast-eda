@@ -95,8 +95,14 @@ class TestPinStatus(unittest.TestCase):
             st = _float_pin_status(_ALLOW, "SHT30", None, name)
             self.assertEqual(st["status"], want, f"SHT30 {name}")
 
-    def test_sht30_reserved_needs_decision(self):
-        self.assertEqual(_float_pin_status(_ALLOW, "SHT30", "7", "R")["status"], "decide")
+    def test_sht30_reserved_decided_ground(self):
+        """R 脚原为 decide（待定）；2026-12-17 按数据手册定案接 VSS(GND) -> forbid。"""
+        st = _float_pin_status(_ALLOW, "SHT30", "7", "R")
+        self.assertEqual(st["status"], "forbid")
+        sht = next(p for p in _ALLOW["parts"] if p["key"] == "SHT30")
+        ent = next(e for e in sht["pins"] if e.get("pattern") == "^R$")
+        self.assertEqual((ent.get("decided") or {}).get("choice"), "connect")
+        self.assertEqual((ent.get("decided") or {}).get("net"), "GND")
 
     def test_sht30_reset_and_pad_forbidden(self):
         """v38 真机发现的两个真实缺陷：nRESET 悬空、EP 不接地。
@@ -261,12 +267,13 @@ class TestRealRunData(unittest.TestCase):
         c = self._load("ds1_v38")
         self.assertEqual(c["unknown"], 0, [r for r in c["pins"] if r["status"] == "unknown"])
         self.assertEqual(c["allow"], 38)
-        self.assertEqual(c["decide"], 2)
-        # 这两个缺陷是真的：规则表没接 SHT30 的 nRESET 与散热焊盘。
-        # 补上规则后这里会变 0 —— 那时是有意改测试，不是为了让它变绿而改。
-        self.assertEqual(c["forbid"], 2, c["pins"])
+        # v38 当时 decide=2（VBAT、R）；R 于 2026-12-17 定案接 GND，按现行名单重放
+        # 它落 forbid（悬空即缺陷），decide 只剩 VBAT。数字变了是有意的：改的是名单。
+        self.assertEqual(c["decide"], 1)
+        # 这三个缺陷是真的：v38 那版规则表没接 SHT30 的 nRESET / 散热焊盘 / R。
+        self.assertEqual(c["forbid"], 3, c["pins"])
         names = {r["name"] for r in c["pins"] if r["status"] == "forbid"}
-        self.assertEqual(names, {"nRESET", "EP"})
+        self.assertEqual(names, {"nRESET", "EP", "R"})
         self.assertEqual(c["verdictHint"], "有缺陷")
 
 

@@ -113,8 +113,12 @@ class TestDefectsFixed(unittest.TestCase):
         self.assertEqual(nets.get("VBAT"), "3V3", nets)
 
     def test_ds1_rules_grew_by_three(self):
-        """54 → 57。数字本身不是目标，但改动若多出/少了规则要立刻看见。"""
-        self.assertEqual(len(_rules(_BOM_DS1)), 57)
+        """54 → 57 → 58。数字本身不是目标，但改动若多出/少了规则要立刻看见。
+
+        57 → 58 是 SHT30 第 7 脚 R 定案接 GND（2026-12-17）：数据手册 Table 7 写明
+        「No electrical function; to be connected to VSS」，此前挂在名单的 decide 里。
+        """
+        self.assertEqual(len(_rules(_BOM_DS1)), 58)
 
     def test_old_sht30_rules_kept(self):
         """补脚不许顺手改坏原有的四条：SDA/SCL/VDD/VSS 的网络一个都不许动。"""
@@ -124,13 +128,15 @@ class TestDefectsFixed(unittest.TestCase):
         self.assertEqual(nets.get("VDD"), "3V3")
         self.assertEqual(nets.get("VSS"), "GND")
 
-    def test_no_rule_for_undecided_r_pin(self):
-        """SHT30 的第 7 脚 R（保留脚）仍是 decide，**不许**被顺手接上。
+    def test_sht30_r_decided_to_gnd(self):
+        """SHT30 第 7 脚 R 曾长期挂在 decide（待定）；2026-12-17 定案接 GND。
 
-        名单里它挂着等人定；规则表先替它拍板，等于把「待定」这个状态弄丢了。
+        依据：Sensirion SHT3x-DIS 数据手册 Table 7 —— 7 R: "No electrical function;
+        to be connected to VSS"。定案之后名单是 forbid（悬空即缺陷）、规则表接 GND，
+        两边一起改 —— 只改一边会被 TestAllowlistAgreesWithRules 抓住。
         """
         nets = _pin_nets(_BOM_DS1, "U4")
-        self.assertNotIn("R", nets)
+        self.assertEqual(nets.get("R"), "GND", nets)
 
 
 class TestAllowlistAgreesWithRules(unittest.TestCase):
