@@ -1,0 +1,924 @@
+{
+  "meta": {
+    "generated_at": "2026-12-18 17:18",
+    "source": "out/boost_v14~v20、out/buck24_v5~v6 的 eda_project.json（真机 lceda 后端，串行）",
+    "note": "覆铜缺面根因（底铜无 GND 锚点→孤岛被当死铜删光）修复后的验证跑：最终代码 9 跑，逐跑带 pour.layers / anchor / pourAnchorLog；boost_v19/v20 的锚点确实落孔。完整产物不入库。",
+    "count": 9
+  },
+  "runs": [
+    {
+      "run": "boost_v14",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "27.04",
+        "14.35"
+      ],
+      "areaMm2": 388,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 4,
+      "traceLenMm": 77.2,
+      "traceSegs": 60,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v15",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "26.99",
+        "14.44"
+      ],
+      "areaMm2": 389.7,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 4,
+      "traceLenMm": 73,
+      "traceSegs": 72,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v16",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "26.98",
+        "12.88"
+      ],
+      "areaMm2": 347.5,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 6,
+      "traceLenMm": 77.5,
+      "traceSegs": 55,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v17",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "18.68",
+        "14.35"
+      ],
+      "areaMm2": 268.1,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 4,
+      "traceLenMm": 64.2,
+      "traceSegs": 59,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 2,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v18",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "18.38",
+        "15.69"
+      ],
+      "areaMm2": 288.4,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 5,
+      "traceLenMm": 77.2,
+      "traceSegs": 76,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 3,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 3,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v19",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "21.22",
+        "13.82"
+      ],
+      "areaMm2": 293.3,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 4,
+      "traceLenMm": 64.4,
+      "traceSegs": 60,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": true,
+          "placed": true,
+          "why": null,
+          "gndVia": 0,
+          "layersMissing": [
+            2
+          ],
+          "spot": {
+            "x": 944.65,
+            "y": -182.85
+          },
+          "clear": 109.14,
+          "bestClear": 109.14,
+          "viaId": "219e619f38478798"
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": true,
+          "placed": true,
+          "why": null,
+          "gndVia": 0,
+          "layersMissing": [
+            2
+          ],
+          "spot": {
+            "x": 944.65,
+            "y": -182.85
+          },
+          "clear": 109.14,
+          "bestClear": 109.14,
+          "viaId": "219e619f38478798",
+          "obs": {
+            "pads": 18,
+            "segs": 60,
+            "vias": 3,
+            "slots": 0,
+            "dropped": 0
+          },
+          "scanned": 15132,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "boost_v20",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "23.67",
+        "13.65"
+      ],
+      "areaMm2": 323.1,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 3,
+      "traceLenMm": 63.6,
+      "traceSegs": 61,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": true,
+          "placed": true,
+          "why": null,
+          "gndVia": 0,
+          "layersMissing": [
+            2
+          ],
+          "spot": {
+            "x": 256.59,
+            "y": -508.78
+          },
+          "clear": 101.07,
+          "bestClear": 101.07,
+          "viaId": "949f823d06e625e2"
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": true,
+          "placed": true,
+          "why": null,
+          "gndVia": 0,
+          "layersMissing": [
+            2
+          ],
+          "spot": {
+            "x": 256.59,
+            "y": -508.78
+          },
+          "clear": 101.07,
+          "bestClear": 101.07,
+          "viaId": "949f823d06e625e2",
+          "obs": {
+            "pads": 18,
+            "segs": 61,
+            "vias": 2,
+            "slots": 0,
+            "dropped": 0
+          },
+          "scanned": 16800,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "buck24_v5",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "30.14",
+        "18.33"
+      ],
+      "areaMm2": 552.5,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 11,
+      "traceLenMm": 102.7,
+      "traceSegs": 101,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 7,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 7,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    },
+    {
+      "run": "buck24_v6",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "27.39",
+        "17.65"
+      ],
+      "areaMm2": 483.4,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 12,
+      "traceLenMm": 98.8,
+      "traceSegs": 101,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      },
+      "pour": {
+        "layers": [
+          1,
+          2
+        ],
+        "blocks": 2,
+        "rolledBack": false,
+        "anchor": {
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 5,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null
+        }
+      },
+      "layoutRound": 1,
+      "pourAnchorLog": [
+        {
+          "i": 1,
+          "needed": false,
+          "placed": false,
+          "why": "all-layers-have-gnd",
+          "gndVia": 5,
+          "layersMissing": [],
+          "spot": null,
+          "clear": null,
+          "bestClear": null,
+          "viaId": null,
+          "obs": null,
+          "scanned": null,
+          "err": null
+        }
+      ]
+    }
+  ]
+}

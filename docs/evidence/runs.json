@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-18 16:36",
+    "generated_at": "2026-12-18 17:18",
     "source": "out/ds1_v*/eda_project.json（真机 lceda 后端，同一句 DS1 需求）",
     "note": "只含可核对摘要；完整产物（Gerber/PCB/工程 UUID）不入库。用 python tools/export_runs.py 从 out/ 重新生成。",
     "count": 48

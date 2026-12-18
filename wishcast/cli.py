@@ -662,6 +662,8 @@ def main(argv: list[str] | None = None) -> int:
             # 覆铜：逐层是否真的生成铜区域。pouredCount 是"铜区域块数"不是层数，
             # 一层被走线切碎会产生多块，所以要连 pouredLayers 一起留。
             rec["pcb_pour"] = pcb.get("pour")
+            # 锚点检查流水：跨轮次/档位的每次检查（是否缺 GND 锚点、补没补缝合孔、落点与净空）
+            rec["pcb_pour_anchor_log"] = pcb.get("pourAnchorLog")
             # 降级原因：verdict 只给一个词，具体缺什么在这里（缺面 / 回滚 / 超尺寸）
             rec["pcb_quality"] = pcb.get("quality")
             # 布局择优留痕：每轮铺了哪几面、最后用的是哪一轮
@@ -1027,6 +1029,18 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        # 覆铜锚点：底铜/内层没有 GND 连接点时整片铜是孤岛会被删光
+                        # （2026-12-18 boost_v3/v7 缺面根因）。补了缝合过孔要当场说出来，
+                        # 没补成也要说 —— 不能让人以为"底铜地平面"是原生灌出来的。
+                        _anc = pour.get("anchor") or {}
+                        if _anc.get("placed"):
+                            _sp = _anc.get("spot") or {}
+                            print(f"  · 覆铜锚点：底铜无 GND 连接点（缺连接层 {_anc.get('layersMissing')}），"
+                                  f"已在 ({_sp.get('x')}, {_sp.get('y')}) 补 1 个 GND 缝合过孔"
+                                  f"（净空 {_anc.get('clear')}mil）再灌铜")
+                        elif _anc.get("needed"):
+                            print(f"  · 覆铜锚点：底铜缺 GND 连接点，但找不到净空足够的落点"
+                                  f"（最大净空 {_anc.get('bestClear')}mil，原因 {_anc.get('why')}），未补缝合孔")
                         # 「通过（降级）」只说了一半：为什么降级必须当场说清楚。
                         # 让人自己去翻 JSON 找 reasons，等于降级没发生。
                         if _deg:

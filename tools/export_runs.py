@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "evidence" / "runs.json"
 OUT_OTHER = ROOT / "docs" / "evidence" / "other_wishes.json"
+OUT_ANCHOR = ROOT / "docs" / "evidence" / "pour_anchor_runs.json"
 
 # 非 DS1 需求的真机跑（2026-12-18 验证泛化 + 重复性）。只收明确列出的目录：
 # out/ 里还有 decouple_v* / case* 等实验目录，全扫会把过程噪音当证据。
@@ -35,6 +36,18 @@ OTHER_RUNS = {
     "boost_v5": _BOOST, "boost_v6": _BOOST, "boost_v7": _BOOST,
     "buck24_v1": _BUCK24, "buck24_v2": _BUCK24, "buck24_v3": _BUCK24,
     "buck24_v4": _BUCK24,
+}
+
+# 覆铜锚点修复后的验证跑（2026-12-18 晚）：
+#   · 根因：缺面那两块板的底铜没有任何 GND 连接点（焊盘/走线/过孔），整片铜是孤岛，
+#     preserveSilos=false 把它当死铜删光 → 只灌出顶层一面；
+#   · 修法：覆铜前检查每个目标铜层有没有 GND 连接，没有就在净空最大处补 1 个 GND 缝合过孔；
+#   · 这 9 跑用的是**最终代码**（含 NaN 障碍防污染）：7 次升压 + 2 次 24V 降压。
+#   boost_v19/v20 的锚点确实落孔（pour.anchor.placed=true），其余 7 跑原本就有 GND 过孔。
+# boost_v8~v13 是中间过程（锚点首版有 NaN 污染 → 没落成，靠第 2 轮重抽过关），不入此文件。
+ANCHOR_RUNS = {
+    **{f"boost_v{i}": _BOOST for i in range(14, 21)},
+    **{f"buck24_v{i}": _BUCK24 for i in range(5, 7)},
 }
 
 
@@ -138,6 +151,40 @@ def other(explicit: dict[str, str] = OTHER_RUNS) -> list[dict]:
     return out
 
 
+def anchor(explicit: dict[str, str] = ANCHOR_RUNS) -> list[dict]:
+    """覆铜锚点修复后的验证跑：比通用摘要多带 pour（层/块数/锚点）与锚点检查流水。"""
+    out = []
+    for name, wish in explicit.items():
+        d = ROOT / "out" / name
+        rec = _summary(d, name, 0)
+        if not rec:
+            continue
+        rec["wish"] = wish
+        p = d / "eda_project.json"
+        if not p.exists():
+            out.append(rec)
+            continue
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        dv = raw.get("delivery") or {}
+        rec["delivery"] = {"state": dv.get("state"), "exit": dv.get("exit"),
+                           "headline": dv.get("headline")}
+        pc = raw.get("pcb_pour") or {}
+        anc = pc.get("anchor") or {}
+        lays = [int(v) for v in (pc.get("pouredLayers") or []) if v is not None]
+        rec["pour"] = {
+            "layers": sorted(set(lays)),
+            "blocks": pc.get("pouredCount"),
+            "rolledBack": bool(pc.get("rolled_back")),
+            "anchor": {k: anc.get(k) for k in
+                       ("needed", "placed", "why", "gndVia", "layersMissing",
+                        "spot", "clear", "bestClear", "viaId")},
+        }
+        rec["layoutRound"] = (raw.get("pcb_layout") or {}).get("round")
+        rec["pourAnchorLog"] = raw.get("pcb_pour_anchor_log")
+        out.append(rec)
+    return out
+
+
 def main() -> int:
     runs = []
     for d in sorted(glob.glob(str(ROOT / "out" / "ds1_v*"))):
@@ -172,8 +219,23 @@ def main() -> int:
     }
     OUT_OTHER.write_text(json.dumps(other_payload, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8")
+    anchors = anchor()
+    anchor_payload = {
+        "meta": {
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "source": "out/boost_v14~v20、out/buck24_v5~v6 的 eda_project.json（真机 lceda 后端，串行）",
+            "note": "覆铜缺面根因（底铜无 GND 锚点→孤岛被当死铜删光）修复后的验证跑："
+                    "最终代码 9 跑，逐跑带 pour.layers / anchor / pourAnchorLog；"
+                    "boost_v19/v20 的锚点确实落孔。完整产物不入库。",
+            "count": len(anchors),
+        },
+        "runs": anchors,
+    }
+    OUT_ANCHOR.write_text(json.dumps(anchor_payload, ensure_ascii=False, indent=2) + "\n",
+                         encoding="utf-8")
     print(f"已导出 {OUT}（{len(runs)} 跑，{OUT.stat().st_size // 1024} KB）")
     print(f"已导出 {OUT_OTHER}（{len(others)} 跑，{OUT_OTHER.stat().st_size // 1024} KB）")
+    print(f"已导出 {OUT_ANCHOR}（{len(anchors)} 跑，{OUT_ANCHOR.stat().st_size // 1024} KB）")
     return 0
 
 

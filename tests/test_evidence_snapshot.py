@@ -265,5 +265,70 @@ class TestEvidenceSnapshot(unittest.TestCase):
         self.assertIn("buck24_v4", txt)
         self.assertIn("stability_run.py", txt)
 
+    # ---- 覆铜锚点修复后的验证跑：pour_anchor_runs.json（2026-12-18 晚）----
+
+    ANCHOR = ROOT / "docs" / "evidence" / "pour_anchor_runs.json"
+
+    def _anchor(self):
+        return json.loads(self.ANCHOR.read_text(encoding="utf-8"))
+
+    def test_anchor_runs_all_pass_first_round_two_sided(self):
+        """最终代码 9 跑（升压 v14~v20 + 24V 降压 v5~v6）：全 PASS、覆铜 2/2、全部第 1 轮。"""
+        data = self._anchor()
+        self.assertEqual(data["meta"]["count"], len(data["runs"]))
+        by = {r["run"]: r for r in data["runs"]}
+        want = {f"boost_v{i}" for i in range(14, 21)} | {"buck24_v5", "buck24_v6"}
+        self.assertEqual(set(by), want)
+        for name, r in by.items():
+            self.assertEqual(r["verdict"], "PASS", name)
+            self.assertEqual(r["quality"]["grade"], "OK", name)
+            self.assertEqual(r["pour"]["layers"], [1, 2], name)
+            self.assertFalse(r["pour"]["rolledBack"], name)
+            self.assertEqual(r["layoutRound"], 1, name)
+            self.assertEqual(r["drc"]["errors"], 0, name)
+            self.assertEqual(r["delivery"]["state"], "READY", name)
+            self.assertEqual(r["delivery"]["exit"], 0, name)
+            self.assertEqual(r["pin"]["matched"], r["pin"]["total"], name)
+            log = r["pourAnchorLog"]
+            self.assertTrue(isinstance(log, list) and len(log) >= 1, name)
+
+    def test_anchor_placed_in_v19_v20_and_not_needed_elsewhere(self):
+        """只有 v19/v20 真走了锚点落孔；其余 7 跑路由本来就有 GND 过孔、板子没被动过。"""
+        by = {r["run"]: r for r in self._anchor()["runs"]}
+        for name in ("boost_v19", "boost_v20"):
+            a = by[name]["pour"]["anchor"]
+            self.assertTrue(a["needed"], name)
+            self.assertTrue(a["placed"], name)
+            self.assertEqual(a["layersMissing"], [2], name)
+            self.assertEqual(a["gndVia"], 0, name)
+            self.assertGreaterEqual(a["clear"], 20, name)
+            e = by[name]["pourAnchorLog"][0]
+            self.assertTrue(e["placed"], name)
+            self.assertEqual(e["viaId"], a["viaId"], name)
+        self.assertEqual(by["boost_v19"]["pour"]["anchor"]["clear"], 109.14)
+        self.assertEqual(by["boost_v20"]["pour"]["anchor"]["clear"], 101.07)
+        self.assertEqual(by["boost_v19"]["pour"]["anchor"]["spot"], {"x": 944.65, "y": -182.85})
+        self.assertEqual(by["boost_v20"]["pour"]["anchor"]["spot"], {"x": 256.59, "y": -508.78})
+        for name, r in by.items():
+            if name in ("boost_v19", "boost_v20"):
+                continue
+            a = r["pour"]["anchor"]
+            self.assertFalse(a["needed"], name)
+            self.assertFalse(a["placed"], name)
+            self.assertEqual(a["why"], "all-layers-have-gnd", name)
+            self.assertGreaterEqual(a["gndVia"], 1, name)
+
+    def test_anchor_fix_docs_and_readme(self):
+        """根因与修法要写进 README / 证据说明；「未修」的旧说法不许再留。"""
+        txt = README.read_text(encoding="utf-8")
+        for s in ("pour_anchor_runs.json", "覆铜缺面已定位并修复", "GND 锚点", "缝合过孔",
+                  "109.14", "101.07"):
+            self.assertIn(s, txt)
+        self.assertNotIn("像是会话/工程级状态，未修", txt)
+        ev = EVIDENCE_README.read_text(encoding="utf-8")
+        for s in ("pour_anchor_runs.json", "boost_v19", "boost_v20", "9/9 PASS", "缝合过孔"):
+            self.assertIn(s, ev)
+        self.assertIn("| G49 |", ACCEPT.read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

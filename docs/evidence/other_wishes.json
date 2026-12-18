@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-18 16:36",
+    "generated_at": "2026-12-18 17:18",
     "source": "out/boost_v1~v7、out/buck24_v1~v4 的 eda_project.json（真机 lceda 后端，串行）",
     "note": "非 DS1 的 11 次真机跑：回答「工具是不是只对这一句需求有效」（泛化）与「能不能稳定重复」（重复性）。只含摘要，完整产物不入库；跑批工具见 tools/stability_run.py。",
     "count": 11

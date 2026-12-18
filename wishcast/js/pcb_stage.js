@@ -1459,6 +1459,44 @@ const segPtDist = (ax, ay, bx, by, px, py) => {
   return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
 };
 
+// 缝合过孔落点（纯几何，供 ensureGndAnchor 用；单测 tests/check_gnd_anchor.mjs 直接截这段点验）。
+// clearAt = 孔铜边到最近障碍的净空（mil）：板边、焊盘/槽 bbox、走线段、其他过孔，谁近取谁。
+// obs = { pads: [[x0,y0,x1,y1], ...], slots: [...], segs: [{x1,y1,x2,y2,w}], vias: [{x,y,d}] }
+// 任何一条障碍的坐标不是有限数（刚布完线时部分图元还没结算）就跳过它 ——
+// 不能让一个 NaN 把整轮评分污染成 NaN（表现就是「明明有空间却报 no-room」，2026-12-18 v12/v13 实测踩过）。
+const gndAnchorClearAt = (x, y, rect, obs, viaR) => {
+  let d = Math.min(x - rect[0], rect[2] - x, y - rect[1], rect[3] - y) - viaR;
+  const fin = (arr) => arr.every(Number.isFinite);
+  for (const b of (obs.pads || [])) {
+    if (Array.isArray(b) && b.length === 4 && fin(b)) d = Math.min(d, boxGap(b, x, y) - viaR);
+  }
+  for (const b of (obs.slots || [])) {
+    if (Array.isArray(b) && b.length === 4 && fin(b)) d = Math.min(d, boxGap(b, x, y) - viaR);
+  }
+  for (const s of (obs.segs || [])) {
+    if (!fin([s.x1, s.y1, s.x2, s.y2, s.w || 0])) continue;
+    d = Math.min(d, segPtDist(s.x1, s.y1, s.x2, s.y2, x, y) - (s.w || 0) / 2 - viaR);
+  }
+  for (const v of (obs.vias || [])) {
+    if (!fin([v.x, v.y, v.d || 0])) continue;
+    d = Math.min(d, Math.hypot(x - v.x, y - v.y) - (v.d || 0) / 2 - viaR);
+  }
+  return d;
+};
+// 在板框内按 step 网格扫描，返回净空最大的点；最大净空 < minClear 时 spot=null（宁可不打孔）
+const pickGndAnchorSpot = (rect, obs, viaR, edgeMargin, minClear, step) => {
+  let best = null, scanned = 0;
+  for (let x = rect[0] + edgeMargin; x <= rect[2] - edgeMargin; x += step) {
+    for (let y = rect[1] + edgeMargin; y <= rect[3] - edgeMargin; y += step) {
+      scanned++;
+      const c = gndAnchorClearAt(x, y, rect, obs, viaR);
+      if (!Number.isFinite(c)) continue;
+      if (!best || c > best.clear) best = { x: +x.toFixed(2), y: +y.toFixed(2), clear: +c.toFixed(2) };
+    }
+  }
+  return { spot: (best && best.clear >= minClear) ? best : null, best, scanned };
+};
+
 // 给每个有网络的焊盘预布一条直出段，但**只给被挤住的那些**。
 // 方向按优先级试四个（主轴朝板心 → 次轴朝板心 → 两个反向），每个采样点都要过三道校验：
 // 到异网焊盘 ≥8mil、到定位槽 ≥12mil、到已布异网逃逸段 ≥7mil；不出板框。
@@ -1844,6 +1882,144 @@ const stabilizeDoc = async () => {
   return r;
 };
 
+// ---- 覆铜前的地平面锚点：底铜/内层没有任何 GND 连接点时，打一个 GND 缝合过孔 ----
+// 2026-12-18 实测（boost_v3 / boost_v7 两面只灌出顶层一面，11 跑里 2 跑）：
+//   · 新开会话重连成品板，删掉全部边框只重建 layer 2 → 重建返回 0；
+//     同位置建 layer 1 → 13 块填充 ⇒ **不是会话/时序问题，是这块板子在底铜灌不出 GND**；
+//   · 底铜上没有任何 GND 焊盘/走线/过孔（18 个焊盘全在顶层；过孔全是 FB/VOUT），
+//     对照两面齐全的 boost_v5 有 2 个 GND 过孔、底层还有 GND 走线；
+//   · `preserveSilos=false`（不保留孤岛）→ 整片底铜是死铜被删光；
+//     改传 `true` 能灌出 1 块（但那是整片浮铜，不接地，不能当地平面）；
+//   · 在板上净空最大处打 1 个 GND 通孔后再灌 → 两面 [1,2] 都出来（底铜 1 块）、DRC 0 条；
+//     删掉这个孔重灌又回到只有 [1] ⇒ 因果确凿。
+// 所以：只要某个目标铜层上找不到任何 GND 连接点（焊盘/走线/过孔），就补一个 GND 缝合过孔
+// （通孔，同时把底层/内层接到顶层 GND）。位置按几何净空挑：到板边 ≥30mil、到所有焊盘/走线/
+// 过孔/槽的铜边净空最大且 ≥20mil；找不到合格点就不打，如实记进 pour.anchor 不硬来。
+const POUR_ANCHOR_LOG = [];   // 每次 pourOnce 调到锚点检查都留一行（跨轮次/档位/修复），便于事后判读
+const ensureGndAnchor = async () => {
+  const r = await _ensureGndAnchorOnce();
+  try {
+    POUR_ANCHOR_LOG.push({ i: POUR_ANCHOR_LOG.length + 1, needed: !!r.needed, placed: !!r.placed,
+      why: r.why || null, gndVia: r.gndVia, layersMissing: r.layersMissing || [],
+      spot: r.spot || null, clear: (r.clear === undefined ? null : r.clear),
+      bestClear: (r.bestClear === undefined ? null : r.bestClear),
+      viaId: r.viaId || null, obs: r.obs || null, scanned: r.scanned || null,
+      err: r.createErr || r.padErr || r.lineErr || r.viaErr || null });
+  } catch (e) {}
+  return r;
+};
+const _ensureGndAnchorOnce = async () => {
+  const rep = { needed: false, placed: false, layersMissing: [], gndVia: 0 };
+  if (!hasGnd) { rep.why = 'no-gnd-net'; return rep; }
+  const targetLayers = COPPER_LAYERS >= 4 ? [1, 2, 15] : [1, 2];
+  const has = {};
+  for (const ly of targetLayers) has[ly] = false;
+  try {
+    const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+    for (const p of pads) {
+      let net = null, ly = null;
+      try { net = p.getState_Net(); } catch (e) {}
+      try { ly = p.getState_Layer(); } catch (e) {}
+      if (String(net || '').toUpperCase() === 'GND' && has[ly] !== undefined) has[ly] = true;
+    }
+  } catch (e) { rep.padErr = errStr(e); }
+  try {
+    const ls = peelVal(await eda.pcb_PrimitiveLine.getAll()) || [];
+    for (const l of ls) {
+      let net = null, ly = null;
+      try { net = l.getState_Net(); } catch (e) {}
+      try { ly = l.getState_Layer(); } catch (e) {}
+      if (String(net || '').toUpperCase() === 'GND' && has[ly] !== undefined) has[ly] = true;
+    }
+  } catch (e) { rep.lineErr = errStr(e); }
+  try {
+    const vs = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    for (const v of vs) {
+      let net = null;
+      try { net = v.getState_Net(); } catch (e) {}
+      if (String(net || '').toUpperCase() === 'GND') {
+        rep.gndVia++;
+        // 流程里只有通孔（引擎孔/缝合孔）：一个 GND 通孔对所有目标铜层都算锚点
+        for (const ly of targetLayers) has[ly] = true;
+      }
+    }
+  } catch (e) { rep.viaErr = errStr(e); }
+  rep.layersMissing = targetLayers.filter(ly => !has[ly]);
+  if (!rep.layersMissing.length) { rep.why = 'all-layers-have-gnd'; return rep; }
+  rep.needed = true;
+  if (!rect) { rep.why = 'no-outline'; return rep; }
+
+  // ---- 几何净空找落点 ----
+  const VIA_D = ENGINE_RULES.via.d, VIA_H = ENGINE_RULES.via.h, VIA_R = VIA_D / 2;
+  const EDGE_MARGIN = 30, MIN_CLEAR = 20, STEP = 5;
+  const padBoxes = [], segs = [], vias = [];
+  let dropped = 0;
+  try {
+    const pads = peelVal(await eda.pcb_PrimitivePad.getAll()) || [];
+    for (const p of pads) {
+      const b = edgeBoxOf(p);
+      if (b && [b.x0, b.y0, b.x1, b.y1].every(Number.isFinite)) padBoxes.push(b);
+      else if (b) dropped++;
+    }
+  } catch (e) { rep.obsPadErr = errStr(e); }
+  try {
+    const ls = peelVal(await eda.pcb_PrimitiveLine.getAll()) || [];
+    for (const l of ls) {
+      try {
+        const s = { x1: Number(l.getState_StartX()), y1: Number(l.getState_StartY()),
+          x2: Number(l.getState_EndX()), y2: Number(l.getState_EndY()),
+          w: Number(l.getState_LineWidth()) || 0 };
+        if ([s.x1, s.y1, s.x2, s.y2, s.w].every(Number.isFinite)) segs.push(s);
+        else dropped++;
+      } catch (e) { dropped++; }
+    }
+  } catch (e) { rep.obsLineErr = errStr(e); }
+  try {
+    const vs = peelVal(await eda.pcb_PrimitiveVia.getAll()) || [];
+    for (const v0 of vs) {
+      try {
+        // 刚布完线时过孔对象可能是异步壳（clearCopper 里同样先 toAsync 再读），同步 getter 读回 undefined
+        const v = (typeof v0.toAsync === 'function') ? v0.toAsync() : v0;
+        const o = { x: Number(v.getState_X()), y: Number(v.getState_Y()),
+          d: Number(v.getState_Diameter()) || VIA_D };
+        if ([o.x, o.y, o.d].every(Number.isFinite)) vias.push(o);
+        else dropped++;
+      } catch (e) { dropped++; }
+    }
+  } catch (e) { rep.obsViaErr = errStr(e); }
+  // 槽孔（无网络 SLOT 焊盘 + 封装内 layerId=12 的机械孔）也不能压：
+  // 它们是通孔障碍，DRC 要求孔到槽 ≥11.8mil
+  const slotBoxes = [];
+  for (const hz of (slotHazards || [])) {
+    const w = Number(hz.size && hz.size[0]), h2 = Number(hz.size && hz.size[1]);
+    if (w > 0 && h2 > 0) slotBoxes.push([hz.x - w / 2, hz.y - h2 / 2, hz.x + w / 2, hz.y + h2 / 2]);
+  }
+  for (const s of ((slotGeom && slotGeom.slots) || [])) {
+    if (s && Array.isArray(s.box)) slotBoxes.push(s.box);
+  }
+  rep.obs = { pads: padBoxes.length, segs: segs.length, vias: vias.length,
+    slots: slotBoxes.length, dropped };
+
+  const pick = pickGndAnchorSpot(rect, { pads: padBoxes, slots: slotBoxes, segs, vias },
+    VIA_R, EDGE_MARGIN, MIN_CLEAR, STEP);
+  rep.scanned = pick.scanned;
+  rep.bestClear = pick.best ? pick.best.clear : null;
+  if (!pick.spot) { rep.why = 'no-room'; return rep; }
+  const best = pick.spot;
+  try {
+    const via = peelVal(await eda.pcb_PrimitiveVia.create('GND', best.x, best.y, VIA_H, VIA_D));
+    if (via) {
+      rep.placed = true;
+      rep.spot = { x: best.x, y: best.y };
+      rep.clear = best.clear;
+      try { rep.viaId = via.getState_PrimitiveId(); } catch (e) {}
+      await sleep(400);
+    } else { rep.why = 'create-returned-null'; }
+  } catch (e) { rep.why = 'create-failed'; rep.createErr = errStr(e); }
+  if (!rep.placed) { rep.why = rep.why || 'create-failed'; }
+  return rep;
+};
+
 const pourOnce = async () => {
   const pour = { regions: [], pouredCount: 0, pouredLayers: [], rolled_back: false };
   if (!(hasGnd && rect)) {
@@ -1851,6 +2027,9 @@ const pourOnce = async () => {
     return pour;
   }
   pour.stabilize = await stabilizeDoc();        // 先落盘重开，让灌片与 DRC 看到同一份几何
+  // 底铜/内层没有任何 GND 连接点 → 整片是孤岛被当死铜删掉（2026-12-18 v3/v7 缺面根因）；
+  // 在灌之前先补一个 GND 缝合过孔当锚点（已有 GND 过孔/底层 GND 焊盘走线的板什么都不做）
+  pour.anchor = await ensureGndAnchor();
   pour.netlessVias = await inspectNetlessVias(1, false);   // 只统计不删：那是连接器机械孔
   const [X0, Y0, X1, Y1] = rect;
   const polySrc = [X0, Y0, 'L', X1, Y0, X1, Y1, X0, Y1, X0, Y0];
@@ -3008,6 +3187,7 @@ out.widthVerify = chosen.r.widthVerify;
 // 这是"线宽分级到底有没有生效"的唯一硬证据——参数与 classes 都只是输入。
 out.widthGrid = chosen.r.widthGrid;
 out.pour = chosen.pour;
+out.pourAnchorLog = POUR_ANCHOR_LOG;   // 锚点检查流水：每轮/每档是否补了缝合孔、补在哪
 out.pourRepaired = !!chosen.pourRepaired;   // true = 覆铜靠"清无网络过孔 + 重灌"救回来的
 // 结构约束核对：需求里没写上限就是 null（不假装达标）
 out.sizeLimit = MAX_SIZE_MM ? {
