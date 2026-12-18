@@ -181,6 +181,67 @@ console.log('[7] 碎偏移不污染原点');
   }
 }
 
+// ---------------------------------------------------------------------------
+// 8) 多行时阅读顺序：第一组在最上方（y 更大的一侧），后续组向下排
+//    以前行从 y=150 往上叠，第一组落到图纸最下面，读图像"倒着看"。
+// ---------------------------------------------------------------------------
+console.log('[8] 行顺序：首组在上');
+{
+  const items = [
+    part('A1', 0, 300, 60), part('A2', 0, 300, 60),
+    part('B1', 1, 300, 60), part('B2', 1, 300, 60),
+    part('C1', 2, 300, 60), part('C2', 2, 300, 60),
+  ];
+  // 每组宽 300+150+300=750 装不下两组(750+190+750>1029) → 必然分 3 行
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const yOf = (ref) => lay.items.find((it) => it.ref === ref).box.y1;
+  check(yOf('A1') > yOf('B1'), `首组应在第二组上方：A1.y=${yOf('A1')} B1.y=${yOf('B1')}`);
+  check(yOf('B1') > yOf('C1'), `第二组应在第三组上方：B1.y=${yOf('B1')} C1.y=${yOf('C1')}`);
+  check(lay.warn.length === 0, '不应出图告警');
+  check(new Set(lay.items.map((it) => it.box.y1)).size === 3, '应正好 3 行');
+}
+
+// ---------------------------------------------------------------------------
+// 9) 逐行水平居中：短行在"最宽行"内居中，不再贴左
+// ---------------------------------------------------------------------------
+console.log('[9] 逐行水平居中');
+{
+  const items = [
+    part('A1', 0, 100, 40), part('A2', 0, 100, 40), part('A3', 0, 100, 40),
+    part('B1', 1, 100, 40), part('B2', 1, 100, 40),
+  ];
+  // 组 A 宽 100*3+150*2=600；组 B 宽 100*2+150=350；组间 190 放不下 → 2 行
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const rowOf = (r) => lay.items.find((it) => it.ref === r);
+  const a1 = rowOf('A1'), a3 = rowOf('A3'), b1 = rowOf('B1'), b2 = rowOf('B2');
+  const centerA = (a1.box.x1 + a3.box.x2) / 2;
+  const centerB = (b1.box.x1 + b2.box.x2) / 2;
+  check(Math.abs(centerA - centerB) <= GRID, `短行未居中：A 中心 ${centerA} vs B 中心 ${centerB}`);
+}
+
+// ---------------------------------------------------------------------------
+// 10) 避让区（左下角设计说明）：内容落进矩形时整体上移，不允许压住说明
+// ---------------------------------------------------------------------------
+console.log('[10] 避让区');
+{
+  const R = { x1: 40, y1: 40, x2: 420, y2: 255 };
+  const mk = () => Array.from({ length: 6 }, (_, i) => part('U' + i, 1, 200, 200));
+  const plain = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID });
+  const hitPlain = plain.items.some((it) =>
+    it.box.x1 < R.x2 && it.box.x2 > R.x1 && it.box.y1 < R.y2 && it.box.y2 > R.y1);
+  check(hitPlain, '夹具本身应落进避让区（否则测试无意义）');
+  const laid = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID, reserve: [R] });
+  const hitLay = laid.items.some((it) =>
+    it.box.x1 < R.x2 && it.box.x2 > R.x1 && it.box.y1 < R.y2 && it.box.y2 > R.y1);
+  check(!hitLay, '启用避让区后不应有元件压住说明区');
+  check(laid.reserveShift > 0, '应发生避让上移');
+  check(laid.warn.length === 0, '不应有告警');
+  for (const it of laid.items) {
+    check(onGrid(it.y), `${it.ref} 避让后原点不在网格上 ${it.y}`);
+    check(it.box.y2 <= PAGE.h - 20, `${it.ref} 避让后顶出上边界`);
+  }
+}
+
 if (failures) {
   console.error(`\n${failures} 项失败`);
   process.exit(1);

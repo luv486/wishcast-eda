@@ -99,6 +99,21 @@ def judge(report: dict[str, Any] | None,
             unverified.append({"kind": "backend_unavailable",
                                "text": f"后端没有产出任何工程：{backend_note}"})
 
+    # ---- 3b. 引脚复核：规则内引脚没有全部对上网络就是缺陷，不许 READY ----
+    # 2026-12-18 实测：buck 自愈后 VIN 3 个脚仍为空（pin_check 23/26），
+    # 交付结论却因为这里没看 pin_check 而印出"引脚无已知缺陷 / READY"。
+    pc = _dict((art or {}).get("pin_check"))
+    pc_total = int(pc.get("total") or 0)
+    pc_matched = int(pc.get("matched") or 0)
+    if pc_total and pc_matched < pc_total:
+        mm = pc.get("mismatched") or []
+        blocking.append({
+            "kind": "pin_check_mismatch",
+            "text": f"引脚复核 {pc_matched}/{pc_total} 一致，"
+                    f"{pc_total - pc_matched} 个脚网络不对"
+                    + (f"（{'；'.join(str(x) for x in mm[:4])}）" if mm else ""),
+        })
+
     # ---- 4. 规则外空脚：名单判成缺陷 / 注入失败 ----
     if cls:
         inject_missed = cls.get("injectMissed") or []

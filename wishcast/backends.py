@@ -682,7 +682,10 @@ try {
   const lay = WISHCAST_LAYOUT.pack(
     pending.map((it) => ({ ref: it.d.ref, grp: grpOf(it.d), w: it.w, h: it.h,
                            minX: it.minX, minY: it.minY })),
-    PG, { grid: snapG });
+    PG, { grid: snapG,
+          // 左下角设计说明区（x≈70..400, y≈82..245）不能被元件压住：
+          // 给 pack 一个避让矩形，整块内容必要时上移，观感上说明文字始终独立可读
+          reserve: CFG.sheet ? [{ x1: 40, y1: 40, x2: 420, y2: 255 }] : [] });
   for (let li = 0; li < pending.length; li++) {
     pending[li].x = lay.items[li].x;
     pending[li].y = lay.items[li].y;
@@ -1015,6 +1018,9 @@ try {
             components: geoComps, nets: netsIn,
             grid: CFG.grid || 5, stub: CFG.stub || 20,
             page: CFG.page || { w: 1169, h: 826 },
+            // 多脚网络真实连线（T 形干线树，2026-12-18 真机探针验证）：
+            // 仅显式打开才启用；关掉时与原逻辑逐字节等价（旧单测/CH340 fixture 不受影响）
+            busWiring: CFG.busWiring === true,
           });
           plan0 = plan;
           out.routePlan = {
@@ -1023,6 +1029,8 @@ try {
             blockedSegs: plan.stats.blockedSegs,
             flagNets: plan.stats.flagNets, flags: plan.stats.flags,
             directWired: plan.stats.directWired || 0,
+            busNets: plan.stats.busNets || 0,
+            busSegs: plan.stats.busSegs || 0,
             flagWarns: plan.stats.flagWarns,
             skipped: plan.skipped.slice(0, 24),
           };
@@ -1043,10 +1051,12 @@ try {
             try {
               let wid = null;
               let segs = 0;
-              for (let si = 0; si + 1 < rt.points.length; si++) {
-                const seg = [rt.points[si][0], rt.points[si][1],
-                             rt.points[si + 1][0], rt.points[si + 1][1]];
-                if (seg[0] === seg[2] && seg[1] === seg[3]) continue; // 零长段跳过
+              // 一段一段落：老路径的点链（points 相邻点）与多脚 T 形干线树（segments
+              // 扁平 [x1,y1,x2,y2] 列表）共用同一套 create(seg,'') 合并语义——
+              // 端点相接的多段空名导线会被 EDA 并进同一个 WIRE 组，网络名交给 1 个标签/符号。
+              const putSeg = async (a, b) => {
+                const seg = [a[0], a[1], b[0], b[1]];
+                if (seg[0] === seg[2] && seg[1] === seg[3]) return true; // 零长段跳过
                 // 导线**一律**用空名创建，命名全部交给网络符号 / 网络标签：
                 //   ① 直接给导线写网络名，实测会把相邻引脚的网络改掉
                 //      （VOUT 吞掉整条 SW，26 个引脚错 6 个）；空名 + 同名标签 26/26 全对。
@@ -1055,14 +1065,25 @@ try {
                 //      且不产生多余标签）。
                 const w = await eda.sch_PrimitiveWire.create(seg, '');
                 const id = w && typeof w.getState_PrimitiveId === 'function' ? w.getState_PrimitiveId() : null;
-                if (!id) { addErr.push(rt.net + '：第 ' + (si + 1) + ' 段 create 返回空'); break; }
+                if (!id) { addErr.push(rt.net + '：第 ' + (segs + 1) + ' 段 create 返回空'); return false; }
                 wid = wid || id;
                 segs++;
+                return true;
+              };
+              if (rt.bus && Array.isArray(rt.segments) && rt.segments.length) {
+                for (const sg of rt.segments) {
+                  if (!(await putSeg([sg[0], sg[1]], [sg[2], sg[3]]))) break;
+                }
+              } else {
+                for (let si = 0; si + 1 < rt.points.length; si++) {
+                  if (!(await putSeg(rt.points[si], rt.points[si + 1]))) break;
+                }
               }
               if (wid) {
                 added.push({ net: rt.net, primitiveId: wid, segments: segs,
-                             points: rt.points.length, pins: rt.pinCount,
-                             label: rt.label || null, pts: rt.points });
+                             points: (rt.points || []).length, pins: rt.pinCount,
+                             bus: rt.bus === true,
+                             label: rt.label || null, pts: rt.points || [] });
               } else if (!segs) {
                 addErr.push(rt.net + '：没有可落线的段');
               }
@@ -1075,6 +1096,14 @@ try {
           out.routeLabelOnly = labelOnly.length;
           out.routeAdded = added;
           out.routeAddErr = addErr.slice(0, 10);
+
+          // 多段总线树（尤其 3 段以上干线）刚 create 完还没进文档 AST 时就放网络符号，
+          // 实测偶发锚点挂不上导线：VIN 三个脚全读成空 → 触发自愈，而自愈删不干净
+          // 无名干线段又 create failed!。先把导线保存刷新落定，再放符号。
+          if (added.length) {
+            await refreshDocs();
+            await sleep(500);
+          }
 
           // ---- 网络符号（net flag）----
           // 电源/地网络不再拉长线串全部引脚，而是每个引脚收一个同名符号。
@@ -1334,6 +1363,83 @@ try {
     out.steps.push('schDrc');
   } catch (e) { out.drcErr = String((e && e.message) || e).slice(0, 220); }
 
+  // ---- 图纸信息：标题 / 板名 / 标题栏字段 / 左下角设计说明 ----
+  // 2026-12-18 探针确认：modifySchematicName(uuid,name) / modifySchematicPageName(pageUuid,name)
+  // 返回 true；板名要用 modifyBoardName(原板名, 新板名) 两个名称字符串（传 uuid 返回 false）；
+  // 标题栏字段只改 value、保留各自原有 showTitle/showValue —— 把 Drawed/Reviewed/Part Number
+  // 的 showTitle 强开 true 会被 EDA 额外画到图框外（探针图 title_probe.png）；
+  // 设计说明文本放左下角 x=70,y=238 起，不压图框、不引 DRC（探针已验）。
+  if (CFG.sheet) {
+    out.stage = 'sheetInfo';
+    const SH = CFG.sheet;
+    const sh = { title: SH.title || null, schematic: SH.schematic || null,
+                 board: SH.board || null, page: SH.page || null,
+                 renamed: {}, titleBlock: false, fields: [], notes: 0, errors: [] };
+    const shErr = (tag, e) => sh.errors.push(tag + '：' + String((e && e.message) || e).slice(0, 120));
+    try {
+      try {
+        sh.renamed.schematic = await eda.dmt_Schematic.modifySchematicName(out.schematicUuid, SH.schematic);
+        if (sh.renamed.schematic) out.schematicName = SH.schematic;
+      } catch (e) { shErr('原理图改名', e); }
+      try {
+        sh.renamed.page = await eda.dmt_Schematic.modifySchematicPageName(out.pageUuid, SH.page);
+        if (sh.renamed.page) out.pageName = SH.page;
+      } catch (e) { shErr('图页改名', e); }
+      try {
+        const bs = peelVal(await eda.dmt_Board.getAllBoardsInfo()) || [];
+        if (bs.length && eda.dmt_Board.modifyBoardName) {
+          sh.renamed.board = await eda.dmt_Board.modifyBoardName(bs[0].name, SH.board);
+          if (sh.renamed.board) sh.boardFrom = bs[0].name;
+        }
+      } catch (e) { shErr('板名', e); }
+
+      // 标题栏：showTitle 与 showValue 都必须传 false。
+      // 2026-12-18 真机对比 + 探针修正：默认模板 showValue:true，值为空时没事，
+      // 一旦填值 EDA 会在栏格外**再画一份浮动文本**（绘制/审阅叠在版本行上、
+      // 图号飘到图框外）；传 showValue:false 后栏格内仍正常显示值、浮动副本消失
+      // （探针图 tmp/sch_title_probe2/tb2_left.png）。Part Number 无独立栏格，不进标题栏，
+      // 图号与版本写进左下角设计说明区（_sheet_meta 已生成"图号：… · 版本 V1.0"）。
+      const tbSet = {};
+      const tbWant = [['Drawed', SH.drawed], ['Reviewed', SH.reviewed],
+                      ['Version', SH.version]];
+      for (const [k, v] of tbWant) {
+        if (v === undefined || v === null || v === '') continue;
+        tbSet[k] = { showTitle: false, showValue: false, value: String(v) };
+      }
+      if (Object.keys(tbSet).length) {
+        try {
+          const tbOk = await eda.dmt_Schematic.modifySchematicPageTitleBlock(true, tbSet);
+          sh.titleBlock = tbOk === true || !!tbOk;
+          sh.fields = Object.keys(tbSet);
+        } catch (e) { shErr('标题栏', e); }
+      }
+
+      // 左下角设计说明：逐行 create，首行 14 号加粗（行距 20），正文 11 号（行距 17）。
+      // 实测首调偶发返回空（重试一次即成功），每次失败重试 2 次，仍失败如实记错。
+      const nx = Number(SH.notesLeft || 70);
+      let ny = Number(SH.notesTop || 238);
+      for (const ln of (SH.notes || [])) {
+        const sz = Number(ln.size || 11);
+        let tobj = null;
+        for (let attempt = 0; attempt < 3 && !tobj; attempt++) {
+          try {
+            tobj = await eda.sch_PrimitiveText.create(nx, ny, String(ln.text || ''),
+              0, null, null, sz, !!ln.bold, false, false, 1);
+          } catch (e) { shErr('设计说明', e); }
+          if (!tobj) await sleep(150);
+        }
+        if (tobj) sh.notes++;
+        else shErr('设计说明', 'create 返回空：' + String(ln.text || '').slice(0, 30));
+        ny -= (sz >= 14 ? 20 : 17);
+      }
+      try { await eda.sch_Document.save(); } catch (e) {}
+      try { await eda.sch_Document.waitForAllDocsConsistent(); } catch (e) {}
+      await sleep(400);
+    } catch (e) { shErr('sheet', e); }
+    out.sheet = sh;
+    if (sh.titleBlock || sh.notes || sh.renamed.schematic) out.steps.push('sheetInfo');
+  }
+
   out.stage = 'persist';
   // 源数据层写入是异步落盘的：不等它，关闭会话后导线/标签会丢（实测重开工程只剩符号锚点线）。
   // 两条链路要分开等：waitForPersistReady = 磁盘文件最新，waitForAllDocsConsistent = 画布重建完成。
@@ -1481,7 +1587,7 @@ class LcedaBackend:
 
     # ---- 生成 ------------------------------------------------------------
     @staticmethod
-    def _dev_group(item: dict[str, Any]) -> int:
+    def _dev_group(item: dict[str, Any], bom: list[dict[str, Any]] | None = None) -> int:
         """原理图功能分组序号（只影响摆位观感，不参与电气）。
 
         0=输入接口组（Type-C 等供电/信号入口 + CC 下拉）
@@ -1489,10 +1595,30 @@ class LcedaBackend:
         2=去耦稳压组（reason 带「去耦/稳压」的电容）
         3=输出组（排针、电池座等对外连接器）
         同组内保持 BOM 声明顺序（本身就是信号流向）。
+
+        纯电源小板（BOM 只有单颗电源芯片 + 周边，不含 MCU/接口/传感器）改用
+        **信号流分组**（2026-12-18 原理图优化）：
+          1 输入电容 C_IN + 主功率级（U1/L1/D1/C_BST）→
+          2 补偿网络（R_COMP/C_COMP）→ 3 反馈与输出（R_FB1/R_FB2/C_OUT）
+          C_IN 单独成 0 组时与主功率级之间要留 GROUP_GAP(190)，一行差几单位装不下
+          就被挤到另一行（buck 实测 C_IN 独自占顶行、VIN 总线得绕整张图去连它）；
+          与主功率级同组后同一行按信号流 C_IN→U1→L1→D1→C_BST 排开。
         """
         ref = str(item.get("ref") or "").upper()
         kind = str(item.get("kind") or "")
         reason = str(item.get("reason") or "") + str(item.get("purpose") or "")
+        if bom is not None:
+            refs = {str(b.get("ref") or "").upper() for b in bom}
+            power_only = refs <= {"U1", "L1", "D1", "R_FB1", "R_FB2", "C_IN", "C_OUT",
+                                  "C_BST", "R_COMP", "C_COMP"}
+            parts = " ".join(str(b.get("part") or "") for b in bom).upper()
+            if power_only and any(t in parts for t in ("MT3608", "MP1584", "AMS1117")):
+                if ref in {"C_IN", "U1", "L1", "D1", "C_BST"}:
+                    return 1
+                if ref in {"R_COMP", "C_COMP"}:
+                    return 2
+                if ref in {"R_FB1", "R_FB2", "C_OUT"}:
+                    return 3
         if kind == "connector":
             return 0 if ref == "J1" else 3
         if ref.startswith("R_CC"):
@@ -1500,6 +1626,174 @@ class LcedaBackend:
         if kind == "capacitor" and ("去耦" in reason or "稳压" in reason):
             return 2
         return 1
+
+    @classmethod
+    def _layout_plan(cls, bom: list[dict[str, Any]]) -> tuple[dict[str, int], list[str]]:
+        """摆位用分组 + 顺序：按 (功能组, BOM 原序) 稳定排序。
+
+        分组只影响摆位观感、不参与电气（网表注入仍按位号找器件）。返回
+        ({ref: grp}, 顺序 ref 列表)；plan_preview 等离线工具必须复用同一份规则，
+        否则"看图优化"和真机摆的不是同一张图。
+        """
+        groups: dict[str, int] = {}
+        for b in bom:
+            groups[str(b.get("ref") or "")] = cls._dev_group(b, bom)
+        refs_u = [str(b.get("ref") or "").upper() for b in bom]
+        parts = " ".join(str(b.get("part") or "") for b in bom).upper()
+        power_order = ["C_IN", "U1", "L1", "D1", "C_BST",
+                       "R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"]
+        power_only = (set(refs_u) <= set(power_order) and
+                      any(t in parts for t in ("MT3608", "MP1584", "AMS1117")))
+        if power_only:
+            # 同组内按信号流顺序（BOM 原序常把 C_IN 排在 L1/D1 之后）
+            rank = {r: i for i, r in enumerate(power_order)}
+            order = sorted(range(len(bom)),
+                           key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1),
+                                          rank.get(refs_u[i], 99), i))
+        else:
+            order = sorted(range(len(bom)),
+                           key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1), i))
+        return groups, [str(bom[i].get("ref") or "") for i in order]
+
+    # ---------------- 图纸信息（标题/设计说明） ----------------
+    @staticmethod
+    def _disp_w(s: str) -> int:
+        """按显示宽度计数：中文/全角 2、其它 1。"""
+        return sum(2 if ord(ch) > 0x2E80 else 1 for ch in str(s or ""))
+
+    @classmethod
+    def _wrap_disp(cls, text: str, width: int = 56, cont: str = "") -> list[str]:
+        """按显示宽度折行（给左下角设计说明用，避免长需求压到标题栏）。
+
+        英文/数字记号（R_FB2、MP1584EN、10uF、100k 这类）按整词不拆开，
+        否则会折出 "R_F" / "B2" 这种读不懂的断词；中文逐字可断。
+        """
+        text = str(text or "").replace("\u00a0", "\x01")
+        toks = re.findall(r"[A-Za-z0-9_./+\-µ%Ω\x01]+|\s+|.", text)
+        out: list[str] = []
+        cur = ""
+        cur_w = 0
+        cont_w = cls._disp_w(cont)
+
+        def push_line(s: str) -> None:
+            out.append(s.rstrip().replace("\x01", " "))
+
+        for tk in toks:
+            if not tk:
+                continue
+            if tk.isspace():
+                if cur and not cur.endswith(" ") and cur_w + 1 <= width:
+                    cur += " "
+                    cur_w += 1
+                continue
+            tw = cls._disp_w(tk)
+            if cur and cur_w + tw > width:
+                push_line(cur)
+                cur = cont + tk
+                cur_w = cont_w + tw
+                continue
+            if not cur and cur_w + tw > width:
+                # 单个超长词：按字符硬切
+                for ch in tk:
+                    cw = cls._disp_w(ch)
+                    if cur and cur_w + cw > width:
+                        push_line(cur)
+                        cur = cont + ch
+                        cur_w = cont_w + cw
+                    else:
+                        cur += ch
+                        cur_w += cw
+                continue
+            cur += tk
+            cur_w += tw
+        if cur.strip():
+            push_line(cur)
+        return out
+
+    @classmethod
+    def _sheet_meta(cls, spec: Any, bom: list[dict[str, Any]], doc_no: str) -> dict[str, Any]:
+        """图纸信息：标题（原理图/板子/图页名）+ 标题栏字段 + 左下角设计说明。
+
+        标题栏默认全是 EDA 的 Schematic1 / Board1 / P1 与空白绘制/审阅，看起来像
+        没画完的草稿。这里填成真实信息（2026-12-18 探针确认接口与字段可见性：
+        Drawed/Reviewed/Part Number 保持 showTitle=false、showValue=true 只改值，
+        额外打开 showTitle 会被 EDA 画到图框外）。
+        """
+        btype = str(getattr(spec, "board_type", "") or "generic")
+        p = getattr(spec, "power", None)
+        vin = getattr(p, "input_voltage_v", None) if p else None
+        vout = getattr(p, "output_voltage_v", None) if p else None
+        iout = getattr(p, "output_current_a", None) if p else None
+        period_ms = getattr(spec, "period_ms", None)
+        raw_title = str(getattr(spec, "title", "") or "").strip()
+
+        kind_cn = {"boost": "升压电源", "buck": "降压电源", "timer_led": "定时闪烁板",
+                   "usb_uart": "USB转串口板", "sensor_node": "传感采集板"}
+        if btype in ("boost", "buck") and vin and vout:
+            core = f"{vin:g}V转{vout:g}V"
+            if iout:
+                core += f" {iout:g}A"
+            title = f"{core} {kind_cn[btype]}"
+        elif btype == "timer_led":
+            title = "555 呼吸灯板"
+        elif btype == "usb_uart":
+            title = "USB转串口板"
+        elif raw_title:
+            title = cls._wrap_disp(raw_title.replace("，", " ").replace(",", " "), 24)[0]
+        else:
+            title = "wishcast 电路"
+        title = title.strip() or "wishcast 电路"
+
+        # ---- 设计说明（左下角，按显示宽度 ≤56 折行；行数 ≤9） ----
+        lines: list[dict[str, Any]] = [
+            {"text": "设计说明 · wishcast 自动生成", "size": 14, "bold": True}]
+        # 默认标题栏模板没有"图号"独立行（Part Number 字段往图框外画），图号/版本放进说明区
+        lines.append({"text": f"图号：{doc_no} · 版本 V1.0", "size": 11, "bold": False})
+        for ln in cls._wrap_disp("需求：" + (raw_title or title), 56, "　　　"):
+            lines.append({"text": ln, "size": 11, "bold": False})
+
+        params: list[str] = []
+        topo_cn = {"boost": "升压", "buck": "降压", "timer_led": "定时（555）",
+                   "usb_uart": "USB转串口", "sensor_node": "传感采集"}.get(btype, "通用")
+        params.append(f"拓扑 {topo_cn}")
+        if vin:
+            params.append(f"输入 {vin:g}V")
+        if vout:
+            params.append(f"输出 {vout:g}V")
+        if iout:
+            params.append(f"输出电流 {iout:g}A")
+        if period_ms:
+            params.append(f"周期 {period_ms / 1000.0:g}s")
+        for ln in cls._wrap_disp("参数：" + " · ".join(params), 56, "　　　"):
+            lines.append({"text": ln, "size": 11, "bold": False})
+
+        # 器件清单：位号 + 值/短型号（U1 MT3608、R_FB1 100k…）
+        bits = []
+        for b in bom:
+            ref = str(b.get("ref") or "")
+            val = str(b.get("value") or "").strip()
+            if not val:
+                val = str(b.get("part") or "").split()[0] if str(b.get("part") or "").split() else ""
+            # 位号与值用不折行空格绑定（R_FB2 5.1k 不被折成两行），显示时还原成普通空格
+            bits.append(f"{ref}\u00a0{val}" if val else ref)
+        for ln in cls._wrap_disp("器件：" + " · ".join(bits), 56, "　　　"):
+            lines.append({"text": ln, "size": 11, "bold": False})
+        lines = lines[:9]
+
+        return {
+            "title": title,
+            "schematic": title,
+            "board": title,
+            "page": "主图",
+            # 绘制/审阅栏格窄（约 5 个汉字宽）：长串会折行溢出单元格；图号/版本写进说明区
+            "drawed": "wishcast",
+            "reviewed": "待人工复核",
+            "partNumber": doc_no,
+            "version": "V1.0",
+            "notes": lines,
+            "notesLeft": 70,
+            "notesTop": 238,
+        }
 
     @staticmethod
     def _search_key(item: dict[str, Any]) -> str:
@@ -2026,8 +2320,14 @@ class LcedaBackend:
         # （STM32F103C8T6 符号 170×250、OLED 模块更宽，270×160 的格子装不下，
         #   放上去直接触发 OBJECTOUTSIDESHEET）。改由 EDA 侧先取 lib_Symbol.getGeometry
         # 的 fullBBox 真实占位，再按行装箱，见模板的「阶段 2：按真实尺寸装箱」。
-        devices = [
-            {
+        grp_map, order_refs = self._layout_plan(bom)
+        by_ref = {str(b.get("ref") or ""): b for b in bom}
+        devices = []
+        for ref in order_refs:
+            b = by_ref.get(ref)
+            if b is None:
+                continue
+            devices.append({
                 "ref": b["ref"],
                 "key": self._search_key(b),
                 # 封装必须一起传：只按名字搜会把电位器当电阻、把直插灯珠当 0805
@@ -2041,16 +2341,16 @@ class LcedaBackend:
                 # 后端会跳过封装过滤并拿搜索结果第一条（实测把 OLED 抓成 SIP-2P 的 LED）。
                 "noFuzzy": bool(b.get("no_fuzzy")),
                 # 原理图功能分组（摆位观感）：0 输入接口 / 1 主芯片周边 / 2 去耦 / 3 输出
-                "grp": self._dev_group(b),
+                # （纯电源小板改为 信号流分组，见 _dev_group）
+                "grp": grp_map.get(str(b.get("ref") or ""), 1),
                 # 输入接口旋转 180°：这类符号（Type-C 等）引脚全部朝左，而电路在右侧，
                 # 不转的话每根线都要绕过本体半圈（实测 CC1 直连失败回退成"孤线+标签"，
                 # 观感像没接）。旋转后引脚朝右直对后级，连线短而顺——人画图就是这么放的。
                 "rot": 180 if (str(b.get("kind") or "") == "connector"
-                               and self._dev_group(b) == 0) else 0,
-            }
-            for b in bom
-        ]
+                               and grp_map.get(str(b.get("ref") or ""), 1) == 0) else 0,
+            })
 
+        sheet = self._sheet_meta(spec, bom, doc_no=f"wishcast-{proj_name[len('wishcast-'):]}")
         cfg = {
             "name": friendly,
             "desc": f"{spec.title}（wishcast 自动生成）",
@@ -2065,6 +2365,10 @@ class LcedaBackend:
             "infer": {"enabled": bool(infer), "topology": topology or None,
                       "templateRules": len(net_rules)},
             "routeMode": route_mode,
+            # 多脚网络真实连线（T 形干线树）：信号/电源 ≥3 脚同网优先整棵树 + 1 个标签/符号
+            "busWiring": True,
+            # 图纸信息：原理图/板/图页改名 + 标题栏 + 左下角设计说明（不参与电气）
+            "sheet": sheet,
             # 自愈开关：引脚复核发现错接后，删掉污染源并重画（--no-repair 可关）
             "repair": bool(repair),
             # 故障注入（自测用）：{"ref":"U1","pinNumber":"1","net":"VOUT"}
@@ -2083,6 +2387,10 @@ class LcedaBackend:
                     "board_type": spec.board_type,
                     "bom_items": len(bom),
                     "devices_to_place": len(devices),
+                    "design_order": [d["ref"] for d in devices],
+                    "sheet": {k: sheet.get(k) for k in
+                              ("title", "schematic", "board", "page",
+                               "partNumber", "version")},
                 }, ensure_ascii=False, indent=2)},
             ],
         }
@@ -2193,6 +2501,8 @@ class LcedaBackend:
             "multi_pin_rules": result.get("multiPinRules") or [],
             "route_mode": result.get("routeMode") or route_mode,
             "route_plan": result.get("routePlan"),
+            # 图纸信息落盘：改名/标题栏/设计说明逐项结果（失败不阻断交付，如实留痕）
+            "sheet": result.get("sheet"),
             "routes_added": result.get("routesAdded"),
             "routes_planned": result.get("routesPlanned"),
             "route_label_only": result.get("routeLabelOnly"),

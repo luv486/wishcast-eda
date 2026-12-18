@@ -696,7 +696,8 @@ def main(argv: list[str] | None = None) -> int:
         for key in ("pin_check", "drc", "route_plan", "placed_count",
                     "planned_count", "routes_added", "flags_added",
                     "labels_added", "net_rules_applied", "net_rules_missed",
-                    "net_rules_retry", "designator_map", "multi_pin_rules", "wire_ids"):
+                    "net_rules_retry", "designator_map", "multi_pin_rules", "wire_ids",
+                    "sheet"):
             if key in artifacts:
                 rec[key] = artifacts[key]
         proj_json.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -810,6 +811,16 @@ def main(argv: list[str] | None = None) -> int:
                           f"用至 y={lay.get('rowsBottom')}（图纸高 {(lay.get('page') or {}).get('h')}）")
                     for w in (artifacts.get("layout_warn") or [])[:4]:
                         print(f"  ! 布局越界：{w}")
+                sh = artifacts.get("sheet")
+                if isinstance(sh, dict) and sh:
+                    rn = sh.get("renamed") or {}
+                    mk = lambda ok: "✓" if ok else "×"
+                    print(f"图纸信息：{sh.get('title') or '—'}（改名 原理图{mk(rn.get('schematic'))}/"
+                          f"图页{mk(rn.get('page'))}/板{mk(rn.get('board'))}，"
+                          f"标题栏{mk(sh.get('titleBlock'))}，"
+                          f"设计说明 {sh.get('notes') or 0} 行）")
+                    for se in (sh.get("errors") or [])[:4]:
+                        print(f"  ! 图纸信息：{se}")
                     if artifacts.get("symbol_geo_error"):
                         print(f"  - 符号几何缺失：{artifacts['symbol_geo_error'][:160]}")
                 for f in (artifacts.get("placed_failed") or [])[:8]:

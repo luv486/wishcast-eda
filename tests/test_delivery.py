@@ -272,5 +272,34 @@ class TestLiveReplay(unittest.TestCase):
             self.assertIn("pcb_degraded", [p["kind"] for p in dv["pending"]])
 
 
+class PinCheckGateTest(unittest.TestCase):
+    """引脚复核没全对时不许 READY（2026-12-18 buck 实测 23/26 仍印"无已知缺陷"）。"""
+
+    def test_pin_mismatch_blocks_ready(self):
+        dv = judge(_report(), {
+            "pcb": {"verdict": "SIMULATED"},
+            "pin_check": {"total": 26, "matched": 23,
+                          "mismatched": ["U1.7 期望 VIN，实得 空"]},
+        })
+        self.assertEqual(dv["state"], "DEFECT")
+        self.assertEqual(dv["exit"], 1)
+        self.assertIn("pin_check_mismatch", [b["kind"] for b in dv["blocking"]])
+
+    def test_pin_all_matched_stays_ready(self):
+        dv = judge(_report(), {
+            "pcb": {"verdict": "SIMULATED"},
+            "pin_check": {"total": 26, "matched": 26, "mismatched": []},
+        })
+        self.assertEqual(dv["state"], "READY")
+
+    def test_pin_dict_without_counts_unchanged(self):
+        """老产物/夹具 pin_check 只有 unruled 没有 total 时不得误判。"""
+        dv = judge(_report(), {
+            "pcb": {"verdict": "SIMULATED"},
+            "pin_check": _pincls(allow=1),
+        })
+        self.assertEqual(dv["state"], "READY")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

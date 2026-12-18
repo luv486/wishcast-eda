@@ -7,6 +7,8 @@
  * 规则：
  *   - 元件按功能组聚拢（grp 相邻同号归并成一组），组内紧凑、组间留白
  *   - 一行装不下整组就整组换行，不拆散（超大组才退回逐元件装箱）
+ *   - 超大组逐元件装箱时按行宽均衡切行（5+2 改成 4+3，不再出现瘦长尾行）
+ *   - 每行在"最宽行"内水平居中（短行不再贴着左边）
  *   - 全部内容在图纸可用区内居中
  *   - 所有落点吸附到网格（默认 5 单位），否则布线器端点会落在网格外
  *
@@ -18,6 +20,59 @@ var WISHCAST_LAYOUT = (function () {
   'use strict';
 
   function snapTo(v, g) { return Math.round(v / g) * g; }
+
+  // 超大组逐元件装箱：先按顺序贪心得到行数 k，再二分出"能装进 k 行的最小行宽"，
+  // 让各行宽度尽量接近。例：7 个同宽元件原来 5+2，现在 4+3。
+  function balancedBreaks(list, availW, gap) {
+    if (!list.length) return [];
+    var maxItem = 0, n = list.length;
+    for (var i = 0; i < n; i++) maxItem = Math.max(maxItem, list[i].w);
+    // 贪心行数
+    var k = 1, cw = 0;
+    for (var j = 0; j < n; j++) {
+      var w = list[j].w;
+      if (cw === 0) cw = w;
+      else if (cw + gap + w <= availW + 1e-9) cw += gap + w;
+      else { k++; cw = w; }
+    }
+    if (k <= 1) return [list];
+    var fits = function (T) {
+      var rows = 1, c = 0;
+      for (var q = 0; q < n; q++) {
+        var ww = list[q].w;
+        if (c === 0) c = ww;
+        else if (c + gap + ww <= T + 1e-9) c += gap + ww;
+        else { rows++; c = ww; }
+      }
+      return rows <= k;
+    };
+    var lo = maxItem, hi = availW;
+    for (var it = 0; it < 40; it++) {
+      var mid = (lo + hi) / 2;
+      if (fits(mid)) hi = mid; else lo = mid;
+    }
+    var T = hi + 1e-6;
+    var out = [], row = [], rc = 0;
+    for (var p = 0; p < n; p++) {
+      var wp = list[p].w;
+      if (!row.length) { row = [list[p]]; rc = wp; }
+      else if (rc + gap + wp <= T) { row.push(list[p]); rc += gap + wp; }
+      else { out.push(row); row = [list[p]]; rc = wp; }
+    }
+    if (row.length) out.push(row);
+    if (out.length > k) {
+      // 浮点边界兜底：退回贪心切行，保证不超宽
+      out = []; row = []; rc = 0;
+      for (var z = 0; z < n; z++) {
+        var wz = list[z].w;
+        if (!row.length) { row = [list[z]]; rc = wz; }
+        else if (rc + gap + wz <= availW + 1e-9) { row.push(list[z]); rc += gap + wz; }
+        else { out.push(row); row = [list[z]]; rc = wz; }
+      }
+      if (row.length) out.push(row);
+    }
+    return out;
+  }
 
   function pack(items, page, opts) {
     opts = opts || {};
@@ -51,7 +106,24 @@ var WISHCAST_LAYOUT = (function () {
       return s + GAP_X * Math.max(0, garr.items.length - 1);
     };
 
+    var rows = [];
+    var curRow = null;
     var curX = MARGIN_X, rowTop = MARGIN_TOP, rowH = 0, maxRight = MARGIN_X;
+
+    var startRow = function () {
+      curRow = { top: rowTop, h: 0, items: [] };
+      rows.push(curRow);
+      return curRow;
+    };
+    startRow();
+
+    var wrapRow = function () {
+      curX = MARGIN_X;
+      rowTop += rowH + GAP_Y;
+      rowH = 0;
+      startRow();
+    };
+
     var place = function (it) {
       // 外框垂直居中于行，元件原点 = 外框左边界 - minX
       var boxCy = rowTop + Math.max(rowH, it.h) / 2;
@@ -62,6 +134,10 @@ var WISHCAST_LAYOUT = (function () {
       it.box = { x1: ox + it.minX, y1: oy + it.minY, x2: ox + it.minX + it.w, y2: oy + it.minY + it.h };
       curX += it.w + GAP_X;
       if (it.h > rowH) rowH = it.h;
+      if (curRow) {
+        curRow.items.push(it);
+        if (it.h > curRow.h) curRow.h = it.h;
+      }
       if (it.box.x2 > maxRight) maxRight = it.box.x2;
       if (it.box.x1 < 0 || it.box.x2 > PG.w) warn.push(it.ref + ' 横向超出图纸');
       if (it.box.y1 < 0 || it.box.y2 > PG.h) warn.push(it.ref + ' 纵向超出图纸');
@@ -72,15 +148,13 @@ var WISHCAST_LAYOUT = (function () {
       var gw = groupW(garr);
       var availW = PG.w - 2 * MARGIN_X;
       if (gw > availW) {
-        // 整组装不下一行（超大组，如 STM32+OLED）：组内退回逐元件装箱
-        for (var k2 = 0; k2 < garr.items.length; k2++) {
-          var it2 = garr.items[k2];
-          if (curX + it2.w > PG.w - MARGIN_X && curX > MARGIN_X) {
-            curX = MARGIN_X;
-            rowTop += rowH + GAP_Y;
-            rowH = 0;
-          }
-          place(it2);
+        // 整组装不下一行（超大组，如 STM32+OLED / 单组功率链）：组内退回逐元件装箱。
+        // 先换到干净的新行，再按行宽均衡切行（避免 5+2 这种瘦尾行）。
+        if (curX > MARGIN_X) wrapRow();
+        var sub = balancedBreaks(garr.items, availW, GAP_X);
+        for (var sb = 0; sb < sub.length; sb++) {
+          if (sb > 0) wrapRow();
+          for (var sk = 0; sk < sub[sb].length; sk++) place(sub[sb][sk]);
         }
         continue;
       }
@@ -90,14 +164,68 @@ var WISHCAST_LAYOUT = (function () {
           // 试过"换行后对齐上一组起点"（让去耦电容落在主芯片正下方），
           // 实测更差：左半边空着、右侧堆成一条、末位元件贴到右边界，还多一处交叉。
           // 所以换行一律回左边距，整块内容再整体居中——两行都落在图纸中部。
-          curX = MARGIN_X;
-          rowTop += rowH + GAP_Y;
-          rowH = 0;
+          wrapRow();
         } else {
           curX += GROUP_GAP;
         }
       }
       for (var k3 = 0; k3 < garr.items.length; k3++) place(garr.items[k3]);
+    }
+
+    // 行顺序翻转：上面按 y 递增（从下往上）叠行，第一组会落到图纸最下面，
+    // 多行时阅读顺序成了"从下往上"。这里把各行按逆序重新贴到原纵向范围内，
+    // 让第一组在最上方、后续组向下排（阅读方向 从上到下、从左到右），
+    // 行高/行内相对位置/总占用高度都不变（不影响后续居中与避让计算）。
+    var rowList0 = rows.filter(function (r) { return r.items.length; });
+    if (rowList0.length > 1) {
+      var yCur = MARGIN_TOP;
+      for (var rv = rowList0.length - 1; rv >= 0; rv--) {
+        var rrow = rowList0[rv];
+        var delta = yCur - rrow.top;
+        for (var rvi = 0; rvi < rrow.items.length; rvi++) {
+          var rvit = rrow.items[rvi];
+          // 平移后仍要把原点吸附回网格：行高来自真实符号尺寸（可能带小数），
+          // 直接加 delta 会把全部引脚带离 5 网格，布线器直接拒绝（offGridPins=17 实测）
+          var dvi = snapTo(rvit.y + delta, g) - rvit.y;
+          rvit.y += dvi;
+          rvit.box = { x1: rvit.box.x1, y1: rvit.box.y1 + dvi,
+                       x2: rvit.box.x2, y2: rvit.box.y2 + dvi };
+        }
+        rrow.top = yCur;
+        yCur += rrow.h + GAP_Y;
+      }
+    }
+
+    // 逐行在"最宽行"内水平居中：短行不再孤零零贴左，整块外轮廓左右对称
+    var rowList = rows.filter(function (r) { return r.items.length; });
+    var maxRowW = 0;
+    var rowW = [];
+    for (var r0 = 0; r0 < rowList.length; r0++) {
+      var rr = rowList[r0];
+      var mn = Infinity, mx = -Infinity;
+      for (var q0 = 0; q0 < rr.items.length; q0++) {
+        mn = Math.min(mn, rr.items[q0].box.x1);
+        mx = Math.max(mx, rr.items[q0].box.x2);
+      }
+      var ww0 = mx - mn;
+      rowW.push(ww0);
+      if (ww0 > maxRowW) maxRowW = ww0;
+    }
+    for (var r1 = 0; r1 < rowList.length; r1++) {
+      var dxr = snapTo(Math.max(0, (maxRowW - rowW[r1]) / 2), g);
+      if (!dxr) continue;
+      for (var q1 = 0; q1 < rowList[r1].items.length; q1++) {
+        var iq = rowList[r1].items[q1];
+        iq.x += dxr;
+        iq.box = { x1: iq.box.x1 + dxr, y1: iq.box.y1, x2: iq.box.x2 + dxr, y2: iq.box.y2 };
+      }
+    }
+    // 重算 maxRight（行内平移后最右边界）
+    maxRight = MARGIN_X;
+    for (var r2 = 0; r2 < rowList.length; r2++) {
+      for (var q2 = 0; q2 < rowList[r2].items.length; q2++) {
+        maxRight = Math.max(maxRight, rowList[r2].items[q2].box.x2);
+      }
     }
 
     // 内容整体居中：横向平移到可用区中间，纵向在上下留白之间居中
@@ -116,6 +244,41 @@ var WISHCAST_LAYOUT = (function () {
       }
     }
 
+    // 可选避让区（如左下角设计说明、右下标题栏）：整体居中后若仍有元件外框落进
+    // 避让矩形，就把整块内容沿 y 增大方向平移出矩形（吸附网格）；
+    // 若会顶出图纸上边界则封顶，仍冲突记 warn —— 不为了观感把元件挤到图框外。
+    var reserveShift = 0;
+    var reserves = opts.reserve || [];
+    if (reserves.length && items.length) {
+      for (var pass = 0; pass < 4; pass++) {
+        var maxY2 = -Infinity;
+        for (var m0 = 0; m0 < items.length; m0++) maxY2 = Math.max(maxY2, items[m0].box.y2);
+        var need = 0;
+        for (var m1 = 0; m1 < items.length; m1++) {
+          var bx0 = items[m1].box;
+          for (var rq = 0; rq < reserves.length; rq++) {
+            var R = reserves[rq];
+            if (bx0.x1 < R.x2 && bx0.x2 > R.x1 && bx0.y1 < R.y2 && bx0.y2 > R.y1) {
+              need = Math.max(need, snapTo(R.y2 - bx0.y1, g));
+            }
+          }
+        }
+        if (need <= 0) break;
+        if (maxY2 + need > PG.h - 20) {
+          need = snapTo((PG.h - 20) - maxY2, g);
+          if (need <= 0) { warn.push('避让区冲突：内容已占满图纸高度'); break; }
+        }
+        for (var m2 = 0; m2 < items.length; m2++) {
+          items[m2].y += need;
+          items[m2].box = {
+            x1: items[m2].box.x1, y1: items[m2].box.y1 + need,
+            x2: items[m2].box.x2, y2: items[m2].box.y2 + need,
+          };
+        }
+        reserveShift += need;
+      }
+    }
+
     return {
       items: items,
       groups: groups.map(function (gg) {
@@ -123,6 +286,7 @@ var WISHCAST_LAYOUT = (function () {
       }),
       rowsBottom: rowTop + rowH,
       centered: { dx: dx, dy: dy },
+      reserveShift: reserveShift,
       page: PG,
       warn: warn,
     };

@@ -107,13 +107,23 @@ def relayout(payload: dict, grp_of: dict, tmp: Path, order: list | None = None,
 
 
 def groups_from_wish(wish: str) -> tuple[dict, list]:
-    """离线重建 BOM 并用真机的 _dev_group 求分组，返回 ({ref: grp}, BOM 顺序的 ref 列表)。"""
+    """离线重建 BOM 并用真机的 _layout_plan 求分组与顺序（纯电源板信号流分组同源）。"""
     from wishcast.parser import parse_wish
     from wishcast.design import build_bom
     from wishcast.backends import LcedaBackend
     bom = build_bom(parse_wish(wish))
-    return ({b["ref"]: LcedaBackend._dev_group(b) for b in bom},
-            [b["ref"] for b in bom])
+    return LcedaBackend._layout_plan(bom)
+
+
+def route_segs(r: dict) -> list:
+    """把一条 route 统一成 [((x1,y1),(x2,y2)), ...]：老路径是 points 点链，
+    多脚 T 形干线树（bus）直接给 segments 扁平段列表、points 为空。"""
+    segs = r.get("segments")
+    if segs:
+        return [((s[0], s[1]), (s[2], s[3])) for s in segs]
+    pts = r.get("points") or []
+    return [((pts[i][0], pts[i][1]), (pts[i + 1][0], pts[i + 1][1]))
+            for i in range(len(pts) - 1)]
 
 
 def build_input(dump: dict) -> dict:
@@ -230,7 +240,7 @@ def lint(plan: dict, payload: dict) -> dict:
     for r in plan.get("routes", []):
         if not r.get("label"):
             continue
-        v = seg_vertical_at(r["points"], r["label"])
+        v = False if r.get("segments") else seg_vertical_at(r.get("points") or [], r["label"])
         labels.append((r["net"], label_box(r["label"][0], r["label"][1], len(r["net"]), v),
                        r["label"][0], r["label"][1]))
     for i, (n1, b1, _, _) in enumerate(labels):
@@ -259,9 +269,8 @@ def lint(plan: dict, payload: dict) -> dict:
                 issues["near_pin"].append([n, px, py])
     segs = []
     for r in plan.get("routes", []):
-        pts = r["points"]
-        for i in range(len(pts) - 1):
-            segs.append((r["net"], pts[i], pts[i + 1]))
+        for a, b in route_segs(r):
+            segs.append((r["net"], a, b))
     # 导线从异网符号（含它的网络名文字）框内部穿过：读图时会以为那条线被这个符号命名了
     for n, a, b in segs:
         for fn, fb, fx, fy in flags:
@@ -337,8 +346,8 @@ def render(plan: dict, payload: dict, out_png: Path, title: str):
 
     # 导线
     for r in plan.get("routes", []):
-        pts = [P(x, y) for x, y in r["points"]]
-        d.line(pts, fill=(0, 130, 60), width=2)
+        for a, b in route_segs(r):
+            d.line([P(a[0], a[1]), P(b[0], b[1])], fill=(0, 130, 60), width=2)
 
     # 符号
     for f in plan.get("flags", []):
@@ -368,7 +377,7 @@ def render(plan: dict, payload: dict, out_png: Path, title: str):
         if not r.get("label"):
             continue
         x, y = r["label"]
-        v = seg_vertical_at(r["points"], r["label"])
+        v = False if r.get("segments") else seg_vertical_at(r.get("points") or [], r["label"])
         lb = label_box(x, y, len(r["net"]), v)
         d.rectangle([P(lb[0], lb[3])[0], P(lb[0], lb[3])[1], P(lb[2], lb[1])[0], P(lb[2], lb[1])[1]],
                     outline=(160, 190, 240))
@@ -391,16 +400,23 @@ def main() -> int:
     ap.add_argument("--gap-x", type=int, default=None, help="覆盖 gapX（默认用 layout.js 的 150）")
     ap.add_argument("--group-gap", type=int, default=None, help="覆盖 groupGap")
     ap.add_argument("--layout", default=str(REPO / "wishcast" / "layout.js"))
+    ap.add_argument("--bus", action="store_true", help="启用多脚网络 T 形干线真实连线")
+    ap.add_argument("--reserve", action="store_true",
+                    help="重排时保留左下角设计说明避让区（同生成模板）")
     args = ap.parse_args()
 
     dump = json.loads(Path(args.dump).read_text(encoding="utf-8"))
     payload = build_input(dump)
+    if args.bus:
+        payload["busWiring"] = True
     tmp = Path("D:/ai_work/tmp/sch_prev")
     tmp.mkdir(parents=True, exist_ok=True)
     if args.relayout:
         if not args.wish:
-            raise SystemExit("--relayout 需要 --wish（分组必须来自真机同一份 _dev_group）")
+            raise SystemExit("--relayout 需要 --wish（分组必须来自真机同一份 _layout_plan）")
         opts = {"grid": payload.get("grid", 5)}
+        if args.reserve:
+            opts["reserve"] = [{"x1": 40, "y1": 40, "x2": 420, "y2": 255}]
         if args.gap_x is not None:
             opts["gapX"] = args.gap_x
         if args.group_gap is not None:
