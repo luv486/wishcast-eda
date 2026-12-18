@@ -197,20 +197,22 @@ class TestEvidenceSnapshot(unittest.TestCase):
         self.assertIn("PCB 是概率能力", txt)
         self.assertIn("p≈0.67", txt)
 
-    # ---- 非 DS1 的两次真机跑：泛化证据（2026-12-18）-------------------
+    # ---- 非 DS1 的 11 次真机跑：泛化 + 重复性（2026-12-18）-------------
 
     def test_other_wishes_are_ready_and_clean(self):
-        """升压与 24V 输入降压各真机跑一次：都 READY/exit 0，引脚对得上、DRC 0。"""
+        """11 次非 DS1 真机跑（升压 7 / 24V 降压 4）：全部 READY/exit 0、引脚全对、DRC 0。"""
         data = json.loads(OTHER.read_text(encoding="utf-8"))
         self.assertEqual(data["meta"]["count"], len(data["runs"]))
         by = {r["run"]: r for r in data["runs"]}
-        self.assertEqual(set(by), {"boost_v1", "buck24_v1"})
+        want = ({f"boost_v{i}" for i in range(1, 8)}
+                | {f"buck24_v{i}" for i in range(1, 5)})
+        self.assertEqual(set(by), want)
         for name, rec in by.items():
-            self.assertEqual(rec["verdict"], "PASS", name)
             self.assertEqual(rec["delivery"]["state"], "READY", name)
             self.assertEqual(rec["delivery"]["exit"], 0, name)
             self.assertEqual(rec["pin"]["matched"], rec["pin"]["total"], name)
             self.assertEqual(rec["drc"]["errors"], 0, name)
+            self.assertIn(rec["verdict"], ("PASS", "PASS_WITH_WARNING"), name)
             self.assertIn("wish", rec)
         self.assertEqual((by["boost_v1"]["pin"]["matched"], by["boost_v1"]["pin"]["total"]),
                          (17, 17))
@@ -218,12 +220,50 @@ class TestEvidenceSnapshot(unittest.TestCase):
                          (26, 26))
         self.assertEqual(by["buck24_v1"]["sizeMm"], ["23.09", "24.34"])
 
-    def test_other_wishes_readme_mentions_both_runs(self):
+    def test_degraded_runs_are_pour_incomplete_only(self):
+        """严格 verdict 不是 11/11 PASS：两跑覆铜只上一面，且只有这一个降级原因。"""
+        data = json.loads(OTHER.read_text(encoding="utf-8"))
+        degraded = [r for r in data["runs"] if r["verdict"] == "PASS_WITH_WARNING"]
+        self.assertEqual([r["run"] for r in degraded], ["boost_v3", "boost_v7"])
+        for r in degraded:
+            self.assertEqual(r["quality"]["grade"], "DEGRADED", r["run"])
+            self.assertEqual(r["quality"]["reasons"], ["pour_incomplete"], r["run"])
+            # 降级了也还是交付 READY：板子能下能通，缺一面地平面不是阻断
+            self.assertEqual(r["delivery"]["state"], "READY", r["run"])
+
+    def test_degraded_detail_kept_after_gate_fix(self):
+        """boost_v7 跑在质量门明细修复之后：降级也要有过孔/走线/面积（v3 是修前产物，None）。"""
+        data = json.loads(OTHER.read_text(encoding="utf-8"))
+        by = {r["run"]: r for r in data["runs"]}
+        v7, v3 = by["boost_v7"], by["boost_v3"]
+        self.assertEqual(v7["areaMm2"], 315.6)
+        self.assertIsNotNone(v7["viaCount"])
+        self.assertIsNotNone(v7["traceLenMm"])
+        self.assertEqual(v7["quality"]["reasons"], ["pour_incomplete"])
+        # 历史不补写：v3 落盘时过孔/走线/面积就是空
+        self.assertIsNone(v3["areaMm2"])
+
+    def test_stability_numbers_match_readme(self):
+        """重复性口径：README 写的 9 PASS / 2 降级 与 9/11 必须和证据文件现算一致。"""
+        data = json.loads(OTHER.read_text(encoding="utf-8"))
+        runs = data["runs"]
+        passes = sum(1 for r in runs if r["verdict"] == "PASS")
+        warn = sum(1 for r in runs if r["verdict"] == "PASS_WITH_WARNING")
+        self.assertEqual((passes, warn, len(runs)), (9, 2, 11))
+        txt = README.read_text(encoding="utf-8")
+        self.assertIn("9 PASS / 2 降级", txt)
+        self.assertIn(f"{passes}/{len(runs)}", txt)
+        self.assertIn("tools/stability_run.py", txt)
+        # 并集口径（交付达成 11/11）也必须在文里，别只挑严格 verdict 或只挑 READY
+        self.assertIn("11/11 交付 READY", txt)
+
+    def test_other_wishes_readme_mentions_runs(self):
         txt = EVIDENCE_README.read_text(encoding="utf-8")
         self.assertIn("other_wishes.json", txt)
         self.assertIn("boost_v1", txt)
-        self.assertIn("buck24_v1", txt)
-
+        self.assertIn("boost_v7", txt)
+        self.assertIn("buck24_v4", txt)
+        self.assertIn("stability_run.py", txt)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

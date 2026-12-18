@@ -24,11 +24,17 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "evidence" / "runs.json"
 OUT_OTHER = ROOT / "docs" / "evidence" / "other_wishes.json"
 
-# 非 DS1 需求的真机跑（2026-12-18 验证泛化用）。只收明确列出的目录：
+# 非 DS1 需求的真机跑（2026-12-18 验证泛化 + 重复性）。只收明确列出的目录：
 # out/ 里还有 decouple_v* / case* 等实验目录，全扫会把过程噪音当证据。
+# boost 7 跑 / buck24 4 跑（其中 boost_v3、boost_v7 的 verdict 是 PASS_WITH_WARNING：
+# 覆铜只铺上 1/2 面，quality=DEGRADED/pour_incomplete，但交付仍是 READY）。
+_BOOST = "5V输入转12V输出，输出电流1A的升压模块"
+_BUCK24 = "24V输入，5V/1A降压输出"
 OTHER_RUNS = {
-    "boost_v1": "5V输入转12V输出，输出电流1A的升压模块",
-    "buck24_v1": "24V输入，5V/1A降压输出",
+    "boost_v1": _BOOST, "boost_v2": _BOOST, "boost_v3": _BOOST, "boost_v4": _BOOST,
+    "boost_v5": _BOOST, "boost_v6": _BOOST, "boost_v7": _BOOST,
+    "buck24_v1": _BUCK24, "buck24_v2": _BUCK24, "buck24_v3": _BUCK24,
+    "buck24_v4": _BUCK24,
 }
 
 
@@ -156,9 +162,10 @@ def main() -> int:
     other_payload = {
         "meta": {
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "source": "out/boost_v1、out/buck24_v1 的 eda_project.json（真机 lceda 后端，各一次）",
-            "note": "非 DS1 的两次真机跑：用来回答「工具是不是只对这一句需求有效」。"
-                    "同样只含摘要，完整产物不入库。",
+            "source": "out/boost_v1~v7、out/buck24_v1~v4 的 eda_project.json（真机 lceda 后端，串行）",
+            "note": "非 DS1 的 11 次真机跑：回答「工具是不是只对这一句需求有效」（泛化）"
+                    "与「能不能稳定重复」（重复性）。只含摘要，完整产物不入库；"
+                    "跑批工具见 tools/stability_run.py。",
             "count": len(others),
         },
         "runs": others,

@@ -2693,10 +2693,17 @@ def _apply_quality_gate(res: dict[str, Any], spec: Any = None,
         q["reasons"] = list(dict.fromkeys(list(q.get("reasons") or []) + why))
         q["detail"] = {**(q.get("detail") or {}), **det}
         res["quality"] = q
-    elif det and not (res.get("quality") or {}).get("grade"):
-        # 判过且合格也要写一笔：否则「没判」和「判过、合格」在 JSON 里都是 null，
-        # 隔天回看分不清这块板是验过还是没有。
-        res["quality"] = {"grade": "OK", "reasons": [], "detail": det}
+    elif det:
+        q = dict(res.get("quality") or {})
+        if not q.get("grade"):
+            # 判过且合格也要写一笔：否则「没判」和「判过、合格」在 JSON 里都是 null，
+            # 隔天回看分不清这块板是验过还是没有。
+            q = {"grade": "OK", "reasons": [], "detail": {}}
+        # 已经降级过（如覆铜缺面 pour_incomplete）的板子，也要把这次算出的明细合进去。
+        # 2026-12-18 真机 boost_v3：因为这里原来要求「没有 grade 才写」，降级跑的
+        # 过孔/走线/面积/线宽档全部落成 None —— 降级恰恰是最该看代价的时候。
+        q["detail"] = {**(q.get("detail") or {}), **det}
+        res["quality"] = q
     return res
 
 

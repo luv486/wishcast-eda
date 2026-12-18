@@ -1,9 +1,9 @@
 {
   "meta": {
-    "generated_at": "2026-12-18 16:10",
-    "source": "out/boost_v1、out/buck24_v1 的 eda_project.json（真机 lceda 后端，各一次）",
-    "note": "非 DS1 的两次真机跑：用来回答「工具是不是只对这一句需求有效」。同样只含摘要，完整产物不入库。",
-    "count": 2
+    "generated_at": "2026-12-18 16:36",
+    "source": "out/boost_v1~v7、out/buck24_v1~v4 的 eda_project.json（真机 lceda 后端，串行）",
+    "note": "非 DS1 的 11 次真机跑：回答「工具是不是只对这一句需求有效」（泛化）与「能不能稳定重复」（重复性）。只含摘要，完整产物不入库；跑批工具见 tools/stability_run.py。",
+    "count": 11
   },
   "runs": [
     {
@@ -68,6 +68,376 @@
       }
     },
     {
+      "run": "boost_v2",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "19.60",
+        "17.16"
+      ],
+      "areaMm2": 336.3,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100.1,
+      "viaCount": 4,
+      "traceLenMm": 83,
+      "traceSegs": 74,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "boost_v3",
+      "n": 0,
+      "verdict": "PASS_WITH_WARNING",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "DEGRADED",
+        "reasons": [
+          "pour_incomplete"
+        ]
+      },
+      "sizeMm": [
+        "20.07",
+        "18.37"
+      ],
+      "areaMm2": null,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": null,
+      "onGridPct": null,
+      "viaCount": null,
+      "traceLenMm": null,
+      "traceSegs": null,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS_WITH_WARNING（质量降级），引脚无已知缺陷；另有 1 项要注意（不阻断，但别漏看）"
+      }
+    },
+    {
+      "run": "boost_v4",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "20.05",
+        "14.45"
+      ],
+      "areaMm2": 289.7,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 3,
+      "traceLenMm": 64.1,
+      "traceSegs": 66,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "boost_v5",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "23.69",
+        "14.35"
+      ],
+      "areaMm2": 340,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 7,
+      "traceLenMm": 71.8,
+      "traceSegs": 57,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "boost_v6",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "23.69",
+        "14.35"
+      ],
+      "areaMm2": 340,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 6,
+      "traceLenMm": 69.5,
+      "traceSegs": 59,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "boost_v7",
+      "n": 0,
+      "verdict": "PASS_WITH_WARNING",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "DEGRADED",
+        "reasons": [
+          "pour_incomplete"
+        ]
+      },
+      "sizeMm": [
+        "23.46",
+        "15.97"
+      ],
+      "areaMm2": 315.6,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 4,
+      "traceLenMm": 91.2,
+      "traceSegs": 66,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS_WITH_WARNING（质量降级），引脚无已知缺陷；另有 1 项要注意（不阻断，但别漏看）"
+      }
+    },
+    {
       "run": "buck24_v1",
       "n": 0,
       "verdict": "PASS",
@@ -89,6 +459,189 @@
       "viaCount": 16,
       "traceLenMm": 119.8,
       "traceSegs": 120,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "buck24_v2",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "24.54",
+        "26.15"
+      ],
+      "areaMm2": 641.7,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 12,
+      "traceLenMm": 106.9,
+      "traceSegs": 99,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "buck24_v3",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "25.74",
+        "18.33"
+      ],
+      "areaMm2": 471.8,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 8,
+      "traceLenMm": 84.7,
+      "traceSegs": 87,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "buck24_v4",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "22.08",
+        "26.13"
+      ],
+      "areaMm2": 577,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 17,
+      "traceLenMm": 115.3,
+      "traceSegs": 97,
       "viaSnapshot": 4,
       "sizeGate": {
         "target": null,

@@ -127,6 +127,47 @@ class TestMissingEvidence(unittest.TestCase):
             {"reasons": ["profile_downgraded"], "detail": {"profile": "completion"}}))
 
 
+class TestDegradedKeepsDetail(unittest.TestCase):
+    """降级跑次也要留下代价明细。
+
+    2026-12-18 真机 boost_v3：覆铜只有 1/2 面 → quality 已标 DEGRADED（pour_incomplete），
+    但 _apply_quality_gate 末尾的 `elif det and not grade` 要求「没有 grade 才写」，
+    于是过孔/走线/面积/线宽档全部落成 None —— 降级恰恰是最该看代价的时候。
+    """
+
+    def _degraded(self):
+        old = {"grade": "DEGRADED", "reasons": ["pour_incomplete"],
+               "detail": {"want": 2, "got": 1}}
+        r = _res(profile="std-grid", quality=old)
+        r["pour"] = {"netlessVias": {"rounds": [{"total": 5}]}}
+        r["widthGrid"].update({"totalLenMm": 83.0, "totalSegs": 74})
+        r["layout"] = {"sizeMm": [20.07, 18.37]}
+        return r
+
+    def test_existing_degraded_still_gets_detail(self):
+        r = _apply_quality_gate(self._degraded())
+        q = r["quality"]
+        self.assertEqual(q["grade"], "DEGRADED")
+        self.assertEqual(q["reasons"], ["pour_incomplete"])
+        # 原来的覆铜事实保留，同时明细也在
+        self.assertEqual((q["detail"]["want"], q["detail"]["got"]), (2, 1))
+        self.assertEqual(q["detail"]["viaCount"], 5)
+        self.assertEqual(q["detail"]["traceLenMm"], 83.0)
+        self.assertEqual(q["detail"]["traceSegs"], 74)
+        self.assertEqual(q["detail"]["areaMm2"], round(20.07 * 18.37, 1))
+        self.assertEqual(q["detail"]["profile"], "std-grid")
+
+    def test_degraded_with_extra_reason_merges_both(self):
+        r = _apply_quality_gate(self._degraded(), baseline={})
+        r2 = self._degraded()
+        r2["widthClasses"]["profile"] = "completion"
+        r2 = _apply_quality_gate(r2, baseline={})
+        self.assertEqual(r2["quality"]["reasons"], ["pour_incomplete", "profile_downgraded"])
+        self.assertEqual(r2["quality"]["detail"]["got"], 1)
+        self.assertEqual(r2["quality"]["detail"]["profile"], "completion")
+        self.assertEqual(r["quality"]["detail"]["viaCount"], 5)
+
+
 class TestRealRunsReplay(unittest.TestCase):
     """拿 v13..v17 的真实产物回放：只有退兜底档的 v14 该被判降级。
 
