@@ -10,7 +10,7 @@
 - 来源：`out/ds1_v*/eda_project.json`，真机 `--backend lceda`，同一句 DS1 需求
   （`12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器`）
 - 生成：`python tools/export_runs.py`，产物即本目录的 `runs.json`
-- 当前快照：**47 跑** —— 36 PASS / 7 FAILED / 4 无判定
+- 当前快照：**48 跑** —— 37 PASS / 7 FAILED / 4 无判定（末次 ds1_v47，2026-12-18 补跑）
   （v1、v2 只到数据层没推进 PCB；v20、v37_rep 未产出判定）
 
 ## 字段（只列会用来核对的）

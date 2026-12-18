@@ -1,9 +1,9 @@
 {
   "meta": {
-    "generated_at": "2026-12-17 18:49",
+    "generated_at": "2026-12-18 16:01",
     "source": "out/ds1_v*/eda_project.json（真机 lceda 后端，同一句 DS1 需求）",
     "note": "只含可核对摘要；完整产物（Gerber/PCB/工程 UUID）不入库。用 python tools/export_runs.py 从 out/ 重新生成。",
-    "count": 47
+    "count": 48
   },
   "runs": [
     {
@@ -2709,6 +2709,87 @@
           "allow": 38,
           "forbid": 0,
           "decide": 1,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      }
+    },
+    {
+      "run": "ds1_v47",
+      "n": 47,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "33.13",
+        "32.63"
+      ],
+      "areaMm2": 1081,
+      "sizeDevPct": -2.11,
+      "sizeMedianMm2": 1104.3,
+      "sizeBaselineN": 8,
+      "profile": "std-grid",
+      "onGridPct": 99.9,
+      "viaCount": 21,
+      "traceLenMm": 350.5,
+      "traceSegs": 311,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": [
+          33.13,
+          32.89
+        ],
+        "tolPct": 4,
+        "hit": true,
+        "chosen": "hit",
+        "tries": [
+          {
+            "sizeMm": [
+              36.7,
+              32.63
+            ],
+            "hit": false,
+            "devPct": [
+              10.8,
+              -0.8
+            ]
+          },
+          {
+            "sizeMm": [
+              33.13,
+              32.63
+            ],
+            "hit": true,
+            "devPct": [
+              0,
+              -0.8
+            ]
+          }
+        ]
+      },
+      "routing": {
+        "done": 11,
+        "total": 11
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 58,
+        "total": 58,
+        "allPins": 96,
+        "ruled": 58,
+        "unruled": 38,
+        "classified": {
+          "allow": 38,
+          "forbid": 0,
+          "decide": 0,
           "unknown": 0,
           "injectFailed": 0
         }

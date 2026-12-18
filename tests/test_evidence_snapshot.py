@@ -134,6 +134,26 @@ class TestEvidenceSnapshot(unittest.TestCase):
         self.assertEqual(r["traceLenMm"], 299.7)
         self.assertEqual(r["traceSegs"], 252)
 
+    def test_ds1_v47_r_pin_decided_full_evidence(self):
+        """v47 是 2026-12-18 补跑的真机证据：SHT30 第 7 脚 R 定案接 GND 后，58/58 且 decide 0。
+
+        此前 v37→v43 一直是 `decide 1（U4.7 R）`；定案后规则 57→58，这一跑落盘应看到：
+        `pin.total=58`、`matched=58`、`classified.decide=0`、`forbid=0`、`allow=38`、
+        交付结论 READY（不是靠 DEGRADED 遮）。
+        """
+        r = self.by_run["ds1_v47"]
+        self.assertEqual(r["verdict"], "PASS")
+        self.assertEqual(r["delivery_state"], "READY")
+        self.assertEqual(r["quality"]["grade"], "OK")
+        self.assertEqual(r["pin"]["matched"], 58)
+        self.assertEqual(r["pin"]["total"], 58)
+        self.assertEqual(r["pin"]["ruled"], 58)
+        self.assertEqual(r["pin"]["unruled"], 38)
+        self.assertEqual(r["pin"]["classified"]["decide"], 0)
+        self.assertEqual(r["pin"]["classified"]["forbid"], 0)
+        self.assertEqual(r["pin"]["classified"]["allow"], 38)
+        self.assertEqual(r["sizeGate"]["chosen"], "hit")
+
     def test_ds1_v46_degraded_profile_downgrade(self):
         r = self.by_run["ds1_v46"]
         self.assertEqual(r["verdict"], "PASS")
