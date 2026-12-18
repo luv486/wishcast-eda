@@ -69,6 +69,29 @@ def _cap(value: str, rated_v: float, ref: str, rail_v: float, package: str = "04
             "kind": "capacitor", "rated_v": rated_v, "rail_v": rail_v}
 
 
+def _in_cap(rail_in: float, ref: str = "C_IN") -> dict[str, Any]:
+    """输入滤波电容：按 1.5 倍降额挑**表里真有**的件，而不是写死 25V。
+
+    写死 25V 时，`24V 输入，5V/1A 降压输出` 这句 preflight 说 ready，到数据层校验
+    却因「C_IN=10uF/25V（轨压 24V）耐压不足」判 FAIL（2026-12-18 实测）。
+    已核验的 1206 电容只有 25V / 35V 两档；24V 轨按 1.5 倍需 36V，只能换 50V
+    贴片电解（C51139772）—— 它本来就在高耐压替身表里，只是选型没去问。
+    """
+    need = rail_in * 1.5
+    if need <= 25.0:
+        c = _cap("10uF", 25.0, ref, rail_in, package="1206")
+        c["reason"] = "输入滤波；1206 的 100uF 只有 6.3/10V，改用 10uF/25V 标准件满足降额"
+    elif need <= 35.0:
+        c = _cap("10uF", 35.0, ref, rail_in, package="1206")
+        c["reason"] = (f"输入 {rail_in:g}V 轨按 1.5 倍降额需 ≥{need:g}V；"
+                       "10uF/1206 换 35V 高耐压件")
+    else:
+        c = _cap("100uF", 50.0, ref, rail_in, package="SMD,D6.3xL7.7mm")
+        c["reason"] = (f"输入 {rail_in:g}V 轨按 1.5 倍降额需 ≥{need:g}V；"
+                       "10uF/1206 最高只有 35V，改用 100uF/50V 贴片电解")
+    return c
+
+
 def _res(value: str, ref: str, purpose: str) -> dict[str, Any]:
     return {"ref": ref, "value": value, "part": f"RES {value}", "package": "0402",
             "qty": 1, "unit_price": PRICE["R-0402"], "kind": "resistor", "purpose": purpose}
@@ -166,10 +189,11 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
         # 1206 封装的 100uF MLCC 在库里只有 6.3V/10V，12V 轨过不了 2 倍降额。
         # 实测有 10uF/25V 与 22uF/25V 的 1206 标准件（C3839999 / C2835562），
         # 用它们替代，既不降额失守，也不用来源不明的 C99 扩展编号。
-        bom.append(_cap("10uF", 25.0, "C_IN", rail_in, package="1206"))
-        bom[-1]["reason"] = "输入滤波；1206 的 100uF 只有 6.3/10V，改用 10uF/25V 标准件满足降额"
-        bom.append(_cap("22uF", 25.0, "C_OUT", rail_out, package="1206"))
-        bom[-1]["reason"] = "输出滤波，12V 轨按 2 倍降额选 25V"
+        bom.append(_in_cap(rail_in))
+        # 输出滤波：25V 只够 16.6V 以下的输出轨，更高换 35V 高耐压件（22uF/1206）。
+        out_v = 25.0 if rail_out * 1.5 <= 25.0 else 35.0
+        bom.append(_cap("22uF", out_v, "C_OUT", rail_out, package="1206"))
+        bom[-1]["reason"] = f"输出滤波，{rail_out:g}V 轨按 1.5 倍降额选 {out_v:g}V"
 
     # ---- 降压 ----
     if "buck" in fns:
@@ -181,10 +205,12 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
                         "package": "SOT-223", "qty": 1, "unit_price": PRICE["AMS1117-3.3"],
                         "kind": "ic",
                         "reason": f"压差仅 {need_drop:.1f}V，LDO 足够且更便宜"})
-            bom.append(_cap("10uF", 16.0, "C_IN", rail_in, package="0805"))
-            bom.append(_cap("22uF", 10.0, "C_OUT", rail_out, package="0805"))
+            # 0805 的 10uF/22uF 表内件实际都是 25V（CL21A106KAYNNNE / CC0805X5R25V226MN），
+            # 以前这里写 16V/10V 是两个旧标签：校验按标签算，比真实件更严也更假。
+            bom.append(_cap("10uF", 25.0, "C_IN", rail_in, package="0805"))
+            bom.append(_cap("22uF", 25.0, "C_OUT", rail_out, package="0805"))
             bom[-1]["value"] = "22uF"
-            bom[-1]["part"] = "CAP 22uF/10V"
+            bom[-1]["part"] = "CAP 22uF/25V"
         else:
             bom.append({"ref": "U1", "value": "MP1584EN", "part": "MP1584EN 同步降压",
                         "package": "SOIC-8", "qty": 1, "unit_price": PRICE["MP1584EN"],
@@ -201,11 +227,9 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
             r2 = e24_nearest(r1 / ((vout or 3.3) / 0.8 - 1))
             bom += [_res("100k", "R_FB1", "反馈上分压"),
                     _res(f"{r2/1000:g}k", "R_FB2", "反馈下分压（按 Vout 反算）")]
-            # 同上：1206 的 100uF 只有 6.3/10V，实际买不到 25V 件；
-            # 10uF/25V（C3839999）是 MP1584 输入滤波的常规配置，降额才真成立。
-            bom.append(_cap("10uF", 25.0, "C_IN", rail_in, package="1206"))
-            bom[-1]["reason"] = "输入滤波；1206 的 100uF 只有 6.3/10V，改用 10uF/25V 标准件满足降额"
-            bom.append(_cap("22uF", 10.0, "C_OUT", rail_out, package="0805"))
+            # 输入滤波按 1.5 倍降额选实际耐压（12V 轨 25V 件，24V 轨换 50V 电解）。
+            bom.append(_in_cap(rail_in))
+            bom.append(_cap("22uF", 25.0, "C_OUT", rail_out, package="0805"))
             # 自举电容与 COMP 补偿网络是 MP1584 的必接项：缺 BST 电容上管驱动不了，
             # 缺 COMP 补偿环路不稳。两者都跨在非电源轨上，接线规则里要单独给网络名。
             # 自举电容跨在 VIN 上，按 1.5 倍降额选耐压：12V 轨要 50V 件（0402/100nF 基础库只有 16V）

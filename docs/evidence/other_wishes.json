@@ -1,0 +1,132 @@
+{
+  "meta": {
+    "generated_at": "2026-12-18 16:10",
+    "source": "out/boost_v1、out/buck24_v1 的 eda_project.json（真机 lceda 后端，各一次）",
+    "note": "非 DS1 的两次真机跑：用来回答「工具是不是只对这一句需求有效」。同样只含摘要，完整产物不入库。",
+    "count": 2
+  },
+  "runs": [
+    {
+      "run": "boost_v1",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "19.70",
+        "18.04"
+      ],
+      "areaMm2": 355.4,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 6,
+      "traceLenMm": 80.5,
+      "traceSegs": 79,
+      "viaSnapshot": 0,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 5,
+        "total": 5
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 17,
+        "total": 17,
+        "allPins": 18,
+        "ruled": 17,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "5V输入转12V输出，输出电流1A的升压模块",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 4/4 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    },
+    {
+      "run": "buck24_v1",
+      "n": 0,
+      "verdict": "PASS",
+      "delivery_state": "READY",
+      "quality": {
+        "grade": "OK",
+        "reasons": []
+      },
+      "sizeMm": [
+        "23.09",
+        "24.34"
+      ],
+      "areaMm2": 562,
+      "sizeDevPct": null,
+      "sizeMedianMm2": null,
+      "sizeBaselineN": null,
+      "profile": "std-grid",
+      "onGridPct": 100,
+      "viaCount": 16,
+      "traceLenMm": 119.8,
+      "traceSegs": 120,
+      "viaSnapshot": 4,
+      "sizeGate": {
+        "target": null,
+        "tolPct": null,
+        "hit": null,
+        "chosen": null,
+        "tries": []
+      },
+      "routing": {
+        "done": 8,
+        "total": 8
+      },
+      "drc": {
+        "errors": 0,
+        "verified": true,
+        "blocked": null,
+        "blockers": 0
+      },
+      "pin": {
+        "matched": 26,
+        "total": 26,
+        "allPins": 27,
+        "ruled": 26,
+        "unruled": 1,
+        "classified": {
+          "allow": 1,
+          "forbid": 0,
+          "decide": 0,
+          "unknown": 0,
+          "injectFailed": 0
+        }
+      },
+      "wish": "24V输入，5V/1A降压输出",
+      "delivery": {
+        "state": "READY",
+        "exit": 0,
+        "headline": "达成 —— 电气规则 3/3 条通过，PCB PASS，引脚无已知缺陷"
+      }
+    }
+  ]
+}

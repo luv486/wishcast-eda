@@ -22,6 +22,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "evidence" / "runs.json"
+OUT_OTHER = ROOT / "docs" / "evidence" / "other_wishes.json"
+
+# 非 DS1 需求的真机跑（2026-12-18 验证泛化用）。只收明确列出的目录：
+# out/ 里还有 decouple_v* / case* 等实验目录，全扫会把过程噪音当证据。
+OTHER_RUNS = {
+    "boost_v1": "5V输入转12V输出，输出电流1A的升压模块",
+    "buck24_v1": "24V输入，5V/1A降压输出",
+}
 
 
 def _num(v):
@@ -32,12 +40,8 @@ def _num(v):
     return int(f) if f.is_integer() else f
 
 
-def one(run_dir: Path) -> dict | None:
-    run = run_dir.name
-    m = re.fullmatch(r"ds1_v(\d+)(.*)", run)
-    if not m:
-        return None
-    n = int(m.group(1))
+def _summary(run_dir: Path, run: str, n: int) -> dict | None:
+    """一次跑的可核对摘要（runs.json 与 other_wishes.json 共用）。"""
     p = run_dir / "eda_project.json"
     if not p.exists():
         return {"run": run, "n": n, "verdict": None,
@@ -101,6 +105,33 @@ def one(run_dir: Path) -> dict | None:
     return rec
 
 
+def one(run_dir: Path) -> dict | None:
+    run = run_dir.name
+    m = re.fullmatch(r"ds1_v(\d+)(.*)", run)
+    if not m:
+        return None
+    return _summary(run_dir, run, int(m.group(1)))
+
+
+def other(explicit: dict[str, str] = OTHER_RUNS) -> list[dict]:
+    """非 DS1 的几次真机跑，附原始需求句与已落盘的交付结论。"""
+    out = []
+    for name, wish in explicit.items():
+        d = ROOT / "out" / name
+        rec = _summary(d, name, 0)
+        if not rec:
+            continue
+        rec["wish"] = wish
+        p = d / "eda_project.json"
+        if p.exists():
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            dv = raw.get("delivery") or {}
+            rec["delivery"] = {"state": dv.get("state"), "exit": dv.get("exit"),
+                               "headline": dv.get("headline")}
+        out.append(rec)
+    return out
+
+
 def main() -> int:
     runs = []
     for d in sorted(glob.glob(str(ROOT / "out" / "ds1_v*"))):
@@ -121,7 +152,21 @@ def main() -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                    encoding="utf-8")
+    others = other()
+    other_payload = {
+        "meta": {
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "source": "out/boost_v1、out/buck24_v1 的 eda_project.json（真机 lceda 后端，各一次）",
+            "note": "非 DS1 的两次真机跑：用来回答「工具是不是只对这一句需求有效」。"
+                    "同样只含摘要，完整产物不入库。",
+            "count": len(others),
+        },
+        "runs": others,
+    }
+    OUT_OTHER.write_text(json.dumps(other_payload, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8")
     print(f"已导出 {OUT}（{len(runs)} 跑，{OUT.stat().st_size // 1024} KB）")
+    print(f"已导出 {OUT_OTHER}（{len(others)} 跑，{OUT_OTHER.stat().st_size // 1024} KB）")
     return 0
 
 

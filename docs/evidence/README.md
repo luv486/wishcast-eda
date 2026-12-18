@@ -1,4 +1,4 @@
-# 真机证据摘要（`runs.json`）
+# 真机证据摘要（`runs.json` + `other_wishes.json`）
 
 `out/` 在 `.gitignore` 里（每跑约 400KB，含 EDA 工程 UUID 与 Gerber 二进制），
 而验收表、README 与作品页十几处把 `out/ds1_vXX` 当证据。仓库里没有这些目录，
@@ -9,9 +9,21 @@
 
 - 来源：`out/ds1_v*/eda_project.json`，真机 `--backend lceda`，同一句 DS1 需求
   （`12V输入，3.3V/500mA稳压输出，带OLED显示和I2C温湿度传感器`）
-- 生成：`python tools/export_runs.py`，产物即本目录的 `runs.json`
+- 生成：`python tools/export_runs.py`，产物即本目录的 `runs.json` 与 `other_wishes.json`
 - 当前快照：**48 跑** —— 37 PASS / 7 FAILED / 4 无判定（末次 ds1_v47，2026-12-18 补跑）
   （v1、v2 只到数据层没推进 PCB；v20、v37_rep 未产出判定）
+
+## 非 DS1 需求的两次真机跑（`other_wishes.json`）
+
+同一套代码换一句需求还灵不灵？2026-12-18 各跑一次，都是 `交付达成/READY/exit 0`：
+
+| 跑次 | 需求 | 板型 | 元件 | 引脚复核 | 板框 | DRC | 覆铜 |
+|---|---|---|---|---|---|---|---|
+| `boost_v1` | 5V输入转12V输出，输出电流1A的升压模块 | boost（MT3608） | 7/7 | 17/17 | 19.70×18.04mm | 0 | 2/2 |
+| `buck24_v1` | 24V输入，5V/1A降压输出 | buck（MP1584） | 10/10 | 26/26 | 23.09×24.34mm | 0 | 2/2 |
+
+两声明的边界：这两次都是**单次**跑，不能当成功率；升压输出 >23.3V（库内 22µF 最高 35V，
+1.5 倍降额需 36V+）仍会被 R02 拦下。
 
 ## 字段（只列会用来核对的）
 
@@ -54,3 +66,4 @@ EOF
 - 完整 `eda_project.json`、Gerber、PCB 工程 UUID —— 体积与隐私考量，留在本机 `out/`
 - `docs/2026-12-14_0200_*` 等审计文档里提到的历史命令输出 —— 以 `runs.json` 为准
 - 离线单测（`tests/`）不依赖本文件；本文件只用来核对真机历史
+- `other_wishes.json` 只收 `tools/export_runs.py` 里 `OTHER_RUNS` 显式列出的目录（不做通配扫描）

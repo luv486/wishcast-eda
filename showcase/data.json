@@ -1,17 +1,17 @@
 {
   "meta": {
-    "source": "out/ds1_v43/eda_project.json 与 out/ds1_v*/ 历史落盘",
-    "run_dir": "out/ds1_v43",
+    "source": "out/ds1_v47/eda_project.json 与 out/ds1_v*/ 历史落盘",
+    "run_dir": "out/ds1_v47",
     "note": "由 tools/build_showcase.py --write-snapshot 生成；out/ 不入库，这份快照是作品页在干净 clone 里可重建的唯一数据来源。"
   },
   "run": {
     "pcb_outline": {
       "ok": true,
       "rect": [
-        1039.8754863072127,
-        -1508.3004811905575,
-        2344.3614863072125,
-        -223.49948119055773
+        1092.1879997965236,
+        -1429.5258331881314,
+        2396.6739997965237,
+        -144.72483318813138
       ],
       "sizeMm": [
         "33.13",
@@ -22,158 +22,158 @@
         {
           "ref": "C_BST",
           "box": [
-            1520.5,
-            -469.8,
-            1595.3,
-            -424.5
+            1784.8,
+            -1252.6,
+            1859.6,
+            -1207.2
           ]
         },
         {
           "ref": "C_COMP",
           "box": [
-            1986.4,
-            -1001.8,
-            2031.7,
-            -927
+            1653.6,
+            -530.4,
+            1698.9,
+            -455.6
           ]
         },
         {
           "ref": "C_IN",
           "box": [
-            1693.9,
-            -717.9,
-            1901.7,
-            -625.9
+            1999,
+            -1200.5,
+            2091,
+            -992.6
           ]
         },
         {
           "ref": "C_MCU1",
           "box": [
-            1789.6,
-            -1198.3,
-            1864.4,
-            -1153
+            1340,
+            -806.4,
+            1385.3,
+            -731.6
           ]
         },
         {
           "ref": "C_MCU2",
           "box": [
-            1790.6,
-            -1265.1,
-            1835.9,
-            -1190.3
+            1824.8,
+            -666.9,
+            1899.6,
+            -621.6
           ]
         },
         {
           "ref": "C_OUT",
           "box": [
-            1609.3,
-            -1230.1,
-            1769.9,
-            -1153
+            1820.4,
+            -834.8,
+            1897.5,
+            -674.2
           ]
         },
         {
           "ref": "D1",
           "box": [
-            1693.9,
-            -506.2,
-            1945.8,
-            -387.7
+            1932.1,
+            -723,
+            2050.6,
+            -471.1
           ]
         },
         {
           "ref": "DS1",
           "box": [
-            1139.9,
-            -1408.3,
-            2244.4,
-            -323.5
+            1192.2,
+            -1329.5,
+            2296.7,
+            -244.7
           ]
         },
         {
           "ref": "L1",
           "box": [
-            1252.4,
-            -1079.5,
-            1488.4,
-            -778.3
+            1356.9,
+            -1205,
+            1658.1,
+            -969
           ]
         },
         {
           "ref": "R_COMP",
           "box": [
-            1986.4,
-            -907.3,
-            2031.6,
-            -826.9
+            1553.6,
+            -471,
+            1633.9,
+            -425.7
           ]
         },
         {
           "ref": "R_FB1",
           "box": [
-            1758.8,
-            -606.2,
-            1804.1,
-            -525.9
+            1340,
+            -906.5,
+            1385.2,
+            -826.1
           ]
         },
         {
           "ref": "R_FB2",
           "box": [
-            1693.9,
-            -606.2,
-            1739.1,
-            -525.9
+            1917.2,
+            -788,
+            1997.6,
+            -742.7
           ]
         },
         {
           "ref": "R_PU1",
           "box": [
-            2051.3,
-            -907.3,
-            2096.6,
-            -826.9
+            1553.6,
+            -536,
+            1633.9,
+            -490.7
           ]
         },
         {
           "ref": "R_PU2",
           "box": [
-            1921.4,
-            -907.3,
-            1966.7,
-            -826.9
+            1553.6,
+            -406.1,
+            1633.9,
+            -360.8
           ]
         },
         {
           "ref": "U1",
           "box": [
-            1375.9,
-            -721.4,
-            1674.2,
-            -503
+            1677.8,
+            -1173.9,
+            1976.1,
+            -955.5
           ]
         },
         {
           "ref": "U3",
           "box": [
-            1508,
-            -1133.3,
-            1901.7,
-            -737.6
+            1407,
+            -949.3,
+            1802.7,
+            -555.6
           ]
         },
         {
           "ref": "U4",
           "box": [
-            1921.4,
-            -771.8,
-            2037.1,
-            -635.3
+            1931.6,
+            -928.6,
+            2068.1,
+            -812.9
           ]
         }
       ],
-      "bodyClearMil": 99.96,
+      "bodyClearMil": 99.97,
       "bodiesSkipped": []
     },
     "pcb_quality": {
@@ -181,8 +181,11 @@
       "reasons": [],
       "detail": {
         "profile": "std-grid",
-        "onGridPct": 100.0,
+        "onGridPct": 99.9,
         "widthAttempts": 1,
+        "viaCount": 21,
+        "traceLenMm": 350.5,
+        "traceSegs": 311,
         "areaMm2": 1081.0,
         "sizeMedianMm2": 1104.3,
         "sizeDevPct": -2.11,
@@ -190,15 +193,15 @@
       }
     },
     "pin_check": {
-      "total": 57,
-      "matched": 57,
+      "total": 58,
+      "matched": 58,
       "mismatched": [],
       "unruled": {
         "allPins": 96,
-        "ruled": 57,
-        "unruled": 39,
+        "ruled": 58,
+        "unruled": 38,
         "wiredCount": 0,
-        "emptyCount": 39,
+        "emptyCount": 38,
         "wired": [],
         "empty": [
           {
@@ -466,39 +469,20 @@
             "pin": "3",
             "name": "ALERT",
             "net": ""
-          },
-          {
-            "ref": "U4",
-            "bomRef": "U4",
-            "pin": "7",
-            "name": "R",
-            "net": ""
           }
         ],
         "classified": {
           "policy": "float_allowlist",
           "allow": 38,
           "forbid": 0,
-          "decide": 1,
+          "decide": 0,
           "unknown": 0,
           "byClass": {
             "mcu": 35,
             "power_ic": 1,
-            "sensor": 3
+            "sensor": 2
           },
-          "pins": [
-            {
-              "ref": "U4",
-              "pin": "7",
-              "name": "R",
-              "part": "SHT30 温湿度传感器",
-              "status": "decide",
-              "role": "reserved",
-              "class": "sensor",
-              "part_key": "SHT30",
-              "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"
-            }
-          ],
+          "pins": [],
           "allowPins": [
             {
               "ref": "U1",
@@ -919,19 +903,7 @@
               "why": "报警输出（开漏），不用报警功能时悬空即可，需要时靠上拉。"
             }
           ],
-          "needsDecision": [
-            {
-              "ref": "U4",
-              "pin": "7",
-              "name": "R",
-              "part": "SHT30 温湿度传感器",
-              "status": "decide",
-              "role": "reserved",
-              "class": "sensor",
-              "part_key": "SHT30",
-              "why": "保留脚。数据手册建议接 VSS，实测不少模块悬空也正常。要不要接由你定 —— 不定就一直出现在待定清单里。"
-            }
-          ],
+          "needsDecision": [],
           "injectFailed": 0,
           "injectMissed": [],
           "injectUnmatched": [],
@@ -939,7 +911,7 @@
             "devices": [],
             "pins": 0
           },
-          "verdictHint": "有待定"
+          "verdictHint": "全部已知允许"
         }
       }
     },
@@ -958,10 +930,27 @@
         "basis": "median",
         "n": 8,
         "hit": true,
+        "chosen": "hit",
         "fatal": false,
         "tries": [
           {
             "try": 1,
+            "sizeMm": [
+              36.7,
+              32.63
+            ],
+            "devPct": [
+              10.8,
+              -0.8
+            ],
+            "decoupled": 3,
+            "restored": null,
+            "swapAllowed": false,
+            "swapped": false,
+            "hit": false
+          },
+          {
+            "try": 2,
             "sizeMm": [
               33.13,
               32.63
@@ -971,7 +960,10 @@
               -0.8
             ],
             "decoupled": 3,
-            "restored": null,
+            "restored": [
+              17,
+              0
+            ],
             "swapAllowed": false,
             "swapped": false,
             "hit": true
@@ -980,11 +972,11 @@
       }
     ],
     "pcb_routing": {
-      "jobId": "fe-auto-mxm04fs0-azw2lt",
+      "jobId": "fe-auto-mxsp6gj5-than8f",
       "state": "completed",
       "progress": 100,
       "err": null,
-      "ms": 6067,
+      "ms": 6071,
       "total": 11,
       "done": 11,
       "success": true,
@@ -1305,6 +1297,12 @@
       "verdict": "PASS",
       "area": 1122.8,
       "dev": 1.68
+    },
+    {
+      "n": 47,
+      "verdict": "PASS",
+      "area": 1081.0,
+      "dev": -2.11
     }
   ]
 }

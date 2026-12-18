@@ -101,6 +101,24 @@ def _load_snapshot(path: Path) -> dict:
     return snap
 
 
+RUNS = ROOT / "docs" / "evidence" / "runs.json"
+
+
+def _runs(path: Path = RUNS) -> list[dict]:
+    """仓库里那份 48 跑摘要（docs/evidence/runs.json）。
+
+    作品页的"点一格看一跑"直接用它：数字必须和验收表核对的是同一份，
+    不能再从 out/ 抄一遍（抄一遍就多一个会漂的副本）。
+    """
+    if not path.exists():
+        raise SystemExit(f"找不到 {path} —— 需要仓库里的 docs/evidence/runs.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    runs = data.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise SystemExit(f"{path} 结构不对：需要非空 runs 数组")
+    return runs
+
+
 def _layout_svg(outline: dict, w_px: int = 340) -> str:
     """用真实器件坐标画布局图。
 
@@ -199,6 +217,139 @@ def _area_svg(rows: list[dict], w_px: int = 720, h_px: int = 180) -> str:
     return "".join(out)
 
 
+RUNS_JS = """
+(function(){
+  var RUNS = __RUNS__;
+  var bar = document.getElementById('runbar');
+  var box = document.getElementById('run-detail');
+  function esc(v){
+    return String(v).replace(/[&<>"]/g, function(c){
+      return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;';
+    });
+  }
+  function has(v){ return v !== null && v !== undefined && v !== ''; }
+  function dash(v, suf){ return has(v) ? esc(v) + (suf || '') : '—'; }
+  function row(k, v){ return '<dt>' + k + '</dt><dd>' + v + '</dd>'; }
+  function signed(v){ return (v > 0 ? '+' : '') + v; }
+  function render(idx){
+    var r = RUNS[idx] || {};
+    var v = r.verdict || '无判定';
+    var vcls = r.verdict === 'PASS' ? 'ok' : (r.verdict === 'FAILED' ? 'warn' : '');
+    var h = [];
+    h.push('<div class="rdhead"><span class="mono">' + esc(r.run) + '</span>' +
+           '<span class="' + vcls + '">' + esc(v) + '</span></div>');
+    h.push('<dl class="kv">');
+    h.push(row('交付结论', r.delivery_state ? esc(r.delivery_state)
+      : '—（这一跑没落盘 delivery，四档结论 2026-12-14 才加）'));
+    var q = r.quality || {};
+    var qg = has(q.grade) ? esc(q.grade) : null;
+    var why = (q.reasons && q.reasons.length) ? '（' + esc(q.reasons.join(' / ')) + '）' : '';
+    h.push(row('质量门', qg ? qg + why : '—（当时还没有质量门）'));
+    var sg = r.sizeGate || {};
+    var tries = sg.tries || [];
+    var gate = '—（这一跑没有守门记录）';
+    if (tries.length) {
+      var parts = [];
+      for (var i = 0; i < tries.length; i++) {
+        var t = tries[i] || {};
+        var sz = t.sizeMm || ['?', '?'];
+        parts.push(esc(sz[0]) + '×' + esc(sz[1]) +
+          (t.hit ? '<span class="ok"> ✓</span>' : '<span class="warn"> ✗</span>'));
+      }
+      gate = (sg.hit ? '命中' : '未命中') + '，抽 ' + tries.length + ' 次：' + parts.join(' · ');
+    }
+    h.push(row('尺寸守门', gate));
+    var size = r.sizeMm ? esc(r.sizeMm[0]) + '×' + esc(r.sizeMm[1]) + ' mm' : '—';
+    if (has(r.areaMm2)) {
+      size += '　面积 ' + esc(r.areaMm2) + ' mm²（偏离中位 ' + signed(r.sizeDevPct) + '%）';
+    }
+    h.push(row('板框', size));
+    var pin = r.pin || {};
+    var pinTxt = pin.total ? esc(pin.matched) + '/' + esc(pin.total) : '—';
+    if (has(pin.allPins)) {
+      pinTxt += '　全板 ' + esc(pin.allPins) + ' 脚（规则内 ' + esc(pin.ruled) +
+                ' / 规则外 ' + esc(pin.unruled) + '）';
+    }
+    h.push(row('引脚复核', pinTxt));
+    var cl = pin.classified || {};
+    var clTxt = has(cl.allow)
+      ? '允许悬空 ' + esc(cl.allow) + ' · 缺陷 ' + esc(cl.forbid) + ' · 待定 ' +
+        esc(cl.decide) + ' · 未收录 ' + esc(cl.unknown)
+      : '—（这一跑没有名单判定）';
+    h.push(row('名单判定', clTxt));
+    var rt = r.routing || {};
+    h.push(row('布线', rt.total ? esc(rt.done) + '/' + esc(rt.total) + ' 网络' : '—'));
+    var d = r.drc || {};
+    var dTxt = has(d.errors) ? esc(d.errors) + ' 条' : '—';
+    if (has(d.blockers)) { dTxt += '（阻断 ' + esc(d.blockers) + '）'; }
+    if (d.verified === true) { dTxt += ' · 引擎已验证跑过'; }
+    else if (d.verified === false) { dTxt += ' · 未验证'; }
+    h.push(row('PCB DRC', dTxt));
+    var cost = has(r.viaCount) ? '过孔 ' + esc(r.viaCount) + ' 个 · 走线 ' + esc(r.traceLenMm) +
+               'mm（' + esc(r.traceSegs) + ' 段）' : '—（这一跑没有记录代价）';
+    h.push(row('布线代价', cost));
+    var prof = has(r.profile) ? esc(r.profile) + ' · 网格内 ' + esc(r.onGridPct) + '%' : '—';
+    h.push(row('线宽档位', prof));
+    if (has(r.note)) { h.push(row('附注', esc(r.note))); }
+    if (has(r.pcbError)) { h.push(row('pcbError', esc(r.pcbError))); }
+    h.push('</dl>');
+    box.innerHTML = h.join('');
+  }
+  function pick(idx){
+    render(idx);
+    var all = bar.querySelectorAll('.rb');
+    for (var k = 0; k < all.length; k++) {
+      var on = Number(all[k].getAttribute('data-i')) === idx;
+      var c = all[k].className.replace(' is-on', '');
+      all[k].className = on ? c + ' is-on' : c;
+      all[k].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+  bar.addEventListener('click', function(ev){
+    var el = ev.target;
+    while (el && el !== bar && (' ' + el.className + ' ').indexOf(' rb ') === -1) {
+      el = el.parentNode;
+    }
+    if (!el || el === bar) { return; }
+    pick(Number(el.getAttribute('data-i')));
+  });
+  pick(RUNS.length - 1);
+})();
+"""
+
+
+def _runs_explorer(runs: list[dict]) -> str:
+    """可交互的跑次浏览器：点一格，看那一跑落盘的原始摘要。
+
+    灵感来自社区里那些"打开就能上手试"的工作台作品：静态说明谁都会写，
+    把证据摊开让人自己翻、不挑好看的，才算真的可核对。每格的数字都来自
+    docs/evidence/runs.json，页面只负责显示，不重新判定、不补数字。
+    """
+    payload = json.dumps(runs, ensure_ascii=False, separators=(",", ":"))
+    payload = payload.replace("</", "<\\/")
+    order = sorted(range(len(runs)), key=lambda i: (runs[i]["n"], runs[i]["run"]))
+    btns = []
+    for i in order:
+        r = runs[i]
+        v = r.get("verdict")
+        cls = "rpass" if v == "PASS" else ("rfail" if v == "FAILED" else "rnone")
+        label = str(r["run"]).replace("ds1_", "")
+        btns.append(f'<button type="button" class="rb {cls}" data-i="{i}" '
+                    f'aria-pressed="false" title="{r["run"]}：{v or "无判定"}">{label}</button>')
+    n = len(runs)
+    p = sum(1 for r in runs if r.get("verdict") == "PASS")
+    f = sum(1 for r in runs if r.get("verdict") == "FAILED")
+    none_v = n - p - f
+    js = RUNS_JS.replace("__RUNS__", payload)
+    return f"""<h2>{n} 次真机跑，点开看每一跑的数字</h2>
+<p>同一句需求、同一份代码在真机上跑了 {n} 次：{p} PASS / {f} FAILED / {none_v} 无判定。
+不挑好看的 —— 点任意一格，下面就是那一跑落盘的原始摘要；没记录的项就写"当时没有"。</p>
+<div class="runbar" id="runbar" role="group" aria-label="按跑次查看证据">{''.join(btns)}</div>
+<div class="card" id="run-detail" aria-live="polite"></div>
+<script>{js}</script>
+"""
+
+
 CSS = """
 *{box-sizing:border-box}
 body{margin:0;background:#fbfaf7;color:#17181a;
@@ -237,12 +388,22 @@ pre{background:#1c1f24;color:#e6e3dc;border-radius:8px;padding:16px 18px;
 .note{font-size:13px;color:#6b6f76;border-left:2px solid #e8e4da;padding-left:14px;margin-top:18px}
 ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 .foot{margin-top:72px;padding-top:22px;border-top:1px solid #e8e4da;font-size:12.5px;color:#8a8578}
+.runbar{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 14px}
+.rb{font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:6px 7px;border:1px solid #e8e4da;
+  background:#fff;border-radius:5px;cursor:pointer;color:#4a4d52}
+.rb:hover{border-color:#1f4e79;color:#1f4e79}
+.rb.is-on{outline:2px solid #1f4e79;outline-offset:1px;color:#17181a}
+.rb.rfail{color:#b45309;border-color:#efd7ba}
+.rb.rnone{color:#9a958a;background:#f6f4ef}
+.rdhead{display:flex;align-items:baseline;gap:10px;margin-bottom:10px;font-size:15px}
+.rdhead .mono{font-weight:600}
+#run-detail{min-height:240px}
 @media(max-width:700px){.grid2,.board{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}
   h1{font-size:26px}.wrap{padding:36px 18px 64px}}
 """
 
 
-def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
+def build(run_dir: Path = Path("out/ds1_v47"), *, snapshot: Path = SNAPSHOT,
           from_snapshot: bool = False) -> str:
     live = (run_dir / "eda_project.json").exists()
     if from_snapshot or not live:
@@ -250,11 +411,16 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
         a = snap["run"]
         hist = snap["history"]
         source_label = f"<code>{snapshot.name}</code> 快照（取自 {snap.get('meta', {}).get('source', '?')}）"
+        # 跑次号取自快照记录的那一跑，不取自调用者的 --run：干净 clone 里没有 out/，
+        # 调用者传的路径可能只是个占位（以前固定写 out/ds1_v43，切到 v47 就写错了）。
+        run_ref = str(snap.get("meta", {}).get("run_dir") or run_dir.as_posix())
     else:
         a = _load(run_dir)
         hist = _history()
         source_label = (f"<code>{run_dir.as_posix()}/eda_project.json</code> 与 "
                         f"<code>out/ds1_v*/</code> 历史落盘")
+        run_ref = run_dir.as_posix()
+    runs = _runs()
     outline = a.get("pcb_outline") or {}
     q = a.get("pcb_quality") or {}
     det = q.get("detail") or {}
@@ -268,7 +434,7 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
     with_area = [r for r in hist if r.get("area")]
     passes = sum(1 for r in hist if r["verdict"] == "PASS")
     w_mm, h_mm = outline.get("sizeMm") or ["?", "?"]
-    _m = re.search(r"_v(\d+)", run_dir.as_posix())
+    _m = re.search(r"_v(\d+)", run_ref)
     run_n = int(_m.group(1)) if _m else max(r["n"] for r in hist)
     tries = sg.get("tries") or []
     hit = sg.get("hit")
@@ -305,7 +471,7 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
         ("散热孔", f"{a.get('pcb_via_snapshot')} 个保留",
          "覆铜会顺手把过孔一起清掉，而 DRC 不会因此报错。",
          "清铜时只删引擎自己加的孔，快照前后对比数量"),
-        ("线宽档位", f"{det.get('profile')} · 偏离 {det.get('onGridPct')}%",
+        ("线宽档位", f"{det.get('profile')} · 网格内 {det.get('onGridPct')}%",
          "\"能连上\"不等于\"能用\"：0.15mm 的信号线做出来是能跑，但不上产线。",
          "按网络类型分配宽度档，回读实测最窄 10mil / 8mil"),
     ]
@@ -369,6 +535,8 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
   <div class="stat"><b>{passes}/{len(hist)}</b><span>历史真机跑通过次数</span></div>
 </div>
 
+{_runs_explorer(runs)}
+
 <h2>每条指标，都能用另一种方式骗人</h2>
 <p>这是这一页最想让人看的部分。同样一个"通过"，取哪种口径可以得出完全相反的结论：</p>
 <div class="scroll"><table>
@@ -394,9 +562,9 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
 
 <h2>它明确不做的事</h2>
 <ul>
-  <li><b>不保证一次成功。</b>最近 {passes} 次里有失败，失败原因都留在 <code>out/</code> 里没删。</li>
+  <li><b>不保证一次成功。</b>历史 {len(hist)} 跑里 {len(hist) - passes} 跑没走到 PASS，失败原因都留在 <code>out/</code> 里没删。</li>
   <li><b>不接任意需求。</b>拓扑识别覆盖降压/升压/线性稳压 + 常见外设，认不出的会直说，不猜。</li>
-  <li><b>不替你拍板。</b>VBAT 接不接 3V3、保留脚 R 接不接，是取舍不是知识，工具只摆事实、给建议、把你的决定记下来。</li>
+  <li><b>不替你拍板。</b>拿不准的脚挂"待定"列出来，让你自己定，工具把决定记进名单（这一次跑：待定 {cl.get('decide', 0)} 个 —— SHT30 的保留脚 R 已按数据手册定案接 GND，不再挂待定）。</li>
   <li><b>不假装 DRC 是全部。</b>DRC 0 只说明引擎没报错，不说明这块板能过产线。</li>
 </ul>
 
@@ -415,7 +583,7 @@ def build(run_dir: Path = Path("out/ds1_v43"), *, snapshot: Path = SNAPSHOT,
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--run", default="out/ds1_v43")
+    ap.add_argument("--run", default="out/ds1_v47")
     # 默认输出到 showcase/ 而不是 out/：out/ 在 .gitignore 里（本地跑批产物），
     # 而这一页是要交付、要发布的东西，必须进仓库 —— 放在 out/ 下会被静默忽略，
     # 下次 clone 的人根本看不到"原来还有这一页"。

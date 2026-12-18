@@ -15,6 +15,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -94,6 +96,41 @@ class TestShowcaseSnapshot(unittest.TestCase):
         have = {str(r["n"]) for r in self.snap["history"]}
         missing = [n for n in refs if n not in have]
         self.assertEqual(missing, [], f"验收表引用了快照里没有的跑：{missing}")
+
+    # ---- 可交互跑次浏览器（社区借鉴：打开就能上手试）----------------
+
+    def test_snapshot_is_v47_and_page_shows_58_of_58(self):
+        """快照已切到 v47：R 脚定案后 58/58、待定 0；页面标题数字跟着走，不手抄。"""
+        self.assertIn("ds1_v47", self.snap["meta"]["run_dir"])
+        pc = self.snap["run"]["pin_check"]
+        self.assertEqual((pc["matched"], pc["total"]), (58, 58))
+        self.assertEqual(pc["unruled"]["classified"]["decide"], 0)
+        self.assertIn("58/58", self.page)
+        self.assertIn("v47", self.page)
+
+    def test_runs_explorer_lists_every_evidence_run(self):
+        """点一格的按钮数 = runs.json 的跑数；内嵌数据与 runs.json 完全相等（同一份证据）。"""
+        runs = json.loads((ROOT / "docs" / "evidence" / "runs.json")
+                          .read_text(encoding="utf-8"))["runs"]
+        self.assertIn('id="runbar"', self.page)
+        self.assertIn('id="run-detail"', self.page)
+        self.assertEqual(self.page.count('class="rb '), len(runs))
+        m = re.search(r"var RUNS = (\[.*?\]);\n", self.page, re.S)
+        self.assertIsNotNone(m, "页面里没找到内嵌的 RUNS 数据")
+        self.assertEqual(json.loads(m.group(1)), runs)
+
+    def test_embedded_js_passes_node_syntax_check(self):
+        """页面没有浏览器级回归，至少让 node 把内嵌脚本解析一遍（截图工具不可用时的底线）。"""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node")
+        m = re.search(r"<script>(.*?)</script>", self.page, re.S)
+        self.assertIsNotNone(m)
+        with tempfile.TemporaryDirectory(prefix="wc_js_") as td:
+            f = Path(td) / "page.js"
+            f.write_text(m.group(1), encoding="utf-8")
+            r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
 
 
 if __name__ == "__main__":

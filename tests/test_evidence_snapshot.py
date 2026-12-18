@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "docs" / "evidence" / "runs.json"
+OTHER = ROOT / "docs" / "evidence" / "other_wishes.json"
 EVIDENCE_README = ROOT / "docs" / "evidence" / "README.md"
 ACCEPT = ROOT / "docs" / "目标验收表.md"
 README = ROOT / "README.md"
@@ -195,6 +196,33 @@ class TestEvidenceSnapshot(unittest.TestCase):
         self.assertNotIn("覆铜（GND）已解决", txt)
         self.assertIn("PCB 是概率能力", txt)
         self.assertIn("p≈0.67", txt)
+
+    # ---- 非 DS1 的两次真机跑：泛化证据（2026-12-18）-------------------
+
+    def test_other_wishes_are_ready_and_clean(self):
+        """升压与 24V 输入降压各真机跑一次：都 READY/exit 0，引脚对得上、DRC 0。"""
+        data = json.loads(OTHER.read_text(encoding="utf-8"))
+        self.assertEqual(data["meta"]["count"], len(data["runs"]))
+        by = {r["run"]: r for r in data["runs"]}
+        self.assertEqual(set(by), {"boost_v1", "buck24_v1"})
+        for name, rec in by.items():
+            self.assertEqual(rec["verdict"], "PASS", name)
+            self.assertEqual(rec["delivery"]["state"], "READY", name)
+            self.assertEqual(rec["delivery"]["exit"], 0, name)
+            self.assertEqual(rec["pin"]["matched"], rec["pin"]["total"], name)
+            self.assertEqual(rec["drc"]["errors"], 0, name)
+            self.assertIn("wish", rec)
+        self.assertEqual((by["boost_v1"]["pin"]["matched"], by["boost_v1"]["pin"]["total"]),
+                         (17, 17))
+        self.assertEqual((by["buck24_v1"]["pin"]["matched"], by["buck24_v1"]["pin"]["total"]),
+                         (26, 26))
+        self.assertEqual(by["buck24_v1"]["sizeMm"], ["23.09", "24.34"])
+
+    def test_other_wishes_readme_mentions_both_runs(self):
+        txt = EVIDENCE_README.read_text(encoding="utf-8")
+        self.assertIn("other_wishes.json", txt)
+        self.assertIn("boost_v1", txt)
+        self.assertIn("buck24_v1", txt)
 
 
 if __name__ == "__main__":
