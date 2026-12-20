@@ -986,11 +986,32 @@ var WISHCAST_ROUTER = (function () {
     //   两条线的 net 都变成 XX，且仍是两个独立 primitive——标签即连通，不接触不并组。
     // 所以信号网络一律：引脚伸出一小段短线（不带名）+ 线端挂标签。
 
-    for (var n2 = 0; n2 < nets.length; n2++) {
-      var net2 = nets[n2];
-      if (flagKindOf(net2.net)) continue;
-      var items2 = resolveItems(net2);
-      if (!items2.length) continue;
+    // 处理顺序（busWiring 开启时）：≥3 脚的多脚信号网先于 2 脚网，多脚网之间脚数多者优先。
+    // 实测（buck 旋转后）：2 脚 BST 的直连线先排，横在 U1 下方把 SW 四脚干线
+    // 的通道占了（搭线/交叉罚分全落在干线上）→ SW 退化成 4 个孤立标签；
+    // 多脚网是结构主干，先给它通道，零碎两脚网再绕开。
+    // 同为多脚网时脚数多者优先（SW 4 脚先于 FB 3 脚）：FB 3 脚横跨两行时若先布，
+    // 会选"绕过第一行下方、竖线从元件缝隙穿过"的绕行树，把 SW 通道截断；
+    // SW 先占住芯片上方干线后，FB 退回标签短接（观感正常），不再抢主干通道。
+    // 总线未开启时保持原顺序。
+    var sigList = [];
+    for (var sn = 0; sn < nets.length; sn++) {
+      var sN = nets[sn];
+      if (flagKindOf(sN.net)) continue;
+      var sItems = resolveItems(sN);
+      if (!sItems.length) continue;
+      sigList.push({ net2: sN, items2: sItems, idx: sn });
+    }
+    if (BUS_ON) {
+      sigList.sort(function (a, b) {
+        var pa = a.items2.length >= 3 ? 0 : 1, pb = b.items2.length >= 3 ? 0 : 1;
+        var na = pa ? 0 : a.items2.length, nb = pb ? 0 : b.items2.length;
+        return pa - pb || nb - na || a.idx - b.idx;
+      });
+    }
+    for (var si2 = 0; si2 < sigList.length; si2++) {
+      var net2 = sigList[si2].net2;
+      var items2 = sigList[si2].items2;
 
       // 真实连线优先（opt-in）：≥3 脚的信号网先试 T 形干线树，整棵树只挂 1 个标签
       if (BUS_ON && items2.length >= 3) {

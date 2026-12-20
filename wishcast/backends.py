@@ -594,13 +594,25 @@ try {
         geo = peelVal(await eda.lib_Symbol.getGeometry(symUuid, res.dev.libraryUuid || libUuid));
       } catch (e) { out.symbolGeoErr = (out.symbolGeoErr || '') + d.ref + ' ' + String((e && e.message) || e).slice(0, 60) + '; '; }
     }
-    // 输入连接器旋转 180°（d.rot 由 Python 侧按「接口 + 组 0」标记）：
-    // 符号几何是未旋转的库坐标，这里同步做 180° 变换（坐标取反、包围盒 min/max 互换），
-    // 保证装箱与避障用的始终是旋转后的真实占位；放置后的引脚绝对坐标由
-    // sch_SourcePrimitiveComponent.get 实测返回，布线器天然拿到正确几何。
+    // 功率芯片自动摆向（layout.js pickRot）：库符号里 SW 在左、IN/VIN 在右的
+    // 功率芯片（MP1584/MT3608 实测）与"左进右出"信号流排布反向，转 180° 后
+    // 输入脚朝左、SW 脚朝右，SW 四脚干线不必再绕过芯片一圈。
+    // （2026-12-20 启用：配合 D1 排在 L1 前给 VOUT 让出干线端外通道 + 多脚信号网
+    //   按脚数多者优先布线，SW 四脚在旋转后稳定走 T 形干线，不再退化。）
+    if (!d.rot && geo && Array.isArray(geo.pins)) {
+      const autoRot = WISHCAST_LAYOUT.pickRot(geo.pins);
+      if (autoRot) d.rot = autoRot;
+    }
+    // 旋转 180°（输入连接器 / 功率芯片）：符号几何是未旋转的库坐标，这里同步做 180° 变换
+    // （坐标取反、包围盒 min/max 互换、出脚边 left↔right/top↔bottom），保证装箱与避障
+    // 用的始终是旋转后的真实占位；放置后的引脚绝对坐标由 sch_SourcePrimitiveComponent.get
+    // 实测返回，布线器天然拿到正确几何。
     if (d.rot === 180 && geo) {
       if (Array.isArray(geo.pins)) {
-        geo.pins = geo.pins.map((p) => Object.assign({}, p, { x: -p.x, y: -p.y }));
+        const flipSide = (s) => (s === 'left' ? 'right' : s === 'right' ? 'left'
+                               : s === 'top' ? 'bottom' : s === 'bottom' ? 'top' : s);
+        geo.pins = geo.pins.map((p) => Object.assign({}, p, {
+          x: -p.x, y: -p.y, side: p.side ? flipSide(p.side) : p.side }));
       }
       const flip = (b) => (b ? { minX: -b.maxX, maxX: -b.minX, minY: -b.maxY, maxY: -b.minY } : b);
       geo.fullBBox = flip(geo.fullBBox);
@@ -683,6 +695,10 @@ try {
     pending.map((it) => ({ ref: it.d.ref, grp: grpOf(it.d), w: it.w, h: it.h,
                            minX: it.minX, minY: it.minY })),
     PG, { grid: snapG,
+          // 附属行（反馈/补偿/去耦）左端跟随首行主芯片左缘，不再被逐行居中甩到
+          // 图纸另一侧（见 layout.js anchorRows）
+          anchorRows: CFG.anchorRows === true,
+          gapY: CFG.gapY || undefined,
           // 左下角设计说明区（x≈70..400, y≈82..245）不能被元件压住：
           // 给 pack 一个避让矩形，整块内容必要时上移，观感上说明文字始终独立可读
           reserve: CFG.sheet ? [{ x1: 40, y1: 40, x2: 420, y2: 255 }] : [] });
@@ -1587,6 +1603,17 @@ class LcedaBackend:
 
     # ---- 生成 ------------------------------------------------------------
     @staticmethod
+    def _is_power_only(bom: list[dict[str, Any]] | None) -> bool:
+        """纯电源小板（单颗电源芯片 + 周边，不含 MCU/接口/传感器）。"""
+        if not bom:
+            return False
+        refs = {str(b.get("ref") or "").upper() for b in bom}
+        parts = " ".join(str(b.get("part") or "") for b in bom).upper()
+        return refs <= {"U1", "L1", "D1", "R_FB1", "R_FB2", "C_IN", "C_OUT",
+                        "C_BST", "R_COMP", "C_COMP"} and any(
+            t in parts for t in ("MT3608", "MP1584", "AMS1117"))
+
+    @staticmethod
     def _dev_group(item: dict[str, Any], bom: list[dict[str, Any]] | None = None) -> int:
         """原理图功能分组序号（只影响摆位观感，不参与电气）。
 
@@ -1597,12 +1624,12 @@ class LcedaBackend:
         同组内保持 BOM 声明顺序（本身就是信号流向）。
 
         纯电源小板（BOM 只有单颗电源芯片 + 周边，不含 MCU/接口/传感器）改用
-        **信号流分组**（2026-12-18 原理图优化）：
-          1 输入电容 C_IN + 主功率级（U1/L1/D1/C_BST）→
-          2 补偿网络（R_COMP/C_COMP）→ 3 反馈与输出（R_FB1/R_FB2/C_OUT）
-          C_IN 单独成 0 组时与主功率级之间要留 GROUP_GAP(190)，一行差几单位装不下
-          就被挤到另一行（buck 实测 C_IN 独自占顶行、VIN 总线得绕整张图去连它）；
-          与主功率级同组后同一行按信号流 C_IN→U1→L1→D1→C_BST 排开。
+        **信号流分组**（2026-12-18 原理图优化；2026-12-19 第二版）：
+          1 主功率链：输入电容 C_IN + 主功率级（U1/C_BST/L1/D1）
+          2 补偿与反馈输出（R_COMP/C_COMP/R_FB1/R_FB2/C_OUT）
+        第二版把原来拆成 2（补偿）和 3（反馈/输出）的两组合并到 2：反馈分压与
+        补偿网络本来就是贴着主芯片 FB/COMP 脚摆的一组，分成两组的后果是组间
+        GROUP_GAP(190) 把它们推成左右隔很远的两截。
         """
         ref = str(item.get("ref") or "").upper()
         kind = str(item.get("kind") or "")
@@ -1613,18 +1640,18 @@ class LcedaBackend:
                                   "C_BST", "R_COMP", "C_COMP"}
             parts = " ".join(str(b.get("part") or "") for b in bom).upper()
             if power_only and any(t in parts for t in ("MT3608", "MP1584", "AMS1117")):
-                if ref in {"C_IN", "U1", "L1", "D1", "C_BST"}:
+                if ref in {"C_IN", "U1", "C_BST", "L1", "D1"}:
                     return 1
-                if ref in {"R_COMP", "C_COMP"}:
+                if ref in {"R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"}:
                     return 2
-                if ref in {"R_FB1", "R_FB2", "C_OUT"}:
-                    return 3
         if kind == "connector":
             return 0 if ref == "J1" else 3
         if ref.startswith("R_CC"):
             return 0
         if kind == "capacitor" and ("去耦" in reason or "稳压" in reason):
-            return 2
+            # 去耦电容跟主芯片同组就近摆（第二版）：单独成组会被 GROUP_GAP 甩到
+            # 另一行远端（CH340 板实测 C_VCC/C_V3 离 U1 半张图，只靠标签连）
+            return 1
         return 1
 
     @classmethod
@@ -1640,19 +1667,31 @@ class LcedaBackend:
             groups[str(b.get("ref") or "")] = cls._dev_group(b, bom)
         refs_u = [str(b.get("ref") or "").upper() for b in bom]
         parts = " ".join(str(b.get("part") or "") for b in bom).upper()
-        power_order = ["C_IN", "U1", "L1", "D1", "C_BST",
+        power_order = ["C_IN", "U1", "C_BST", "L1", "D1",
                        "R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"]
         power_only = (set(refs_u) <= set(power_order) and
                       any(t in parts for t in ("MT3608", "MP1584", "AMS1117")))
         if power_only:
+            if "MP1584" in parts:
+                # 降压拓扑 SW→D1(阴极)→L1→VOUT：D1 排在 L1 前（都在主功率组内）。
+                # 顺序反过来（L1 在 D1 前）时 L1 的 VOUT 右脚位于 SW 四脚干线中段下方，
+                # VOUT 总线竖线必穿过 SW 水平干线被拒；D1 前置后 VOUT 从干线右端之外
+                # 的 L1 右脚引出，SW/VOUT 两条 T 形干线各自成树、互不交叉。
+                power_order = ["C_IN", "U1", "C_BST", "D1", "L1",
+                               "R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"]
             # 同组内按信号流顺序（BOM 原序常把 C_IN 排在 L1/D1 之后）
             rank = {r: i for i, r in enumerate(power_order)}
             order = sorted(range(len(bom)),
                            key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1),
                                           rank.get(refs_u[i], 99), i))
         else:
+            # 去耦电容贴主芯片对应引脚侧：C_V3 接左侧 V3 脚排芯片前，C_VCC 接
+            # 右侧 VCC 脚排芯片后（CH340 板实测：两电容不再一起挂在芯片同一侧）。
+            # 其它元件 rank 都是 0，仍按 BOM 原序稳定排序。
+            side_rank = {"C_V3": -1, "C_VCC": 1}
             order = sorted(range(len(bom)),
-                           key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1), i))
+                           key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1),
+                                          side_rank.get(refs_u[i], 0), i))
         return groups, [str(bom[i].get("ref") or "") for i in order]
 
     # ---------------- 图纸信息（标题/设计说明） ----------------
@@ -2367,6 +2406,11 @@ class LcedaBackend:
             "routeMode": route_mode,
             # 多脚网络真实连线（T 形干线树）：信号/电源 ≥3 脚同网优先整棵树 + 1 个标签/符号
             "busWiring": True,
+            # 布局：附属行左端对齐首行主芯片（见 layout.js anchorRows）
+            "anchorRows": True,
+            # 纯电源板行距加大（60→140）：两行铺开占满图纸中段，行间也留得下
+            # 反馈/输出的连线通道；接口板（uart 等）保持 60，J1 与 U1 不能离远
+            "gapY": 140 if self._is_power_only(bom) else None,
             # 图纸信息：原理图/板/图页改名 + 标题栏 + 左下角设计说明（不参与电气）
             "sheet": sheet,
             # 自愈开关：引脚复核发现错接后，删掉污染源并重画（--no-repair 可关）

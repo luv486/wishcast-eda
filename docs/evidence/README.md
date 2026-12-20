@@ -134,6 +134,19 @@ EOF
 
 配套规则与验收见 `docs/2026-12-19_0030_原理图优化_信号流布局_真实连线_图纸信息.md`、`docs/目标验收表.md` G50。
 
+## 原理图优化第二版对照图（`sch_opt/`，2026-12-20）
+
+功率芯片自动旋转（输入朝左、SW 朝右）+ 降低板 D1 前置给 VOUT 让通道 + 多脚信号网按脚数优先；
+只做原理图阶段（`--no-pcb`）：
+
+| 文件 | 板型 / 工程 UUID | 看点 |
+|---|---|---|
+| `sch_opt/buck_opt8.png` | 降压 `a9517fa658c64d9382e6dbbc4caef0cd` | U1 旋转后 SW 朝右，SW 12 段 T 形干线（连 U1→C_BST→D1→L1）、VOUT 9 段（连 L1 右脚→R_FB1/C_OUT），26/26、无自愈、DRC warn 2（固有） |
+| `sch_opt/boost_opt7.png` | 升压 `778033dbeece49f0a7a4af4463242a38` | U1 旋转后 VIN 10 段 + SW 9 段两棵树保持；17/17、无自愈、DRC warn 1 |
+| `sch_opt/uart_opt4.png` | 串口 `8a92d76a1e2a4cce92a895bd7d4d5c3b` | 回归：布局/走线同 uart_opt2，29/29、无自愈、DRC warn 1 |
+
+配套规则与验收见 `docs/2026-12-20_1100_原理图优化第二版_芯片旋转与干线通道.md`、`docs/目标验收表.md` G51。
+
 ## 没有入库的
 
 - 完整 `eda_project.json`、Gerber、PCB 工程 UUID —— 体积与隐私考量，留在本机 `out/`

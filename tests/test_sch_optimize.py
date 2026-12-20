@@ -40,37 +40,55 @@ class LayoutPlanTest(unittest.TestCase):
         self.assertEqual(grp["U1"], 1)
         self.assertEqual(grp["L1"], 1)
         self.assertEqual(grp["D1"], 1)
-        self.assertEqual(grp["R_FB1"], 3)
-        self.assertEqual(grp["R_FB2"], 3)
-        self.assertEqual(grp["C_OUT"], 3)
-        self.assertEqual(order[:4], ["C_IN", "U1", "L1", "D1"])
-        self.assertLess(order.index("U1"), order.index("R_FB1"))
-        self.assertLess(order.index("R_FB1"), order.index("C_OUT"))
+        # 反馈分压与输出电容同组（原 3 组并入 2 组，不再隔 GROUP_GAP）
+        self.assertEqual(grp["R_FB1"], 2)
+        self.assertEqual(grp["R_FB2"], 2)
+        self.assertEqual(grp["C_OUT"], 2)
+        self.assertEqual(order, ["C_IN", "U1", "L1", "D1", "R_FB1", "R_FB2", "C_OUT"])
 
     def test_buck_has_comp_group_between_power_and_fb(self):
         _, _, grp, order = _plan("24V转5V，输出电流1A的降压模块")
         self.assertEqual(grp["C_IN"], 1)
         self.assertEqual(grp["C_BST"], 1)
+        # 补偿/反馈/输出在同一附属组里紧邻摆（第二行），不再分 2/3 两组被拉开
         self.assertEqual(grp["R_COMP"], 2)
         self.assertEqual(grp["C_COMP"], 2)
-        self.assertEqual(grp["R_FB1"], 3)
-        self.assertEqual(grp["C_OUT"], 3)
-        # 主功率级一行按信号流排：C_IN → U1 → L1 → D1 → C_BST
-        self.assertEqual(order[:5], ["C_IN", "U1", "L1", "D1", "C_BST"])
+        self.assertEqual(grp["R_FB1"], 2)
+        self.assertEqual(grp["C_OUT"], 2)
+        # 主功率级一行按信号流排：C_IN → U1 → C_BST → D1 → L1
+        # 降压拓扑 SW→D1(阴极)→L1→VOUT：D1 在 L1 前，VOUT 从干线右端之外的 L1 右脚引出，
+        # VOUT 竖线不再与 U1 旋转后朝右的 SW 四脚干线十字交叉（交叉会被罚 300 退化成孤标签）
+        self.assertEqual(order[:5], ["C_IN", "U1", "C_BST", "D1", "L1"])
+        self.assertEqual(order[5:], ["R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"])
         self.assertLess(order.index("C_COMP"), order.index("R_FB1"))
 
-    def test_usb_uart_grouping_unchanged(self):
+    def test_boost_keeps_inductor_before_diode(self):
+        # 升压拓扑 VIN→L1→SW→D1→VOUT：L1 在 D1 前不变，SW 三脚干线从 U1 朝右的 SW 脚引出
+        _, _, _, order = _plan("5V转12V，输出电流1A的升压模块")
+        self.assertLess(order.index("L1"), order.index("D1"))
+
+    def test_usb_uart_decap_with_ic(self):
         _, _, grp, order = _plan("USB转串口小板")
         self.assertEqual(grp["J1"], 0)
         self.assertEqual(grp["R_CC1"], 0)
         self.assertEqual(grp["R_CC2"], 0)
         self.assertEqual(grp["U1"], 1)
-        self.assertEqual(grp["C_VCC"], 2)
-        self.assertEqual(grp["C_V3"], 2)
+        # 去耦电容与主芯片同组（原 2 组被甩到另一行远端），并按所接引脚侧分列
+        # 芯片两侧：C_V3(V3 脚在左) 在 U1 前、C_VCC(VCC 脚在右) 在 U1 后
+        self.assertEqual(grp["C_VCC"], 1)
+        self.assertEqual(grp["C_V3"], 1)
         self.assertEqual(grp["J2"], 3)
-        # 按组排序后同组内保持 BOM 原序
-        self.assertEqual(order[:3], ["J1", "R_CC1", "R_CC2"])
-        self.assertEqual(order[-1], "J2")
+        self.assertEqual(order, ["J1", "R_CC1", "R_CC2", "C_V3", "U1", "C_VCC", "J2"])
+        self.assertLess(order.index("C_V3"), order.index("U1"))
+        self.assertLess(order.index("U1"), order.index("C_VCC"))
+
+    def test_power_only_flag(self):
+        _, bom_buck, _, _ = _plan("24V转5V，输出电流1A的降压模块")
+        _, bom_boost, _, _ = _plan("5V转12V，输出电流1A的升压模块")
+        _, bom_uart, _, _ = _plan("USB转串口小板")
+        self.assertTrue(LcedaBackend._is_power_only(bom_buck))
+        self.assertTrue(LcedaBackend._is_power_only(bom_boost))
+        self.assertFalse(LcedaBackend._is_power_only(bom_uart))
 
 
 class SheetMetaTest(unittest.TestCase):
@@ -124,9 +142,12 @@ class SheetMetaTest(unittest.TestCase):
 class TemplateWiringTest(unittest.TestCase):
     def test_template_reads_sheet_and_bus_switch(self):
         for token in ("CFG.busWiring === true", "CFG.sheet", "SH.notes",
+                      "anchorRows: CFG.anchorRows === true",
+                      "gapY: CFG.gapY || undefined",
                       "modifySchematicName", "modifySchematicPageName",
                       "modifySchematicPageTitleBlock", "modifyBoardName",
-                      "sch_PrimitiveText.create", "rt.segments"):
+                      "sch_PrimitiveText.create", "rt.segments",
+                      "WISHCAST_LAYOUT.pickRot(geo.pins)"):
             self.assertIn(token, _JS_TEMPLATE, f"生成模板缺少接线：{token}")
 
 

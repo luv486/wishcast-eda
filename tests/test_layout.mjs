@@ -242,6 +242,67 @@ console.log('[10] 避让区');
   }
 }
 
+// ---------------------------------------------------------------------------
+// 11) 功率芯片摆向 pickRot：SW 在左、IN/VIN 在右 → 180°（输入左、输出右）
+// ---------------------------------------------------------------------------
+console.log('[11] pickRot 功率芯片摆向');
+{
+  const pr = WISHCAST_LAYOUT.pickRot;
+  // MP1584EN：SW(-50,15) 在左、VIN(50,5) 在右 → 要转
+  check(pr([{ pinName: 'SW', x: -50, y: 15 }, { pinName: 'VIN', x: 50, y: 5 }]) === 180,
+    'MP1584EN(SW 左/VIN 右) 应转 180°');
+  // MT3608：SW 在左、IN 在右 → 要转
+  check(pr([{ pinName: 'IN', x: 40, y: 0 }, { pinName: 'SW', x: -40, y: 10 }]) === 180,
+    'MT3608(SW 左/IN 右) 应转 180°');
+  // SW 已在右、输入在左 → 不转
+  check(pr([{ pinName: 'SW', x: 50, y: 15 }, { pinName: 'VIN', x: -50, y: 5 }]) === 0,
+    'SW 在右/IN 在左时不应再转');
+  // 无 SW 脚（CH340C 等）→ 不转
+  check(pr([{ pinName: 'TXD', x: -45, y: 25 }, { pinName: 'VCC', x: 45, y: 35 }]) === 0,
+    '无 SW 脚的芯片不应旋转');
+  check(pr([]) === 0 && pr(null) === 0, '空引脚列表应返回 0');
+}
+
+// ---------------------------------------------------------------------------
+// 12) anchorRows：第二行左端对齐首行最宽元件（主芯片）左缘；放不下回退居中
+// ---------------------------------------------------------------------------
+console.log('[12] anchorRows 附属行对齐主芯片');
+{
+  const mk = () => [
+    part('U1', 1, 300, 60), part('A1', 1, 200, 10),
+    part('B1', 2, 200, 10), part('B2', 2, 200, 10),
+  ];
+  const plain = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID });
+  const picked = WISHCAST_LAYOUT.pack(mk(), PAGE, { grid: GRID, anchorRows: true });
+  const f = (l, r) => l.items.find((it) => it.ref === r);
+  check(f(plain, 'U1').box.y1 !== f(plain, 'B1').box.y1, '夹具应分成两行');
+  check(Math.abs(f(plain, 'B1').box.x1 - f(plain, 'U1').box.x1) > GRID,
+    '未开启 anchorRows 时第二行居中，不应与 U1 左缘对齐');
+  check(Math.abs(f(picked, 'B1').box.x1 - f(picked, 'U1').box.x1) <= 1e-9,
+    `anchorRows 时 B1 左缘 ${f(picked, 'B1').box.x1} 应等于 U1 左缘 ${f(picked, 'U1').box.x1}`);
+  check(picked.warn.length === 0, 'anchorRows 不应产生出图告警');
+  // 放不下（第二行比第一行长很多，右移会越界）→ 保持原居中
+  const wide = () => [
+    part('U1', 1, 100, 60), part('B1', 2, 450, 10), part('B2', 2, 450, 10),
+  ];
+  const w = WISHCAST_LAYOUT.pack(wide(), PAGE, { grid: GRID, anchorRows: true });
+  const x2 = Math.max(...w.items.map((it) => it.box.x2));
+  check(x2 <= PAGE.w - 70 + 1e-9, '退回居中的行不应越出右边界');
+}
+
+// ---------------------------------------------------------------------------
+// 13) 行内垂直居中：先放的小元件不能因为后放的高芯片把行撑高而掉到行底
+// ---------------------------------------------------------------------------
+console.log('[13] 行内垂直居中（混合高度）');
+{
+  const items = [part('C1', 1, 40, 10), part('U1', 1, 80, 90)];
+  const lay = WISHCAST_LAYOUT.pack(items, PAGE, { grid: GRID });
+  const c = lay.items.find((it) => it.ref === 'C1');
+  const u = lay.items.find((it) => it.ref === 'U1');
+  const cy = (it) => (it.box.y1 + it.box.y2) / 2;
+  check(Math.abs(cy(c) - cy(u)) <= GRID, `行内中心不一致：C1 ${cy(c)} vs U1 ${cy(u)}`);
+}
+
 if (failures) {
   console.error(`\n${failures} 项失败`);
   process.exit(1);

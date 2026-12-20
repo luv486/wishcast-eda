@@ -74,6 +74,26 @@ var WISHCAST_LAYOUT = (function () {
     return out;
   }
 
+  // 主功率芯片的摆向（0 或 180°）：
+  // 库符号 MP1584EN / MT3608 都是 SW 在左、IN(VIN) 在右；原理图习惯"输入在左、
+  // 输出在右"，正放时 SW 侧的 L1/D1 全部排在芯片反侧，SW 线只能从芯片顶上绕一圈
+  // （buck 实测）。把 SW 在左、IN/VIN 在右的符号转 180°，输入脚朝左、SW 朝右，
+  // 和信号流布局（C_IN → U1 → L1 → D1）同向。没有 SW 脚或朝向本来就对的返回 0。
+  function pickRot(pins) {
+    if (!pins || !pins.length) return 0;
+    var sw = null, inp = null;
+    for (var i = 0; i < pins.length; i++) {
+      var nm = String(pins[i].pinName || pins[i].name || '').toUpperCase().replace(/\s+/g, '');
+      if (!sw && (nm === 'SW' || nm === 'SW1' || nm === 'LX' || nm === 'SWO')) sw = pins[i];
+      if (!inp && (nm === 'VIN' || nm === 'IN' || nm === 'IN1' || nm === 'VIN1')) inp = pins[i];
+    }
+    if (!sw || !inp) return 0;
+    // SW 在输入脚的左侧（库符号 SW 在左、IN/VIN 在右）才转：比较两脚 x 相对大小，
+    // 不依赖坐标原点是符号中心还是页面绝对坐标（真机取相对几何、离线 dump 是绝对坐标）
+    if (sw.x < inp.x) return 180;
+    return 0;
+  }
+
   function pack(items, page, opts) {
     opts = opts || {};
     var PG = page || { w: 1169, h: 826 };
@@ -129,6 +149,7 @@ var WISHCAST_LAYOUT = (function () {
       var boxCy = rowTop + Math.max(rowH, it.h) / 2;
       var ox = snapTo(curX - it.minX, g);
       var oy = snapTo(boxCy - (it.minY + it.h / 2), g);
+      it._minY = it.minY;
       it.x = ox;
       it.y = oy;
       it.box = { x1: ox + it.minX, y1: oy + it.minY, x2: ox + it.minX + it.w, y2: oy + it.minY + it.h };
@@ -170,6 +191,23 @@ var WISHCAST_LAYOUT = (function () {
         }
       }
       for (var k3 = 0; k3 < garr.items.length; k3++) place(garr.items[k3]);
+    }
+
+    // 行内垂直居中校正：place 时行高是随放置增量增长的，先放的小元件按当时的
+    // 临时行高对齐，后面高的主芯片把行撑高后它就掉到行底（uart 实测 C_V3 掉到
+    // U1 下方 35）。全部放完按最终行高重算一遍，再把 y 吸附回网格。
+    for (var rv0 = 0; rv0 < rows.length; rv0++) {
+      var rowV = rows[rv0];
+      if (!rowV.items.length) continue;
+      for (var rv1 = 0; rv1 < rowV.items.length; rv1++) {
+        var itV = rowV.items[rv1];
+        var oyV = snapTo(rowV.top + rowV.h / 2 - (itV._minY + itV.h / 2), g);
+        var dyV = oyV - itV.y;
+        if (!dyV) continue;
+        itV.y = oyV;
+        itV.box = { x1: itV.box.x1, y1: itV.box.y1 + dyV,
+                    x2: itV.box.x2, y2: itV.box.y2 + dyV };
+      }
     }
 
     // 行顺序翻转：上面按 y 递增（从下往上）叠行，第一组会落到图纸最下面，
@@ -220,19 +258,50 @@ var WISHCAST_LAYOUT = (function () {
         iq.box = { x1: iq.box.x1 + dxr, y1: iq.box.y1, x2: iq.box.x2 + dxr, y2: iq.box.y2 };
       }
     }
-    // 重算 maxRight（行内平移后最右边界）
-    maxRight = MARGIN_X;
-    for (var r2 = 0; r2 < rowList.length; r2++) {
-      for (var q2 = 0; q2 < rowList[r2].items.length; q2++) {
-        maxRight = Math.max(maxRight, rowList[r2].items[q2].box.x2);
+    // 行锚定（opts.anchorRows）：第二行起左端对齐首行最宽元件（主芯片）的左缘，
+    // 让反馈/补偿/去耦这些附属行跟着芯片在图纸上的位置排，而不是各自居中漂到
+    // 图纸另一边（buck 实测：行 2 的 R_COMP 被居中到 C_IN 下方，COMP 线横穿 U1
+    // 一整页才接到芯片右侧的 COMP 脚）。放不下（越出可用区）就保持居中。
+    if (opts.anchorRows === true && rowList.length > 1) {
+      var row0a = rowList[0];
+      var widestA = null;
+      for (var a0 = 0; a0 < row0a.items.length; a0++) {
+        if (!widestA || row0a.items[a0].w > widestA.w) widestA = row0a.items[a0];
+      }
+      if (widestA) {
+        for (var a1 = 1; a1 < rowList.length; a1++) {
+          var rrA = rowList[a1];
+          var mnA = Infinity, mxA = -Infinity;
+          for (var a2 = 0; a2 < rrA.items.length; a2++) {
+            mnA = Math.min(mnA, rrA.items[a2].box.x1);
+            mxA = Math.max(mxA, rrA.items[a2].box.x2);
+          }
+          var shA = snapTo(widestA.box.x1 - mnA, g);
+          if (!shA) continue;
+          if (mnA + shA < MARGIN_X - 1e-6 || mxA + shA > PG.w - MARGIN_X + 1e-6) continue;
+          for (var a3 = 0; a3 < rrA.items.length; a3++) {
+            rrA.items[a3].x += shA;
+            rrA.items[a3].box = { x1: rrA.items[a3].box.x1 + shA, y1: rrA.items[a3].box.y1,
+                                  x2: rrA.items[a3].box.x2 + shA, y2: rrA.items[a3].box.y2 };
+          }
+        }
       }
     }
 
-    // 内容整体居中：横向平移到可用区中间，纵向在上下留白之间居中
-    var usedW = maxRight - MARGIN_X;
-    var usedH = (rowTop + rowH) - MARGIN_TOP;
-    var dx = snapTo(Math.max(0, (PG.w - 2 * MARGIN_X - usedW) / 2), g);
-    var dy = snapTo(Math.max(0, (PG.h - MARGIN_TOP - MARGIN_BOTTOM - usedH) / 2), g);
+    // 内容整体居中：按实际外轮廓平移到可用区正中（锚定后左右边界可能不再是 MARGIN_X）
+    var minLeft = Infinity, maxRight = -Infinity, minBottom = Infinity, maxTop = -Infinity;
+    for (var b0 = 0; b0 < items.length; b0++) {
+      var ix0 = items[b0];
+      minLeft = Math.min(minLeft, ix0.box.x1);
+      maxRight = Math.max(maxRight, ix0.box.x2);
+      minBottom = Math.min(minBottom, ix0.box.y1);
+      maxTop = Math.max(maxTop, ix0.box.y2);
+    }
+    var usedW = maxRight - minLeft;
+    var usedH = maxTop - minBottom;
+    var dx = snapTo(Math.max(0, (PG.w - 2 * MARGIN_X - usedW) / 2 + (MARGIN_X - minLeft)), g);
+    var dy = snapTo(Math.max(0, (PG.h - MARGIN_TOP - MARGIN_BOTTOM - usedH) / 2
+                                 + (MARGIN_TOP - minBottom)), g);
     if (dx || dy) {
       for (var m = 0; m < items.length; m++) {
         items[m].x += dx;
@@ -292,5 +361,5 @@ var WISHCAST_LAYOUT = (function () {
     };
   }
 
-  return { pack: pack, snapTo: snapTo };
+  return { pack: pack, snapTo: snapTo, pickRot: pickRot };
 })();

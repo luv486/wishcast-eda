@@ -46,6 +46,51 @@ const out = L.pack(input.items, input.page, input.opts || {});
 process.stdout.write(JSON.stringify(out));
 """
 
+# 自动摆向（pickRot）：与真机模板同一份 layout.js 规则
+NODE_PICKROT = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const L = (new Function(src + '\nreturn WISHCAST_LAYOUT;'))();
+const inp = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+process.stdout.write(JSON.stringify(inp.map((pins) => L.pickRot(pins))));
+"""
+
+
+def apply_auto_rot(payload: dict, layout_js: Path, tmp: Path) -> dict:
+    """模拟真机的自动摆向（layout.js pickRot）：SW 在左/IN 在右的功率芯片转 180°。
+
+    真机上旋转由 add({rotation: 180}) 完成，引脚绝对坐标由 EDA 回读；
+    离线预览要看到同一张图，就必须把符号几何（引脚相对坐标/本体框/出脚边）
+    一起按 180° 变换，否则布线器拿到的还是未旋转的引脚。
+    """
+    in_json = tmp / "pickrot_in.json"
+    in_json.write_text(json.dumps([c.get("pins") or [] for c in payload["components"]],
+                                  ensure_ascii=False), encoding="utf-8")
+    runner = tmp / "pickrot_runner.js"
+    runner.write_text(NODE_PICKROT, encoding="utf-8")
+    p = subprocess.run(["node", str(runner), str(layout_js), str(in_json)],
+                       capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0:
+        raise SystemExit("node 跑 pickRot 失败：\n" + p.stderr[:2000])
+    rots = json.loads(p.stdout)
+    side_flip = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
+    for c, r in zip(payload["components"], rots):
+        if r != 180:
+            continue
+        cx, cy = c["x"], c["y"]
+        for pin in c["pins"]:
+            dx, dy = pin["x"] - cx, pin["y"] - cy
+            pin["x"], pin["y"] = cx - dx, cy - dy
+            sd = str(pin.get("side") or "").lower()
+            if sd in side_flip:
+                pin["side"] = side_flip[sd]
+        b = c.get("bbox")
+        if b:
+            c["bbox"] = {"x1": 2 * cx - b["x2"], "y1": 2 * cy - b["y2"],
+                         "x2": 2 * cx - b["x1"], "y2": 2 * cy - b["y1"]}
+        c["rot"] = 180
+    return payload
+
 
 def run_layout(layout_js: Path, items: list, page: dict, opts: dict, tmp: Path) -> dict:
     in_json = tmp / "layout_in.json"
@@ -401,6 +446,11 @@ def main() -> int:
     ap.add_argument("--group-gap", type=int, default=None, help="覆盖 groupGap")
     ap.add_argument("--layout", default=str(REPO / "wishcast" / "layout.js"))
     ap.add_argument("--bus", action="store_true", help="启用多脚网络 T 形干线真实连线")
+    ap.add_argument("--auto-rot", action="store_true",
+                    help="模拟功率芯片自动旋转 180°（layout.js pickRot；真机已启用）")
+    ap.add_argument("--anchor", action="store_true",
+                    help="重排时启用 anchorRows：附属行左端对齐首行主芯片左缘")
+    ap.add_argument("--gap-y", type=int, default=None, help="覆盖 gapY（默认 60）")
     ap.add_argument("--reserve", action="store_true",
                     help="重排时保留左下角设计说明避让区（同生成模板）")
     args = ap.parse_args()
@@ -411,6 +461,8 @@ def main() -> int:
         payload["busWiring"] = True
     tmp = Path("D:/ai_work/tmp/sch_prev")
     tmp.mkdir(parents=True, exist_ok=True)
+    if args.auto_rot:
+        payload = apply_auto_rot(payload, Path(args.layout), tmp)
     if args.relayout:
         if not args.wish:
             raise SystemExit("--relayout 需要 --wish（分组必须来自真机同一份 _layout_plan）")
@@ -421,6 +473,10 @@ def main() -> int:
             opts["gapX"] = args.gap_x
         if args.group_gap is not None:
             opts["groupGap"] = args.group_gap
+        if args.anchor:
+            opts["anchorRows"] = True
+        if args.gap_y is not None:
+            opts["gapY"] = args.gap_y
         grp_of, order = groups_from_wish(args.wish)
         missing = [c["ref"] for c in payload["components"] if c["ref"] not in grp_of]
         if missing:
