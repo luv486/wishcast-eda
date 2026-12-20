@@ -229,8 +229,9 @@ var WISHCAST_ROUTER = (function () {
   }
 
   // 代价：穿元件重罚，压到别的网络的引脚/符号锚点重罚，异网共线重叠重罚，
-  //       异网相接/搭线重罚（EDA 会并网），异网十字交叉中罚，越界中罚
-  function pathCost(pts, ctx, ownerRef) {
+  //       异网相接/搭线重罚（EDA 会并网），异网十字交叉中罚（relaxCross 时可放宽为 0），
+  //       越界中罚。十字交叉电气上不短接，仅观感差——总线两轮评分时作为回退项。
+  function pathCost(pts, ctx, ownerRef, relaxCross) {
     var cost = 0;
     for (var i = 0; i < pts.length - 1; i++) {
       var a = pts[i], b = pts[i + 1];
@@ -247,7 +248,7 @@ var WISHCAST_ROUTER = (function () {
         cost += segOverlap(a, b, t.a, t.b) * 50;
         var mt = segMeet(a, b, t.a, t.b);
         if (mt === 2) cost += 800;
-        else if (mt === 1) cost += 300;
+        else if (mt === 1 && !relaxCross) cost += 300;
       }
       // 网络符号（含它自己的网络名文字）的占位盒：导线从符号或文字上穿过去，
       // 读图时会以为那条线被这个符号命名了。实测 CH340 板 B4A9 的 VBUS 文字是**竖排**的，
@@ -605,6 +606,12 @@ var WISHCAST_ROUTER = (function () {
         addY(yLo - STUB * k1); addY(yHi + STUB * k1);
         if (isFinite(bxLo)) { addY(bxLo - STUB * k1); addY(bxHi + STUB * k1); }
       }
+      // 行间候选（2026-12-20 排查补充）：只有上下外侧候选时，跨两行的三脚网
+      // （boost VOUT：D1.K 在上、C_OUT/R_FB 在下）上方被 trunkBlocked、下方又撞
+      // 本体/逃逸列，中间两行之间留着的干净通道根本没被考虑（实测 D1 旋转后
+      // VOUT 在 y=365 可零交叉成树）。行间按 STUB 步进补候选，安全与否仍由
+      // trunkBlocked + scoreSegs 的全量代价门禁裁决。
+      for (var ky = snap(yLo) + STUB; ky < yHi; ky += STUB) addY(ky);
 
       // 列坐标（逃逸点列）去重排序；单列没有水平干线，暂不处理。
       // 同一条元件边上的相邻引脚出线通道：竖线只有拉向"该引脚外侧、中间不隔别的
@@ -689,7 +696,7 @@ var WISHCAST_ROUTER = (function () {
         return segs;
       }
 
-      function scoreSegs(segs) {
+      function scoreSegs(segs, relaxCross) {
         var total = 0;
         for (var i = 0; i < segs.length; i++) {
           var a = segs[i][0], b = segs[i][1];
@@ -697,23 +704,37 @@ var WISHCAST_ROUTER = (function () {
           if (Math.min(a[0], b[0]) < 20 || Math.max(a[0], b[0]) > PAGE.w - 20) return null;
           if (Math.min(a[1], b[1]) < 20 || Math.max(a[1], b[1]) > PAGE.h - 20) return null;
           if (segHitsBox(a, b, TITLE_BOX)) return null;
-          if (pathCost([a, b], ctx, null) > 0) return null;
+          if (pathCost([a, b], ctx, null, relaxCross) > 0) return null;
           total += Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
         }
         return total;
       }
 
-      var ranked = [];
-      for (var cy = 0; cy < candY.length; cy++) {
-        var ty = candY[cy];
-        if (trunkBlocked(ty)) continue;
-        var baseSegs = buildSegs(ty, null);
-        var slen = scoreSegs(baseSegs);
-        if (slen === null) continue;
-        ranked.push({ trunkY: ty, len: slen });
+      // 两轮评分（2026-12-20）：第一轮严格零交叉优先（人画图习惯，观感最好）；
+      // 只有当前摆位下整棵树找不到任何零交叉方案时（buck FB：上方是 U1 相邻脚
+      // SW/VIN/COMP，下方两条竖线又必穿 SW 干线），才放宽"异网严格十字"这一项
+      // 重评一次——搭接/共线/压脚/压框/压符号仍一律拒绝（电气安全不变）。
+      // 放宽只是从"3 个孤立标签"换成"一根成树、2 处十字交叉的线"，观感更好。
+      function rankCands(list, relax) {
+        var rk = [];
+        for (var cy = 0; cy < list.length; cy++) {
+          var ty = list[cy];
+          if (trunkBlocked(ty)) continue;
+          var baseSegs = buildSegs(ty, null);
+          var slen = scoreSegs(baseSegs, relax);
+          if (slen === null) continue;
+          rk.push({ trunkY: ty, len: slen });
+        }
+        rk.sort(function (a, b) { return a.len - b.len || a.trunkY - b.trunkY; });
+        return rk;
+      }
+      var tryRelax = false;
+      var ranked = rankCands(candY, false);
+      if (!ranked.length) {
+        tryRelax = true;
+        ranked = rankCands(candY, true);
       }
       if (!ranked.length) return null;
-      ranked.sort(function (a, b) { return a.len - b.len || a.trunkY - b.trunkY; });
 
       function pinFar(x, y) {
         for (var pi = 0; pi < tips.length; pi++) {
@@ -738,7 +759,7 @@ var WISHCAST_ROUTER = (function () {
           if (mode === 'tag') {
             if (!pointFree(ax, ty2, netName, false, lenN)) continue;
             var segsL = buildSegs(ty2, ax);
-            if (scoreSegs(segsL) === null) continue;
+            if (scoreSegs(segsL, tryRelax) === null) continue;
             return { segments: segsL, anchor: [ax, ty2], rotation: null,
                      flagBox: null, labelBox: labelBox(ax, ty2, lenN, false) };
           }
@@ -765,7 +786,7 @@ var WISHCAST_ROUTER = (function () {
             }
             if (bad) continue;
             var segsP = buildSegs(ty2, ax);
-            if (scoreSegs(segsP) === null) continue;
+            if (scoreSegs(segsP, tryRelax) === null) continue;
             // 符号文字/图形也不能压到自己的支线
             for (var si = 0; si < segsP.length && !bad; si++) {
               if (segHitsBox(segsP[si][0], segsP[si][1], fb)) bad = true;

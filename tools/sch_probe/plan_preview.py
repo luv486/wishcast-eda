@@ -73,6 +73,23 @@ def apply_auto_rot(payload: dict, layout_js: Path, tmp: Path) -> dict:
     if p.returncode != 0:
         raise SystemExit("node 跑 pickRot 失败：\n" + p.stderr[:2000])
     rots = json.loads(p.stdout)
+    # 升压整流二极管（A 接 SW、K 接非地输出轨）同样转 180°：与 backends._diode_rot
+    # 同一规则，否则离线预览画的是未旋转的 D1，看不到"零交叉三树"的效果。
+    pin_net = {}
+    for n in payload.get("nets") or []:
+        for p in n.get("pins") or []:
+            pin_net[(p.get("ref"), str(p.get("pinNumber")))] = n.get("net")
+    for i, c in enumerate(payload["components"]):
+        if rots[i] == 180:
+            continue
+        by_name = {str(p.get("pinName") or "").upper(): p for p in (c.get("pins") or [])}
+        pa, pk = by_name.get("A"), by_name.get("K")
+        if not pa or not pk:
+            continue
+        a_net = pin_net.get((c["ref"], str(pa.get("pinNumber"))))
+        k_net = pin_net.get((c["ref"], str(pk.get("pinNumber"))))
+        if a_net == "SW" and k_net and k_net not in ("SW", "GND"):
+            rots[i] = 180
     side_flip = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
     for c, r in zip(payload["components"], rots):
         if r != 180:

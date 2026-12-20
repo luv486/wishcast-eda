@@ -147,6 +147,19 @@ EOF
 
 配套规则与验收见 `docs/2026-12-20_1100_原理图优化第二版_芯片旋转与干线通道.md`、`docs/目标验收表.md` G51。
 
+## 原理图优化第三版（busRoute 成树：行间候选/十字回退 + 升压 D1 旋转，`sch_opt/`，2026-12-20 19:34）
+
+方案 1+2 一起改：`router.js` 补行间候选 + 零交叉优先/严格十字回退；`backends.py` 升压整流
+二极管转 180°（A 朝左接 SW、K 朝右接 VOUT）。只做原理图阶段（`--no-pcb`）：
+
+| 文件 | 板型 / 工程 UUID | 看点 |
+|---|---|---|
+| `sch_opt/buck_opt9.png` | 降压 `c9b0a1952658485aaf40d14bbce9d894` | `busNets=3`：FB 9 段成树 + SW 12 段 + VOUT 9 段（共 30 段）；FB 跨两行必穿 SW/VOUT 干线 → 4 处严格十字、0 搭接（26/26 实证不短接）；26/26、无自愈、DRC warn 2（固有） |
+| `sch_opt/boost_opt8.png` | 升压 `1c33677e0a3b4d0292cd48abce429785` | D1 旋转 180° + 行间候选：`busNets=3`：VIN 10 段 + VOUT 9 段 + SW 9 段（共 28 段），**0 交叉**；17/17、无自愈、DRC warn 1 |
+| `sch_opt/uart_opt5.png` | 串口 `e3e0884ac5d5457494759ef6cadae0a6` | 回归：与 uart_opt4 逐项一致（27 条/61 点、无总线、directWired 2），29/29、无自愈、DRC warn 1 |
+
+配套规则与验收见 `docs/2026-12-20_1934_busRoute成树_行间候选与十字回退_升压D1旋转.md`、`docs/目标验收表.md` G52。
+
 ## 没有入库的
 
 - 完整 `eda_project.json`、Gerber、PCB 工程 UUID —— 体积与隐私考量，留在本机 `out/`

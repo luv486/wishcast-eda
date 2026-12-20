@@ -1654,6 +1654,25 @@ class LcedaBackend:
             return 1
         return 1
 
+    @staticmethod
+    def _diode_rot(ref: str, net_rules: list[dict[str, Any]]) -> int:
+        """升压整流二极管是否转 180°：A 接 SW、K 接非地输出轨（VOUT）→ 180。
+
+        升压拓扑（MT3608）VIN→L1→SW→D1→VOUT：库符号 SS34 的 K 在左、A 在右，
+        正放时 VOUT 从右边阴极出去要绕回左边、SW 又从左边进阳极，两条多脚
+        总线互相抢通道（boost7 实测 VOUT 无法成树）。转 180° 后 A 朝左接 SW、
+        K 朝右接 VOUT，与信号流同向，配合行间候选可零交叉三树。
+        降压续流二极管（MP1584：K 接 SW、A 接 GND）不满足条件，保持正放。
+        """
+        nets: dict[str, str] = {}
+        for r in (net_rules or []):
+            if str(r.get("ref") or "") == str(ref or ""):
+                nets[str(r.get("pinName") or "").upper()] = str(r.get("net") or "")
+        a_net, k_net = nets.get("A"), nets.get("K")
+        if a_net == "SW" and k_net and k_net not in ("SW", "GND"):
+            return 180
+        return 0
+
     @classmethod
     def _layout_plan(cls, bom: list[dict[str, Any]]) -> tuple[dict[str, int], list[str]]:
         """摆位用分组 + 顺序：按 (功能组, BOM 原序) 稳定排序。
@@ -2366,12 +2385,19 @@ class LcedaBackend:
             b = by_ref.get(ref)
             if b is None:
                 continue
+            grp_of_b = grp_map.get(str(b.get("ref") or ""), 1)
+            # 输入接口转 180°（引脚朝左→朝右直对后级）
+            rot_b = 180 if (str(b.get("kind") or "") == "connector" and grp_of_b == 0) else 0
+            # 升压整流二极管 D1 转 180°（A 接 SW、K 接输出轨 -> 阳极朝左、阴极朝右，
+            # 与 L1→SW→D1→VOUT 信号流同向；见 _diode_rot）
+            if not rot_b:
+                rot_b = self._diode_rot(str(b.get("ref") or ""), net_rules)
             devices.append({
                 "ref": b["ref"],
                 "key": self._search_key(b),
                 # 封装必须一起传：只按名字搜会把电位器当电阻、把直插灯珠当 0805
                 "pkg": b.get("package"),
-                # 立创定位三件套：编号优先，料号次之，值和耐压用于落地前自校验
+                # 立创定位三件套：编号优先、料号次之、值和耐压用于落地前自校验
                 "lcsc": b.get("lcsc"),
                 "pin": b.get("lcsc_pn"),
                 "value": b.get("value"),
@@ -2381,12 +2407,11 @@ class LcedaBackend:
                 "noFuzzy": bool(b.get("no_fuzzy")),
                 # 原理图功能分组（摆位观感）：0 输入接口 / 1 主芯片周边 / 2 去耦 / 3 输出
                 # （纯电源小板改为 信号流分组，见 _dev_group）
-                "grp": grp_map.get(str(b.get("ref") or ""), 1),
+                "grp": grp_of_b,
                 # 输入接口旋转 180°：这类符号（Type-C 等）引脚全部朝左，而电路在右侧，
                 # 不转的话每根线都要绕过本体半圈（实测 CC1 直连失败回退成"孤线+标签"，
                 # 观感像没接）。旋转后引脚朝右直对后级，连线短而顺——人画图就是这么放的。
-                "rot": 180 if (str(b.get("kind") or "") == "connector"
-                               and grp_map.get(str(b.get("ref") or ""), 1) == 0) else 0,
+                "rot": rot_b,
             })
 
         sheet = self._sheet_meta(spec, bom, doc_no=f"wishcast-{proj_name[len('wishcast-'):]}")

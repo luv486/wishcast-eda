@@ -243,6 +243,61 @@ console.log('[5] 中段引脚拒绝穿脚干线（T 形搭线防护）');
   check(WISHCAST_ROUTER.segMeet([0, 0], [20, 0], [25, -10], [25, 10]) === 0, '不相交应为 0');
 }
 
+// ---------- 6) 行间候选 + 零交叉优先、严格十字回退（真机回读夹具 buck/boost） ----------
+console.log('[6] 行间候选与严格十字回退（buck/boost 真机几何夹具）');
+{
+  const load = (name) => JSON.parse(fs.readFileSync(
+    path.join(here, 'fixtures', name + '_bus_payload.json'), 'utf8'));
+  const summarize = (out) => {
+    const segs = [];
+    for (const r of out.routes) {
+      if (r.bus) {
+        for (const s of r.segments) segs.push({ net: r.net, a: [s[0], s[1]], b: [s[2], s[3]] });
+      } else {
+        const pts = r.points || [];
+        for (let i = 0; i + 1 < pts.length; i++) segs.push({ net: r.net, a: pts[i], b: pts[i + 1] });
+      }
+    }
+    let cross = 0, meet = 0;
+    for (let i = 0; i < segs.length; i++) {
+      for (let j = i + 1; j < segs.length; j++) {
+        if (segs[i].net === segs[j].net) continue;
+        const m = WISHCAST_ROUTER.segMeet(segs[i].a, segs[i].b, segs[j].a, segs[j].b);
+        if (m === 1) cross++;
+        if (m === 2) meet++;
+      }
+    }
+    return { cross, meet };
+  };
+
+  // buck8 真机几何：FB 上方被 U1 相邻脚 trunkBlocked、下方竖线必穿 SW/VOUT 干线，
+  // 当前摆位不存在零交叉树 -> 严格十字回退后 FB 仍成一棵树（9 段），
+  // 代价只是观感上的 4 处十字交叉；搭接/共线（segMeet=2）必须仍为 0（电气安全）。
+  const buck = WISHCAST_ROUTER.planRoutes(load('buck'));
+  check(buck.stats.busNets === 3, `buck 应有 3 条总线，实际 ${buck.stats.busNets}`);
+  const buckBus = {};
+  for (const r of buck.routes) if (r.bus) buckBus[r.net] = r.segments.length;
+  check(buckBus.FB === 9 && buckBus.SW === 12 && buckBus.VOUT === 9,
+        `buck 总线段数应 FB9/SW12/VOUT9，实际 ${JSON.stringify(buckBus)}`);
+  const sb = summarize(buck);
+  check(sb.cross === 4, `buck 回退应只多出 4 处严格十字，实际 ${sb.cross}`);
+  check(sb.meet === 0, `buck 不得出现搭线/共线（segMeet=2），实际 ${sb.meet}`);
+  check(buck.routes.filter((r) => !r.bus && r.kind === 'tag' && r.net === 'FB').length === 0,
+        'buck FB 已成树，不应再退回 3 个孤立标签');
+
+  // boost7 真机几何 + D1 旋转 180°：靠行间候选（两行之间 y=365 等）VOUT 可零交叉成树，
+  // 且优先选零交叉方案（不触发十字回退）-> VIN10/VOUT9/SW9 共 28 段、0 交叉、0 搭线。
+  const boost = WISHCAST_ROUTER.planRoutes(load('boost'));
+  check(boost.stats.busNets === 3, `boost 应有 3 条总线，实际 ${boost.stats.busNets}`);
+  const boostBus = {};
+  for (const r of boost.routes) if (r.bus) boostBus[r.net] = r.segments.length;
+  check(boostBus.VIN === 10 && boostBus.VOUT === 9 && boostBus.SW === 9,
+        `boost 总线段数应 VIN10/VOUT9/SW9，实际 ${JSON.stringify(boostBus)}`);
+  const sbo = summarize(boost);
+  check(sbo.cross === 0, `boost 应零交叉，实际 ${sbo.cross}`);
+  check(sbo.meet === 0, `boost 不得搭线/共线，实际 ${sbo.meet}`);
+}
+
 if (failures) {
   console.error(`\n${failures} 项失败`);
   process.exit(1);

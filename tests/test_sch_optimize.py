@@ -90,6 +90,20 @@ class LayoutPlanTest(unittest.TestCase):
         self.assertTrue(LcedaBackend._is_power_only(bom_boost))
         self.assertFalse(LcedaBackend._is_power_only(bom_uart))
 
+    def test_boost_diode_rotates_for_signal_flow(self):
+        # 升压整流二极管 A 接 SW、K 接 VOUT：转 180° 让阳极朝左接 SW、阴极朝右接 VOUT，
+        # 与 L1→SW→D1→VOUT 信号流同向（配合 router 行间候选可零交叉三树）。
+        _, bom_boost, _, _ = _plan("5V转12V，输出电流1A的升压模块")
+        nr_boost = LcedaBackend._net_rules(bom_boost)
+        self.assertEqual(LcedaBackend._diode_rot("D1", nr_boost), 180)
+        # 降压续流二极管 K 接 SW、A 接 GND，不满足条件，保持正放
+        _, bom_buck, _, _ = _plan("24V转5V，输出电流1A的降压模块")
+        nr_buck = LcedaBackend._net_rules(bom_buck)
+        self.assertEqual(LcedaBackend._diode_rot("D1", nr_buck), 0)
+        # 不误伤其他元件
+        self.assertEqual(LcedaBackend._diode_rot("R_FB1", nr_boost), 0)
+        self.assertEqual(LcedaBackend._diode_rot("C_OUT", nr_boost), 0)
+
 
 class SheetMetaTest(unittest.TestCase):
     def test_power_titles_and_fields(self):
@@ -149,6 +163,13 @@ class TemplateWiringTest(unittest.TestCase):
                       "sch_PrimitiveText.create", "rt.segments",
                       "WISHCAST_LAYOUT.pickRot(geo.pins)"):
             self.assertIn(token, _JS_TEMPLATE, f"生成模板缺少接线：{token}")
+
+    def test_boost_diode_rotation_wired_in_generate(self):
+        # 器件级 rot 由 Python 计算写入 devices（连接器 rot 与 _diode_rot 共用一条链），
+        # 模板侧的 if (!d.rot && ...) 只在未预设 rot 时才跑 pickRot。
+        import inspect
+        src = inspect.getsource(LcedaBackend.generate)
+        self.assertIn("_diode_rot", src)
 
 
 if __name__ == "__main__":
