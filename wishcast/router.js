@@ -138,6 +138,16 @@ var WISHCAST_ROUTER = (function () {
           cands.push([[a[0], oy], [mx, oy], [mx, bPin.y]]);
         }
       }
+      // 近端 L 形（2026-12-21，CH340 板 CC_2）：竖直段改落在 a 附近、b 之前的空档列。
+      // 原候选的 midX 只取 b 引脚外侧 1~4 个 stub：跨两行且中间被别的元件/本体占住时
+      // （CC_2 从 J1.CC2 到下一行 R_CC2，横穿 U1 本体），全部候选撞框 +1000；
+      // 而从 a 先水平走几格就拐下去反而有干净通道。约束 midX 不越过 b.x、且是网格。
+      var dirX = bPin.x >= a[0] ? 1 : -1;
+      for (var k1 = 1; k1 <= 8; k1++) {
+        var cx1 = snap(a[0] + dirX * STUB * k1);
+        if ((dirX > 0 && cx1 >= bPin.x) || (dirX < 0 && cx1 <= bPin.x)) continue;
+        cands.push([[cx1, a[1]], [cx1, bPin.y]]);
+      }
     } else {
       var my = snap(bPin.y + bDir[1] * STUB);
       cands.push([[a[0], my], [bPin.x, my]]);
@@ -998,6 +1008,85 @@ var WISHCAST_ROUTER = (function () {
       }
     }
 
+    /* ============ 两脚真直连（同网两点一根线 + 线上挂 1 个标签） ============
+     * 从 directRoute 计算、commitRoute 提交分成两步：多脚网 busRoute 失败后要枚举
+     * 多对引脚挑最优的那一对，试算期间不能修改 taken/labelPts/labelBoxes。
+     */
+    function directRoute(netName, pa, pb, ctxD) {
+      var linkAB = linkTo(pa.esc, pb.pin, pb.dir, ctxD);
+      var linkBA = linkTo(pb.esc, pa.pin, pa.dir, ctxD);
+      var pickD = null, headD = null;
+      if (linkAB && linkAB.cost === 0) { pickD = linkAB.pts; headD = pa; }
+      else if (linkBA && linkBA.cost === 0) { pickD = linkBA.pts; headD = pb; }
+      if (!pickD) return null;
+      var rawD = [[headD.pin.x, headD.pin.y], [headD.esc[0], headD.esc[1]]].concat(pickD);
+      var ptsD = [rawD[0]];
+      for (var dqi = 1; dqi < rawD.length; dqi++) {
+        var dqp = ptsD[ptsD.length - 1];
+        if (rawD[dqi][0] === dqp[0] && rawD[dqi][1] === dqp[1]) continue;
+        ptsD.push(rawD[dqi]);
+      }
+      // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）。
+      // 引脚 35 单位内的锚点会让文字压到引脚名/位号（实测观感），先试远离两端的候选。
+      var lenD = String(netName || '').length;
+      var candD = [];
+      for (var cvi = 1; cvi < ptsD.length - 1; cvi++) candD.push(ptsD[cvi]);
+      // 沿每段每 STUB 采样：两条平行直连线的中点重合时（UDP/UDN 同高直线），
+      // 首个标签落位后第二个标签在中点被占，需要沿线挪开几格才找得到空位。
+      for (var csi = 0; csi + 1 < ptsD.length; csi++) {
+        var cA = ptsD[csi], cB = ptsD[csi + 1];
+        var cdx = cB[0] - cA[0], cdy = cB[1] - cA[1];
+        candD.push([snap((cA[0] + cB[0]) / 2), snap((cA[1] + cB[1]) / 2)]);
+        var cSteps = Math.round(Math.max(Math.abs(cdx), Math.abs(cdy)) / STUB);
+        for (var cSk = 1; cSk < cSteps; cSk++) {
+          candD.push([snap(cA[0] + cdx * cSk / cSteps), snap(cA[1] + cdy * cSk / cSteps)]);
+        }
+      }
+      var paXY = [pa.pin.x, pa.pin.y], pbXY = [pb.pin.x, pb.pin.y];
+      var farFromPins = function (p) {
+        return (Math.abs(p[0] - paXY[0]) + Math.abs(p[1] - paXY[1]) >= 35) &&
+               (Math.abs(p[0] - pbXY[0]) + Math.abs(p[1] - pbXY[1]) >= 35);
+      };
+      var candTry = candD.filter(farFromPins).concat(candD);
+      // 锚点所在线段是横是竖，决定标签文字往 +x 还是 +y 伸
+      var vertAt = function (px, py) {
+        for (var vvi = 0; vvi + 1 < ptsD.length; vvi++) {
+          var vA = ptsD[vvi], vB = ptsD[vvi + 1];
+          if (vA[0] === vB[0] && px === vA[0]
+              && py >= Math.min(vA[1], vB[1]) && py <= Math.max(vA[1], vB[1])) return true;
+        }
+        return false;
+      };
+      for (var ai2 = 0; ai2 < candTry.length; ai2++) {
+        var axD = candTry[ai2][0], ayD = candTry[ai2][1];
+        var onWire = false;
+        for (var wvi = 0; wvi + 1 < ptsD.length; wvi++) {
+          var sA = ptsD[wvi], sB = ptsD[wvi + 1];
+          if (sA[1] === sB[1] && ayD === sA[1]
+              && axD >= Math.min(sA[0], sB[0]) && axD <= Math.max(sA[0], sB[0])) { onWire = true; break; }
+          if (sA[0] === sB[0] && axD === sA[0]
+              && ayD >= Math.min(sA[1], sB[1]) && ayD <= Math.max(sA[1], sB[1])) { onWire = true; break; }
+        }
+        if (!onWire) continue;
+        if (!pointFree(axD, ayD, netName, vertAt(axD, ayD), lenD)) continue;
+        return { points: ptsD, anchor: [axD, ayD], vertical: vertAt(axD, ayD) };
+      }
+      return null;
+    }
+
+    function commitDirect(netName, dr) {
+      for (var sdi = 0; sdi + 1 < dr.points.length; sdi++) {
+        taken.push({ net: netName, a: dr.points[sdi], b: dr.points[sdi + 1] });
+      }
+      labelPts.push(dr.anchor);
+      labelBoxes.push(labelBox(dr.anchor[0], dr.anchor[1], String(netName || '').length, dr.vertical));
+      stats.routed++;
+      stats.points += dr.points.length;
+      stats.directWired = (stats.directWired || 0) + 1;
+      routes.push({ net: netName, points: dr.points, pinCount: 2,
+                    kind: 'direct', bare: true, label: dr.anchor });
+    }
+
     /* ================= 第二遍：信号网络（短线 + 网络标签） ================= */
     // 为什么不画引脚到引脚的长线：
     //   实测（降压板）把各网络按引脚顺序连成长折线后，5 条线在同一个 y 通道上互相压线，
@@ -1056,7 +1145,7 @@ var WISHCAST_ROUTER = (function () {
         }
       }
 
-      /* ---- 两脚信号网：优先真直连 ----
+      /* ---- 信号网：优先真直连 ----
        * 人画图的习惯：D+/D-/TXD/RXD 这类两点网直接一根导线连过去，而不是
        * 两个独立短线各挂一个同名标签（标签满天飞的观感主要就是这么来的）。
        * 门槛从严：只有在「逃逸点 -> 逃逸点」能找到代价 0 的正交通道
@@ -1065,77 +1154,48 @@ var WISHCAST_ROUTER = (function () {
        * 网络命名仍然交给标签（空名导线 + 锚点落在导线上的同名标签，
        * probe_label2 实测语义），锚点选在导线内部顶点/段中点，不贴引脚。 */
       if (items2.length === 2) {
-        var paD = items2[0], pbD = items2[1];
         var ctxD = { boxes: boxes, taken: taken, net: net2.net,
                      obstacles: obstacles.concat(escPts), flagBoxes: flagBoxes };
-        var linkAB = linkTo(paD.esc, pbD.pin, pbD.dir, ctxD);
-        var linkBA = linkTo(pbD.esc, paD.pin, paD.dir, ctxD);
-        var pickD = null, headD = null;
-        if (linkAB && linkAB.cost === 0) { pickD = linkAB.pts; headD = paD; }
-        else if (linkBA && linkBA.cost === 0) { pickD = linkBA.pts; headD = pbD; }
-        if (pickD) {
-          var tailD = headD === paD ? pbD : paD;
-          var rawD = [[headD.pin.x, headD.pin.y], [headD.esc[0], headD.esc[1]]]
-            .concat(pickD);   // pickD 从 headD.esc 连到 tailD.pin
-          var ptsD = [rawD[0]];
-          for (var dqi = 1; dqi < rawD.length; dqi++) {
-            var dqp = ptsD[ptsD.length - 1];
-            if (rawD[dqi][0] === dqp[0] && rawD[dqi][1] === dqp[1]) continue;
-            ptsD.push(rawD[dqi]);
-          }
-          // 标签锚点：内部顶点优先（必在导线上），不够再试各段中点（吸附后可能离线，须复核在线上）。
-          // 引脚 35 单位内的锚点会让文字压到引脚名/位号（实测观感），先试远离两端的候选。
-          var anchorD = null;
-          var lenD = String(net2.net || '').length;
-          var candD = [];
-          for (var cvi = 1; cvi < ptsD.length - 1; cvi++) candD.push(ptsD[cvi]);
-          for (var csi = 0; csi + 1 < ptsD.length; csi++) {
-            candD.push([snap((ptsD[csi][0] + ptsD[csi + 1][0]) / 2),
-                        snap((ptsD[csi][1] + ptsD[csi + 1][1]) / 2)]);
-          }
-          var paXY = [paD.pin.x, paD.pin.y], pbXY = [pbD.pin.x, pbD.pin.y];
-          var farFromPins = function (p) {
-            return (Math.abs(p[0] - paXY[0]) + Math.abs(p[1] - paXY[1]) >= 35) &&
-                   (Math.abs(p[0] - pbXY[0]) + Math.abs(p[1] - pbXY[1]) >= 35);
-          };
-          var candTry = candD.filter(farFromPins).concat(candD);
-          // 锚点所在线段是横是竖，决定标签文字往 +x 还是 +y 伸
-          var vertAt = function (px, py) {
-            for (var vvi = 0; vvi + 1 < ptsD.length; vvi++) {
-              var vA = ptsD[vvi], vB = ptsD[vvi + 1];
-              if (vA[0] === vB[0] && px === vA[0]
-                  && py >= Math.min(vA[1], vB[1]) && py <= Math.max(vA[1], vB[1])) return true;
+        var dr2 = directRoute(net2.net, items2[0], items2[1], ctxD);
+        if (dr2) {
+          commitDirect(net2.net, dr2);
+          continue;   // 本网络完成，不走下面的短线+标签
+        }
+      } else if (BUS_ON && items2.length >= 3) {
+        // 多脚网 busRoute 不成树时的兜底（2026-12-21，CH340 板 UDP/UDN）：
+        // 3 脚网里往往有一对天然对齐的脚（Type-C 的 DP1 恰好与 CH340 的 D+ 同高），
+        // 成不了 T 形干线不代表一根直连线都画不出来。枚举网内各对引脚试直连，
+        // 优先「同轴对齐」（一条直线最干净），其次路径最短；连上一对后其余脚
+        // 仍走下面的短线+标签（同名标签保证网络合并）。这样 3 个孤立标签
+        // 能变成「1 根真线（带标签）+ 1 个补标签」，D+/D- 在图上就是实连的。
+        var ctxM = { boxes: boxes, taken: taken, net: net2.net,
+                     obstacles: obstacles.concat(escPts), flagBoxes: flagBoxes };
+        var bestPair = null;
+        for (var piM = 0; piM < items2.length; piM++) {
+          for (var pjM = piM + 1; pjM < items2.length; pjM++) {
+            var drM = directRoute(net2.net, items2[piM], items2[pjM], ctxM);
+            if (!drM) continue;
+            var lenM = 0;
+            for (var liM = 0; liM + 1 < drM.points.length; liM++) {
+              lenM += Math.abs(drM.points[liM + 1][0] - drM.points[liM][0]) +
+                      Math.abs(drM.points[liM + 1][1] - drM.points[liM][1]);
             }
-            return false;
-          };
-          for (var ai2 = 0; ai2 < candTry.length; ai2++) {
-            var axD = candTry[ai2][0], ayD = candTry[ai2][1];
-            var onWire = false;
-            for (var wvi = 0; wvi + 1 < ptsD.length; wvi++) {
-              var sA = ptsD[wvi], sB = ptsD[wvi + 1];
-              if (sA[1] === sB[1] && ayD === sA[1]
-                  && axD >= Math.min(sA[0], sB[0]) && axD <= Math.max(sA[0], sB[0])) { onWire = true; break; }
-              if (sA[0] === sB[0] && axD === sA[0]
-                  && ayD >= Math.min(sA[1], sB[1]) && ayD <= Math.max(sA[1], sB[1])) { onWire = true; break; }
+            var paM = items2[piM].pin, pbM = items2[pjM].pin;
+            // 先连「跨器件」的一对（连接器↔芯片才是真正要画出来的信号线），
+            // 同器件两脚互连（Type-C 的 DN1/DN2 本就同网）放最后：实测先连它会在
+            // 连接器引脚列旁竖起一条绕线，反而把另一对同高脚的直线通道截断。
+            var sameCompM = (items2[piM].ref === items2[pjM].ref) ? 1 : 0;
+            var alignedM = (paM.x === pbM.x || paM.y === pbM.y) ? 0 : 1;
+            if (!bestPair || sameCompM < bestPair.sameComp ||
+                (sameCompM === bestPair.sameComp && alignedM < bestPair.aligned) ||
+                (sameCompM === bestPair.sameComp && alignedM === bestPair.aligned && lenM < bestPair.len)) {
+              bestPair = { dr: drM, sameComp: sameCompM, aligned: alignedM, len: lenM, i: piM, j: pjM };
             }
-            if (!onWire) continue;
-            if (!pointFree(axD, ayD, net2.net, vertAt(axD, ayD), lenD)) continue;
-            anchorD = [axD, ayD];
-            break;
           }
-          if (anchorD) {
-            for (var sdi = 0; sdi + 1 < ptsD.length; sdi++) {
-              taken.push({ net: net2.net, a: ptsD[sdi], b: ptsD[sdi + 1] });
-            }
-            labelPts.push(anchorD);
-            labelBoxes.push(labelBox(anchorD[0], anchorD[1], lenD, vertAt(anchorD[0], anchorD[1])));
-            stats.routed++;
-            stats.points += ptsD.length;
-            stats.directWired = (stats.directWired || 0) + 1;
-            routes.push({ net: net2.net, points: ptsD, pinCount: 2,
-                          kind: 'direct', bare: true, label: anchorD });
-            continue;   // 本网络完成，不走下面的短线+标签
-          }
+        }
+        if (bestPair) {
+          commitDirect(net2.net, bestPair.dr);
+          items2 = items2.filter(function (_, kM) { return kM !== bestPair.i && kM !== bestPair.j; });
         }
       }
 

@@ -1644,6 +1644,18 @@ class LcedaBackend:
                     return 1
                 if ref in {"R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"}:
                     return 2
+            # USB 转串口板（CH340，2026-12-21 第三版）：主信号流排成一行
+            # J1 → U1 → J2 → C_VCC。J1 与 U1 同排、垂直居中对齐后，Type-C 的
+            # DP1/D+ 与 DN2/D- 恰好同高，能直连成真实导线（原来 J1 与 U1 分两行，
+            # USB 数据线只能退化成 6 个孤立标签）。CC 下拉与 C_V3 放第二行：
+            # CC 电阻在 J1 侧下方方便 CC1 直连，C_V3 在 U1 侧（V3 经标签）。
+            if "CH340" in parts:
+                if ref == "J1":
+                    return 0
+                if ref in {"U1", "C_VCC", "J2"}:
+                    return 1
+                if ref in {"R_CC1", "R_CC2", "C_V3"}:
+                    return 2
         if kind == "connector":
             return 0 if ref == "J1" else 3
         if ref.startswith("R_CC"):
@@ -1696,13 +1708,28 @@ class LcedaBackend:
                 # 顺序反过来（L1 在 D1 前）时 L1 的 VOUT 右脚位于 SW 四脚干线中段下方，
                 # VOUT 总线竖线必穿过 SW 水平干线被拒；D1 前置后 VOUT 从干线右端之外
                 # 的 L1 右脚引出，SW/VOUT 两条 T 形干线各自成树、互不交叉。
+                # 附属行顺序（2026-12-21 第三版）：R_FB2, C_OUT, R_FB1。R_FB1 的 FB 脚
+                # 在右端朝外，FB 支线从最右侧引出（x=1100），不再穿过 SW/VOUT 两条干线；
+                # 穷举 120 种附属行顺序后，这是主功率行保持自然信号流前提下的最少交叉
+                # （4 处 → 1 处：仅 R_FB2 的 FB 支线穿 SW 干线），三棵总线树不变。
                 power_order = ["C_IN", "U1", "C_BST", "D1", "L1",
-                               "R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"]
+                               "R_COMP", "C_COMP", "R_FB2", "C_OUT", "R_FB1"]
             # 同组内按信号流顺序（BOM 原序常把 C_IN 排在 L1/D1 之后）
             rank = {r: i for i, r in enumerate(power_order)}
             order = sorted(range(len(bom)),
                            key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1),
                                           rank.get(refs_u[i], 99), i))
+        elif "CH340" in parts:
+            # USB 转串口板：主行 J1 → U1 → J2 → C_VCC，附属行 R_CC1 → R_CC2 → C_V3
+            # （与 _dev_group 的分组配套；顺序显式给出，不再按 BOM 原序）。
+            # C_VCC 排在 J2 之后：放 J2 左边时它的 GND 符号和 J2 的 VBUS/GND 符号一起
+            # 挤在 J2 左侧走廊，RXD 标签无处可放被迫贴引脚（实测 labelWarns=1）；
+            # 换到 J2 右端后走廊清空，全部标签正常落位（labelWarns=0、lint 全 0）。
+            uart_rank = {"J1": 0, "U1": 1, "J2": 2, "C_VCC": 3,
+                         "R_CC1": 4, "R_CC2": 5, "C_V3": 6}
+            order = sorted(range(len(bom)),
+                           key=lambda i: (groups.get(str(bom[i].get("ref") or ""), 1),
+                                          uart_rank.get(refs_u[i], 99), i))
         else:
             # 去耦电容贴主芯片对应引脚侧：C_V3 接左侧 V3 脚排芯片前，C_VCC 接
             # 右侧 VCC 脚排芯片后（CH340 板实测：两电容不再一起挂在芯片同一侧）。

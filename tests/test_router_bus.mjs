@@ -270,9 +270,10 @@ console.log('[6] 行间候选与严格十字回退（buck/boost 真机几何夹�
     return { cross, meet };
   };
 
-  // buck8 真机几何：FB 上方被 U1 相邻脚 trunkBlocked、下方竖线必穿 SW/VOUT 干线，
-  // 当前摆位不存在零交叉树 -> 严格十字回退后 FB 仍成一棵树（9 段），
-  // 代价只是观感上的 4 处十字交叉；搭接/共线（segMeet=2）必须仍为 0（电气安全）。
+  // buck 真机几何按第三版附属行顺序（R_COMP, C_COMP, R_FB2, C_OUT, R_FB1）重排：
+  // R_FB1 的 FB 脚朝右（最右端外侧），FB 支线不再穿 SW/VOUT 两条干线 ->
+  // 三棵总线树不变（FB9/SW12/VOUT9），十字交叉从 4 处降到 1 处（仅 R_FB2 支线）；
+  // 搭接/共线（segMeet=2）必须仍为 0（电气安全）。
   const buck = WISHCAST_ROUTER.planRoutes(load('buck'));
   check(buck.stats.busNets === 3, `buck 应有 3 条总线，实际 ${buck.stats.busNets}`);
   const buckBus = {};
@@ -280,7 +281,7 @@ console.log('[6] 行间候选与严格十字回退（buck/boost 真机几何夹�
   check(buckBus.FB === 9 && buckBus.SW === 12 && buckBus.VOUT === 9,
         `buck 总线段数应 FB9/SW12/VOUT9，实际 ${JSON.stringify(buckBus)}`);
   const sb = summarize(buck);
-  check(sb.cross === 4, `buck 回退应只多出 4 处严格十字，实际 ${sb.cross}`);
+  check(sb.cross === 1, `buck 应只剩 1 处严格十字，实际 ${sb.cross}`);
   check(sb.meet === 0, `buck 不得出现搭线/共线（segMeet=2），实际 ${sb.meet}`);
   check(buck.routes.filter((r) => !r.bus && r.kind === 'tag' && r.net === 'FB').length === 0,
         'buck FB 已成树，不应再退回 3 个孤立标签');
@@ -296,6 +297,57 @@ console.log('[6] 行间候选与严格十字回退（buck/boost 真机几何夹�
   const sbo = summarize(boost);
   check(sbo.cross === 0, `boost 应零交叉，实际 ${sbo.cross}`);
   check(sbo.meet === 0, `boost 不得搭线/共线，实际 ${sbo.meet}`);
+}
+
+// ---------- 7) 多脚信号网 bus 不成树时的「局部直连」兜底（CH340 真机夹具） ----------
+console.log('[7] 3 脚信号网不成树时的局部直连（串口板 UDP/UDN）');
+{
+  // uart4 真机几何按新主行布局（J1→U1→J2→C_VCC，CC/C_V3 在第二行）重排后的夹具：
+  // Type-C 的 DP1/D+、DN2/D- 同高成直线，应直连成真导线（各 1 条 direct + 1 个补标签），
+  // 而不是 UDP/UDN 各 3 个孤立标签；且优先跨器件那一对（J1↔U1），不是 J1 的 DN1/DN2 互连。
+  const loadU = (name) => JSON.parse(fs.readFileSync(
+    path.join(here, 'fixtures', name + '_bus_payload.json'), 'utf8'));
+  const uart = WISHCAST_ROUTER.planRoutes(loadU('uart'));
+  const byNet = (net, kind) => uart.routes.filter((r) => r.net === net && r.kind === kind);
+  const hasPt = (pts, x, y) => (pts || []).some((p) => p[0] === x && p[1] === y);
+  for (const [net, y, px] of [['UDP', 445, 220], ['UDN', 435, 220]]) {
+    const dir = byNet(net, 'direct');
+    check(dir.length === 1, `${net} 应有 1 条直连，实际 ${dir.length}`);
+    if (dir.length) {
+      // J1 引脚 (220,y) → U1.D+/D- 引脚 (560,y)：同高直线，首尾都落在引脚上
+      check(hasPt(dir[0].points, px, y) && hasPt(dir[0].points, 560, y),
+            `${net} 直连应连上 J1(${px},${y}) 与 U1(560,${y})，实际 ${JSON.stringify(dir[0].points)}`);
+      check(Array.isArray(dir[0].label), `${net} 直连线上必须挂 1 个标签`);
+      const ys = new Set(dir[0].points.map((p) => p[1]));
+      check(ys.size === 1, `${net} 直连应是一条水平直线，实际 y 值 ${[...ys]}`);
+    }
+    const tags = byNet(net, 'tag');
+    check(tags.length === 1, `${net} 剩余 1 只脚应补 1 个标签，实际 ${tags.length}`);
+  }
+  check(uart.stats.directWired === 3, `应共 3 条直连（UDP+UDN+CC_1），实际 ${uart.stats.directWired}`);
+  check((uart.stats.labelWarns || 0) === 0, `不应出现贴引脚标签，实际 labelWarns=${uart.stats.labelWarns}`);
+  check(uart.skipped.length === 0, `不应有 skipped，实际 ${JSON.stringify(uart.skipped)}`);
+  // 导线交叉/搭线：直连不引入十字交叉或搭线
+  const segsU = [];
+  for (const r of uart.routes) {
+    if (r.segments) {
+      for (const s of r.segments) segsU.push({ net: r.net, a: [s[0], s[1]], b: [s[2], s[3]] });
+    } else {
+      const pts = r.points || [];
+      for (let i = 0; i + 1 < pts.length; i++) segsU.push({ net: r.net, a: pts[i], b: pts[i + 1] });
+    }
+  }
+  let xU = 0, mU = 0;
+  for (let i = 0; i < segsU.length; i++) {
+    for (let j = i + 1; j < segsU.length; j++) {
+      if (segsU[i].net === segsU[j].net) continue;
+      const mm = WISHCAST_ROUTER.segMeet(segsU[i].a, segsU[i].b, segsU[j].a, segsU[j].b);
+      if (mm === 1) xU++;
+      if (mm === 2) mU++;
+    }
+  }
+  check(xU === 0, `串口板不应有十字交叉，实际 ${xU}`);
+  check(mU === 0, `串口板不应有搭线/共线，实际 ${mU}`);
 }
 
 if (failures) {

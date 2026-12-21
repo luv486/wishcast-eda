@@ -59,7 +59,10 @@ class LayoutPlanTest(unittest.TestCase):
         # 降压拓扑 SW→D1(阴极)→L1→VOUT：D1 在 L1 前，VOUT 从干线右端之外的 L1 右脚引出，
         # VOUT 竖线不再与 U1 旋转后朝右的 SW 四脚干线十字交叉（交叉会被罚 300 退化成孤标签）
         self.assertEqual(order[:5], ["C_IN", "U1", "C_BST", "D1", "L1"])
-        self.assertEqual(order[5:], ["R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"])
+        # 附属行顺序（2026-12-21 第三版）：R_FB2, C_OUT, R_FB1。R_FB1 的 FB 脚朝右（最右端），
+        # FB 支线从右外侧引出不再穿 SW/VOUT 干线，交叉 4 处 → 1 处（穷举 120 种附属行顺序，
+        # 主功率行保持自然信号流前提下的最少交叉）。
+        self.assertEqual(order[5:], ["R_COMP", "C_COMP", "R_FB2", "C_OUT", "R_FB1"])
         self.assertLess(order.index("C_COMP"), order.index("R_FB1"))
 
     def test_boost_keeps_inductor_before_diode(self):
@@ -67,20 +70,24 @@ class LayoutPlanTest(unittest.TestCase):
         _, _, _, order = _plan("5V转12V，输出电流1A的升压模块")
         self.assertLess(order.index("L1"), order.index("D1"))
 
-    def test_usb_uart_decap_with_ic(self):
+    def test_usb_uart_main_row_layout(self):
+        # 第三版（2026-12-21）：主信号流一行 J1 → U1 → J2 → C_VCC（J1 与 U1 同行，
+        # DP1/D+、DN2/D- 同高可直连）；CC 下拉与 C_V3 在第二行 [R_CC1, R_CC2, C_V3]。
         _, _, grp, order = _plan("USB转串口小板")
         self.assertEqual(grp["J1"], 0)
-        self.assertEqual(grp["R_CC1"], 0)
-        self.assertEqual(grp["R_CC2"], 0)
         self.assertEqual(grp["U1"], 1)
-        # 去耦电容与主芯片同组（原 2 组被甩到另一行远端），并按所接引脚侧分列
-        # 芯片两侧：C_V3(V3 脚在左) 在 U1 前、C_VCC(VCC 脚在右) 在 U1 后
         self.assertEqual(grp["C_VCC"], 1)
-        self.assertEqual(grp["C_V3"], 1)
-        self.assertEqual(grp["J2"], 3)
-        self.assertEqual(order, ["J1", "R_CC1", "R_CC2", "C_V3", "U1", "C_VCC", "J2"])
-        self.assertLess(order.index("C_V3"), order.index("U1"))
-        self.assertLess(order.index("U1"), order.index("C_VCC"))
+        self.assertEqual(grp["J2"], 1)
+        self.assertEqual(grp["R_CC1"], 2)
+        self.assertEqual(grp["R_CC2"], 2)
+        self.assertEqual(grp["C_V3"], 2)
+        self.assertEqual(order, ["J1", "U1", "J2", "C_VCC", "R_CC1", "R_CC2", "C_V3"])
+        # J1 仍在 grp 0：连接器 rot 180（引脚朝右）的既有规则依赖这个组号
+        self.assertEqual(grp["J1"], 0)
+        # C_VCC 在 J2 之后（不是夹在 U1 与 J2 之间）：夹在中间时它的 GND 符号与
+        # J2 的 VBUS/GND 符号把 J2 左侧走廊占满，RXD 标签被迫贴引脚（labelWarns=1）
+        self.assertLess(order.index("U1"), order.index("J2"))
+        self.assertLess(order.index("J2"), order.index("C_VCC"))
 
     def test_power_only_flag(self):
         _, bom_buck, _, _ = _plan("24V转5V，输出电流1A的降压模块")
