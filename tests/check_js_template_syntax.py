@@ -28,7 +28,7 @@ _PCB_SUBS = {
     "%PROJECT%": '"x"', "%PROJNAME%": '"x"', "%TITLE%": '"x"', "%OUTDIR%": '"x"',
     "%SCH%": '"x"', "%BUDGET_MS%": "120000", "%COPPER_LAYERS%": "2",
     "%MAX_ROUNDS%": "3", "%DECOUPLING_PAIRS%": "[]", "%MAX_SIZE_MM%": "null",
-    "%SIZE_GATE%": "null",
+    "%SIZE_GATE%": "null", "%DEV_FORCE_DRC_FAIL%": "false",
 }
 _REPAIR_CFG = {"netRules": [], "repair": True, "grid": 5,
                "page": {"w": 1169, "h": 826}}

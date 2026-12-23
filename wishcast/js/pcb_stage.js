@@ -28,6 +28,9 @@ const MFG_DIR = %OUTDIR%;
 const SILK_TITLE = %TITLE%;
 const PROJ_NAME = %PROJNAME%;
 const COPPER_LAYERS = %COPPER_LAYERS%;
+// 仅自测/演练用：强制所有档位判为 DRC 未清零，用来验证「失败也出产物」链路（默认关）。
+// 开启时落盘 forcedFailForTest=true，冲突对象名带 [SELF-TEST]，绝不冒充真实板错。
+const DEV_FORCE_DRC_FAIL = %DEV_FORCE_DRC_FAIL%;
 
 // ---- 0) 打开工程（同会话刚生成过，重试是抗瞬态）----
 let opened = false;
@@ -1187,7 +1190,7 @@ const classifyDrcInherent = async (errs) => {
   }
   return out2;
 };
-const drcOnce = async () => {
+const drcOnceRaw = async () => {
   try {
     const r = peelVal(await eda.pcb_Drc.check(false, false, true));
     if (!Array.isArray(r)) {
@@ -1212,6 +1215,22 @@ const drcOnce = async () => {
     }
     return groups;
   } catch (e) { return drcBlocked('检查抛错：' + errStr(e)); }
+};
+// 自测强制失败（默认关）：每次 DRC 结果追加一条明确标记为 SELF-TEST 的冲突组。
+// 除自测外不改变任何判定；真实结果数组原样返回。
+const DEV_FAKE_DRC_GROUP = {
+  name: 'Clearance Error', count: 1, blockers: 1, inherent: 0, inherentWhy: {},
+  errors: [{
+    type: 'Clearance Error', type1: 'SMD Pad', type2: 'Track',
+    obj: '[SELF-TEST] 强制注入的 DRC 冲突（仅自测失败产物链路，非真实板错）',
+    obj1: 'SELF_TEST_PAD', obj2: 'SELF_TEST_TRACK',
+    minDistance: 3, shouldBe: 6, layer: 1, pos: null, inSame: false,
+  }],
+};
+const drcOnce = async () => {
+  const r = await drcOnceRaw();
+  if (DEV_FORCE_DRC_FAIL && Array.isArray(r)) return r.concat([DEV_FAKE_DRC_GROUP]);
+  return r;
 };
 
 // ---- 4.7) 按 DRC 的图元 id 修「无网络过孔压在焊盘上」----
@@ -2710,6 +2729,59 @@ const placeDecouplingCaps = async () => {
   return rep;
 };
 
+// ---- 制造文件导出（正常交付与「失败时的最接近一版」共用）----
+// includeProject=false 时不导 .epro2：失败产物只供排查，省一次大文件下载。
+const exportMfgTo = async (dirPath, includeProject) => {
+  const mfg = {};
+  try {
+    await eda.pcb_Document.save();
+    await sleep(1500);
+    const g = peelVal(await eda.pcb_ManufactureData.getGerberFile('gerber', false));
+    if (g) {
+      const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
+        dirPath + '/gerber.zip', g)) || false;
+      mfg.gerber = { size: g.size, saved };
+    }
+    const bom = peelVal(await eda.pcb_ManufactureData.getBomFile('bom', 'xlsx'));
+    if (bom) {
+      const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
+        dirPath + '/bom.xlsx', bom)) || false;
+      mfg.bom = { size: bom.size, saved };
+    }
+    const pnp = peelVal(await eda.pcb_ManufactureData.getPickAndPlaceFile('pnp', 'xlsx', 'mm'));
+    if (pnp) {
+      const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
+        dirPath + '/pnp.xlsx', pnp)) || false;
+      mfg.pnp = { size: pnp.size, saved };
+    }
+    if (includeProject) {
+      // .epro2 工程包（最后导出：需「工程管理>下载工程」权限，无权限失败不影响三件套）
+      try {
+        const epro2 = peelVal(await eda.sys_FileManager.getProjectFileByProjectUuid(
+          PROJ, %PROJNAME%, undefined, 'epro2'));
+        if (epro2) {
+          const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
+            dirPath + '/project.epro2', epro2)) || false;
+          mfg.epro2 = { size: epro2.size, saved };
+        }
+      } catch (e) { mfg.epro2Err = errStr(e); }
+    }
+  } catch (e) { mfg.err = errStr(e); }
+  return mfg;
+};
+
+// 失败档位择优：DRC 剩余阻断数最少的那一档；并列取先出现的。
+// 抽成纯函数便于 tests/check_best_effort.mjs 按锚点截取点验。
+const pickBestFailedRec = (recs) => {
+  let b = null;
+  for (const r of (recs || [])) {
+    const n = r && r.meta && r.meta.drcErrors;
+    if (typeof n !== 'number') continue;
+    if (!b || n < b.meta.drcErrors) b = r;
+  }
+  return b;
+};
+
 const tStart = Date.now();
 const rounds = [];
 let chosen = null;
@@ -2717,6 +2789,7 @@ let best = null;           // keep-best：全局最好的一轮，不等于最�
 let pourRetry = 0;         // 为「地平面缺面」额外重抽的次数
 let sizeFallback = null;   // 布通了但超尺寸：留作兜底，别让整块板丢掉
 let decouplingOn = true;   // 去耦重定位开关：发现它导致布不通就立刻关掉并留痕
+let bestEffortErr = Infinity; // 已导出的「最接近成功」档位的 DRC 剩余错数（只接受更少）
 
 // ---- 轮次择优（keep-best）----
 // 借鉴 PCB-Agent-Teams draw-pcb：收敛失败时取最好的一轮，**不取最后一轮**。
@@ -2842,6 +2915,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
   const attempts = [];
   let repourFail = null;     // 「只剩叠孔→重布」这条补救路径的失败留痕
   let roundChosen = null;
+  const attemptRecs = [];
   for (const pf of profilesForRound(round)) {
     // 每一档都从干净板开始：清铜 → （可选）预布逃逸段 → 交引擎接续。
     // keep 模式配合手动清铜，等价于原来的 remove，但多出了「保留预布段」这个能力。
@@ -2966,6 +3040,7 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
       rolled_back: pour.rolled_back, drcErrors: errCount, drc: d,
       drcErrorsBeforeRollback: pour.rolled_back ? errBefore : null,
       drcBeforeRollback: dBefore });
+    attemptRecs.push({ pf: pf, meta: attempts[attempts.length - 1] });
     if (isClean(d)) { roundChosen = { pf, r, pour, drc: d,
       pourRepaired: !!(repaired && repaired.ok), sizeMm: sizeMmNum, sizeOk }; break; }
     await removePours();   // 这一档过不了：清场，下一档推倒重布
@@ -3028,6 +3103,36 @@ for (let round = 1; round <= MAX_LAYOUT_ROUNDS; round++) {
     out.decouplingDisabled = `第 ${round} 轮挪了 ${dec.placed} 颗去耦电容后布线未通过，`
       + `后续轮次停用重定位。注意：这一轮换了布局，失败不一定是重定位造成的；`
       + `要判定因果需同一布局下挪/不挪各布一次（A/B），目前未做。`;
+  }
+  // 失败也出产物：本轮全档未过 DRC 时，把「本轮剩余错最少」的一档重放出来，
+  // 导出 Gerber/BOM/坐标到 manufacturing/best_effort/（只在此前没有更少错的版本时导出）。
+  // 供排查与演示失败链路使用；交付结论仍是 FAILED，不得当可下单文件。
+  if (!roundChosen && !envBlocked) {
+    const bestRec = pickBestFailedRec(attemptRecs);
+    if (bestRec && bestRec.meta.drcErrors < bestEffortErr) {
+      let replayErr = null;
+      try {
+        await clearCopper();
+        if (bestRec.pf.withEscape) await preRouteEscapes(bestRec.pf);
+        const rr = await routeOnce(bestRec.pf);
+        if (!rr.routing || rr.routing.state !== 'completed') replayErr = '重放该档布线未完成';
+      } catch (e) { replayErr = errStr(e); }
+      const beMfg = await exportMfgTo(MFG_DIR + '/best_effort', false);
+      const savedN = ['gerber', 'bom', 'pnp']
+        .filter(k => beMfg[k] && beMfg[k].saved).length;
+      bestEffortErr = bestRec.meta.drcErrors;
+      out.bestEffort = {
+        available: savedN > 0,
+        round: round, profile: bestRec.pf.name,
+        errCount: bestRec.meta.drcErrors,
+        routed: bestRec.meta.routed,
+        sizeMm: sizeMm,
+        rolledBack: !!bestRec.meta.rolled_back,
+        replayError: replayErr,
+        dir: 'best_effort', fileCount: savedN, mfg: beMfg,
+        note: '失败时 DRC 剩余阻断最少的一档，已重放并导出；仅供参考排查，不可下单',
+      };
+    }
   }
   // 检查器没跑起来是环境性的：换布局再抽一轮也还是同一堵墙，别再烧 3 分钟。
   if (envBlocked) break;
@@ -3096,6 +3201,11 @@ if (!chosen) {
   // 「验过但有错」= FAILED，这和「没验」是两回事，必须显式标出来。
   out.drcVerified = true;
   out.drcBlocked = null;
+  out.forcedFailForTest = !!DEV_FORCE_DRC_FAIL;
+  if (!out.bestEffort) {
+    out.bestEffort = { available: false, dir: 'best_effort', fileCount: 0,
+      reason: '所有轮次都没有完成布线的档位，无可导出的板图（诊断见 drcBlockers/layoutAttempts）' };
+  }
   // 把所有轮、所有档的 DRC 叶子去重成「谁跟谁、差多少」的清单：
   // 这是排查时真正要的那几列，原来 error 只塞 {name,count}，等于让人重连工程再查一遍。
   const seen = {}, blockers = [];
@@ -3238,39 +3348,7 @@ try {
 } catch (e) { out.finalPurgeErr = errStr(e); }
 
 // ---- 9) 制造三件套落盘（Gerber / BOM / 贴片坐标）----
-const mfg = {};
-try {
-  await eda.pcb_Document.save();
-  await sleep(1500);
-  const g = peelVal(await eda.pcb_ManufactureData.getGerberFile('gerber', false));
-  if (g) {
-    const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
-      MFG_DIR + '/gerber.zip', g)) || false;
-    mfg.gerber = { size: g.size, saved };
-  }
-  const bom = peelVal(await eda.pcb_ManufactureData.getBomFile('bom', 'xlsx'));
-  if (bom) {
-    const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
-      MFG_DIR + '/bom.xlsx', bom)) || false;
-    mfg.bom = { size: bom.size, saved };
-  }
-  const pnp = peelVal(await eda.pcb_ManufactureData.getPickAndPlaceFile('pnp', 'xlsx', 'mm'));
-  if (pnp) {
-    const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
-      MFG_DIR + '/pnp.xlsx', pnp)) || false;
-    mfg.pnp = { size: pnp.size, saved };
-  }
-  // .epro2 工程包（最后导出：需「工程管理>下载工程」权限，无权限失败不影响三件套）
-  try {
-    const epro2 = peelVal(await eda.sys_FileManager.getProjectFileByProjectUuid(
-      PROJ, %PROJNAME%, undefined, 'epro2'));
-    if (epro2) {
-      const saved = peelVal(await eda.sys_FileSystem.saveFileToFileSystem(
-        MFG_DIR + '/project.epro2', epro2)) || false;
-      mfg.epro2 = { size: epro2.size, saved };
-    }
-  } catch (e) { mfg.epro2Err = errStr(e); }
-} catch (e) { out.mfgErr = errStr(e); }
-out.mfg = mfg;
+out.mfg = await exportMfgTo(MFG_DIR, true);
+if (out.mfg && out.mfg.err) out.mfgErr = out.mfg.err;
 
 return out;

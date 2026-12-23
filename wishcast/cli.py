@@ -736,6 +736,17 @@ def main(argv: list[str] | None = None) -> int:
                 rec["pcb_drc_blockers"] = pcb.get("drcBlockers")
             if pcb.get("drcBlockersWithPour") is not None:
                 rec["pcb_drc_blockers_with_pour"] = pcb.get("drcBlockersWithPour")
+            # 失败也出产物：最接近成功的一版与完整诊断（blockers/slotHazards/建议）
+            if pcb.get("bestEffort") is not None:
+                rec["pcb_best_effort"] = pcb.get("bestEffort")
+            if pcb.get("failureDiag") is not None:
+                rec["pcb_failure_diag"] = pcb.get("failureDiag")
+            if pcb.get("slotHazards") is not None:
+                rec["pcb_slot_hazards"] = pcb.get("slotHazards")
+            rec["pcb_slot_trapped_pads"] = pcb.get("slotTrappedPads") or []
+            rec["pcb_slot_escape_blocked"] = pcb.get("slotEscapeBlocked") or []
+            if pcb.get("forcedFailForTest"):
+                rec["pcb_forced_fail_for_test"] = True
         # designator_map 与 net_rules_missed 是"为什么漏接"的唯一事后证据：
         # v39 有 4 条规则报「网表中无此器件」，但这两个字段都没落盘，只能重连工程再查一遍 ——
         # 和 2026-12-11 那次 drcBlockers 算出来却没写进文件是同一个毛病。
@@ -1323,6 +1334,29 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"  → {pcb.get('error') or '把编辑器窗口切到前台后单独重跑，切勿连续重试'}")
                         else:
                             print(f"PCB 阶段：失败 —— {pcb.get('error') or '详见产物 pcb_stage 结果'}")
+                            _be = pcb.get("bestEffort") or {}
+                            if _be.get("available"):
+                                print(f"  · 最接近成功的一版：第 {_be.get('round')} 轮·{_be.get('profile')} 档"
+                                      f"（DRC 剩 {_be.get('errCount')} 条）→ {_be.get('dir')}"
+                                      f"（{_be.get('file_count')} 个制造文件，仅排查用、不可投板）")
+                            else:
+                                print(f"  · 未能导出最接近板图：{_be.get('reason') or '无可用布线轮次'}")
+                            _diag = pcb.get("failureDiag") or {}
+                            _bl = _diag.get("blockers") or []
+                            if _bl:
+                                print(f"  · 主要冲突（共 {len(_bl)} 条，完整见 pcb_failure.json）：")
+                                for _b in _bl[:3]:
+                                    _md, _sb = _b.get("minDistance"), _b.get("shouldBe")
+                                    _gap = (f"（{_md if _md is not None else '—'}mil"
+                                            f" / 要求 ≥{_sb if _sb is not None else '—'}mil）"
+                                            if _md is not None or _sb is not None else "")
+                                    print(f"    - [{_b.get('round')}轮·{_b.get('profile')}] {_b.get('obj')}"
+                                          f"：{_b.get('obj1') or '—'} ↔ {_b.get('obj2') or '—'}{_gap}")
+                            for _s in (_diag.get("suggestions") or [])[:3]:
+                                print(f"  · 建议：{_s}")
+                            if _diag.get("forcedFailForTest") or pcb.get("forcedFailForTest"):
+                                print("  ! 本次为自测强制失败注入（[SELF-TEST]），不是真实板错")
+                            print(f"  · 诊断文件：{(out / 'pcb_failure.json').resolve()}")
                         print("  原理图已正常交付；PCB 可重跑（不回滚原理图）")
         if artifacts and artifacts.get("unwired_refs"):
             print(f"  ! 有 {len(artifacts['unwired_refs'])} 颗器件没有任何网络规则，"

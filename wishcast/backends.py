@@ -1565,6 +1565,120 @@ return out;
 """
 
 
+def _pcb_blocker_line(b: dict[str, Any]) -> str:
+    """把一条 DRC blocker 压成一行能直接看懂的定位线索。"""
+    obj = str(b.get("obj") or b.get("type") or "冲突")
+    a = str(b.get("obj1") or "—")
+    c = str(b.get("obj2") or "—")
+    md, sb = b.get("minDistance"), b.get("shouldBe")
+    gap = ""
+    if md is not None or sb is not None:
+        gap = (f"（实测 {md if md is not None else '—'}mil"
+               f" / 要求 ≥{sb if sb is not None else '—'}mil）")
+    rp = ""
+    if b.get("round") is not None:
+        rp = f"[第{b.get('round')}轮·{b.get('profile') or '?'}] "
+    return f"{rp}{obj}：{a} ↔ {c}{gap}"
+
+
+def _pcb_failure_diagnosis(res: dict[str, Any]) -> dict[str, Any]:
+    """汇总失败诊断：blockers / slotHazards / 每轮记录 / 最佳失败档 / 可行动建议。"""
+    blockers = [b for b in (res.get("drcBlockers") or []) if isinstance(b, dict)]
+    with_pour = [b for b in (res.get("drcBlockersWithPour") or []) if isinstance(b, dict)]
+    slot_haz = res.get("slotHazards") or []
+    trapped = res.get("slotTrappedPads") or []
+    esc_blocked = res.get("slotEscapeBlocked") or []
+    slot_hit = any("slot" in str(b.get("obj") or "").lower() for b in blockers)
+    sugg: list[str] = []
+    if slot_hit or slot_haz or trapped:
+        sugg.append(
+            "板上有定位槽/槽孔几何：冲突点落在槽附近。"
+            "① 换通孔定位柱连接器封装；② 让被卡焊盘朝板内方向离开槽区后重布局；"
+            "③ 或改由脚本预布绕开槽区——这是布局几何问题，不是线宽参数问题")
+    if with_pour:
+        sugg.append("有覆铜时的报错另存 drcBlockersWithPour（删铜会制造假的 GND 未连接），先对照它区分真因")
+    if blockers:
+        sugg.append("先看 drcBlockers 第 1 条（对象类型/实测间距/规则要求/坐标）定位几何冲突；"
+                    "改布局或封装比继续降线宽有效")
+    sugg.append("布局有随机性：可加 --pcb-rounds 5 多抽几轮（每次都换摆放与板框），可能抽到能布通的布局")
+    sugg.append("若同一条冲突在多轮反复出现，属于当前封装/板框放不下的系统性几何冲突："
+                "换更大封装或放宽尺寸约束，不要连续重试")
+    return {
+        "kind": "pcb_failure_diag",
+        "verdict": "FAILED",
+        "forcedFailForTest": bool(res.get("forcedFailForTest")),
+        "drcVerified": res.get("drcVerified"),
+        "blockers": blockers[:24],
+        "blockers_with_pour": with_pour[:24],
+        "slot_hazards": slot_haz,
+        "slot_trapped_pads": trapped,
+        "slot_escape_blocked": esc_blocked,
+        "layout_attempts": res.get("layoutAttempts") or [],
+        "rounds": [
+            {"round": r.get("round"), "verdict": r.get("verdict"),
+             "sizeMm": r.get("sizeMm"), "bestErrors": r.get("bestErrors")}
+            for r in (res.get("layoutAttempts") or []) if isinstance(r, dict)
+        ],
+        "suggestions": sugg,
+        "best_effort": res.get("bestEffort"),
+    }
+
+
+def _finalize_pcb_failure(res: dict[str, Any], out_dir: Path,
+                          mfg_dir: Path) -> dict[str, Any]:
+    """失败收尾：核实「最接近一版」的制造文件是否落盘，补全 error 并把完整诊断写盘。
+
+    - 不存在最接近版也能诊断（比如所有轮次布线都没完成）——如实说无板图可导，不编造。
+    - 只写 pcb_failure.json，不改 verdict/verdict 判定（交付层仍判 DEFECT）。
+    """
+    be = res.get("bestEffort") if isinstance(res.get("bestEffort"), dict) else {}
+    be_dir = Path(mfg_dir) / "best_effort"
+    files = []
+    for name in ("gerber.zip", "bom.xlsx", "pnp.xlsx"):
+        fp = be_dir / name
+        if fp.exists() and fp.stat().st_size > 0:
+            files.append({"name": name, "path": str(fp), "bytes": fp.stat().st_size})
+    has_gerber = any(f["name"] == "gerber.zip" for f in files)
+    be_out = dict(be)
+    be_out.update({
+        "available": bool(has_gerber),
+        "dir": str(be_dir) if files else None,
+        "files": files,
+        "file_count": len(files),
+    })
+    if not files:
+        be_out.setdefault("reason", "失败时未导出任何制造文件（可能没有可导出的轮次或导出失败）")
+    res["bestEffort"] = be_out
+    diag = _pcb_failure_diagnosis(res)
+    diag["best_effort"] = be_out
+    diag["error"] = res.get("error")
+    res["failureDiag"] = diag
+    try:
+        (Path(out_dir) / "pcb_failure.json").write_text(
+            json.dumps(diag, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    blockers = diag["blockers"]
+    top = "；".join(_pcb_blocker_line(b) for b in blockers[:3])
+    if be_out.get("available"):
+        be_txt = (f"最接近成功的一版（第 {be_out.get('round')} 轮·{be_out.get('profile')} 档，"
+                  f"DRC 剩 {be_out.get('errCount')} 条）已导出 {be_out.get('file_count')} 个制造文件到 "
+                  f"{be_out.get('dir')}（仅排查用，不可投板）")
+    else:
+        be_txt = "未能导出最接近板图：" + str(be_out.get("reason") or "无可用布线轮次")
+    extra = be_txt
+    if top:
+        extra += "；主要冲突：" + top
+    if diag["suggestions"]:
+        extra += "；建议：" + "；".join(diag["suggestions"][:3])
+    err = str(res.get("error") or "PCB 阶段失败")
+    if diag.get("forcedFailForTest"):
+        err = "[SELF-TEST 强制失败注入] " + err
+    if "最接近成功的一版" not in err and "未能导出最接近板图" not in err:
+        res["error"] = err + "；" + extra
+    return res
+
+
 class LcedaBackend:
     """嘉立创EDA专业版 CLI 后端（真实调用）。"""
 
@@ -2760,6 +2874,10 @@ class LcedaBackend:
             "网表注入或布线未生效，详见 netlist_error / auto_route_error / route_add_err",
             # PCB 阶段（pcb=True 且原理图链路成功时才有）：布局/布线/覆铜/丝印/DRC/制造文件
             "pcb": result.get("pcb"),
+            # 失败也出产物：提一层到 artifacts 顶层，方便直接取最接近版与完整诊断
+            "pcb_best_effort": (result.get("pcb") or {}).get("bestEffort"),
+            "pcb_failure_diag": (result.get("pcb") or {}).get("failureDiag"),
+            "pcb_error": (result.get("pcb") or {}).get("error"),
             "note": "工程、原理图、元件均为 EDA 真实对象；bom.csv 由本工具选型结果生成。",
         }
 
@@ -2817,6 +2935,9 @@ class LcedaBackend:
         rounds = max(1, min(int(rounds), 5))
         mfg_dir = Path(out_dir) / "manufacturing"
         mfg_dir.mkdir(parents=True, exist_ok=True)
+        # 失败也出产物：最接近成功的一版导到这里（与正常交付的 manufacturing 分开，
+        # 避免把没过的板当可下单文件；失败时这个目录仍会有 gerber/bom/pnp + 诊断）
+        (mfg_dir / "best_effort").mkdir(exist_ok=True)
         # 尺寸守门开关：默认开。=0 关掉（回到"引擎给多大就多大"），留作对照实验用。
         size_gate = None
         if os.environ.get("WISHCAST_PCB_SIZE_GATE", "1") != "0":
@@ -2837,6 +2958,9 @@ class LcedaBackend:
             "%SIZE_GATE%": json.dumps(size_gate, ensure_ascii=False) if size_gate else "null",
             # 设计阶段声明的去耦配对（电容 → 被服务的 IC）。空字典时 PCB 侧退回网表推断。
             "%DECOUPLING_PAIRS%": json.dumps(decoupling_pairs or {}, ensure_ascii=False),
+            # 自测/演示开关：强制所有档位 DRC 未清零，用来演练失败产物链路（默认关）
+            "%DEV_FORCE_DRC_FAIL%": "true" if os.environ.get(
+                "WISHCAST_PCB_FORCE_DRC_FAIL", "0") not in ("", "0", "false", "False") else "false",
         })
         try:
             # 布局作业 ~3 分钟/轮 + 布线 900s 内部上限；多轮时整体放宽
@@ -2913,6 +3037,8 @@ class LcedaBackend:
         # 质量门最后跑：此时 verdict / 覆铜降级 / 尺寸都已定稿，读到的是最终态。
         # 放在前面会被覆铜那段的 PASS→PASS_WITH_WARNING 覆盖掉判断条件。
         _apply_quality_gate(res, spec=spec)
+        if res.get("verdict") == "FAILED":
+            _finalize_pcb_failure(res, Path(out_dir), mfg_dir)
         return res
 
     @staticmethod
