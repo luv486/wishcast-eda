@@ -135,6 +135,14 @@ class TestPinStatus(unittest.TestCase):
         self.assertEqual(_float_pin_status(_ALLOW, "Type-C 16P", "4", "A4")["status"],
                          "unknown")
 
+    def test_typec_shell_eh_allowed(self):
+        """EH1~4 是外壳/屏蔽固定脚：第四版起归「允许悬空」，标 NC；供电/数据脚仍必须接。"""
+        st = _float_pin_status(_ALLOW, "Type-C 16P", "1", "EH")
+        self.assertEqual(st["status"], "allow")
+        self.assertEqual(st["role"], "shell")
+        self.assertEqual(_float_pin_status(_ALLOW, "Type-C 16P", "A6", "DP1")["status"], "forbid")
+        self.assertEqual(_float_pin_status(_ALLOW, "Type-C 16P", "B5", "CC2")["status"], "forbid")
+
     def test_regex_error_is_loud(self):
         """名单里正则写错时不许退化成"没匹配上"，要单独标出来。"""
         bad = {"parts": [{"key": "X", "match": ["X"], "class": "mcu",

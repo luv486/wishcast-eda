@@ -178,6 +178,36 @@ class TemplateWiringTest(unittest.TestCase):
         src = inspect.getsource(LcedaBackend.generate)
         self.assertIn("_diode_rot", src)
 
+    def test_no_connect_marking_wired(self):
+        """悬空脚 NC 标记：模板真的调 setNoConnect、生成链路接了开关、DRC 规则有中文解释。"""
+        import inspect
+        from wishcast.backends import _NC_JS, _render_nc_js, _drc_summary
+        self.assertIn("setNoConnect", _NC_JS)
+        self.assertIn("sch_SourcePrimitiveComponent.get", _NC_JS)
+        code = _render_nc_js(_NC_JS, {"base": {"projectId": "p", "schematicName": "s", "pageName": "g"},
+                                      "pins": [{"ref": "U1", "designator": "U1", "pin": "6", "name": "NC"}]})
+        self.assertNotIn("%CONFIG%", code)
+        self.assertIn("\"pin\": \"6\"", code)
+        gsrc = inspect.getsource(LcedaBackend.generate)
+        self.assertIn("_mark_no_connect", gsrc)
+        self.assertIn("_nc_mark_enabled", gsrc)
+        self.assertIn("_apply_float_policy", gsrc)
+        # ATTRMATCHCODE 不再落到"未知规则"：模板与 Python 复检口径都给了可读解释
+        self.assertIn("ATTRMATCHCODE", _JS_TEMPLATE)
+        self.assertIn("器件标准化", _JS_TEMPLATE)
+        d = _drc_summary([
+            {"type": "warn", "rule": "ATTRMATCHCODE",
+             "primitives": [{"primitiveId": "x", "designator": "C_OUT", "name": "C_OUT($1)"}]},
+            {"type": "warn", "rule": "CHECKFLOATPIN",
+             "primitives": [{"primitiveId": "y", "designator": "U1", "name": "6"}]},
+        ])
+        self.assertEqual(d["drc"]["total"], 2)
+        self.assertEqual(d["drc"]["rules"], {"ATTRMATCHCODE": 1, "CHECKFLOATPIN": 1})
+        self.assertIn("器件标准化", d["drc"]["items"][0]["advice"])
+        self.assertNotIn("未知规则", d["drc"]["items"][0]["advice"])
+        self.assertTrue(d["drc"]["passed"])
+        self.assertEqual(len(d["raw"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

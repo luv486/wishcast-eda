@@ -205,6 +205,8 @@
          "why": "供电、配置通道与 USB2.0 数据对。CC 悬空会拿不到 5V（UFP 靠 CC 下拉申请），DP/DN 少一对则线缆反插没数据。"},
         {"pattern": "^SBU\\d", "role": "sbu", "status": "allow",
          "why": "边带使用脚，USB2.0 设备用不到，悬空是标准做法。"},
+        {"pattern": "^EH\\d*$", "role": "shell", "status": "allow",
+         "why": "Type-C 外壳/屏蔽固定脚（EH1~4）：只做机械固定与屏蔽，不承担电气连接。小板不接属常见做法（接 GND 或经 RC 到地是另一种做法，不强制）；此前判 unknown，2026-12-22 第四版归类为允许悬空并标 NC。"},
         {"pattern": "^TX\\d|^RX\\d|^SSTX|^SSRX", "role": "superspeed", "status": "allow",
          "why": "超速差分对，只做 USB2.0 时按设计不接。"}
       ]

@@ -33,6 +33,11 @@ MIN_CLI_VERSION = (4, 1, 70)
 RECOMMENDED_VERSION = (4, 1, 118)
 
 
+def _nc_mark_enabled() -> bool:
+    """悬空脚标 No-Connect 的开关（默认开；WISHCAST_NC_MARK=0 退回不打标，供对照实验）。"""
+    return os.environ.get("WISHCAST_NC_MARK", "1") != "0"
+
+
 def _progress(msg: str) -> None:
     """进度打到 **stderr**：`--json` 时 stdout 只能有那个 JSON 对象，进度行不能污染它。
 
@@ -77,6 +82,7 @@ _REPAIR_JS = (_JS_DIR / "repair.js").read_text(encoding="utf-8")
 _REPAIR_ONLY_JS = (_JS_DIR / "repair_only.js").read_text(encoding="utf-8")
 _REVISE_STEP0_JS = (_JS_DIR / "revise_step0.js").read_text(encoding="utf-8")
 _PCB_STAGE_JS = (_JS_DIR / "pcb_stage.js").read_text(encoding="utf-8")
+_NC_JS = (_JS_DIR / "no_connect.js").read_text(encoding="utf-8")
 
 
 def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str = "pc.items") -> str:
@@ -125,6 +131,79 @@ def _render_pcb_js(template: str, subs: dict[str, str]) -> str:
         raise BackendError(
             f"PCB 模板占位符未替换：{leftover}（模板与参数不一致，请检查）")
     return out
+
+
+def _render_nc_js(template: str, cfg: dict) -> str:
+    """悬空脚 NC 标记模板渲染：只有 %CONFIG% 一个占位符。
+
+    不内联布线器/布局器/自愈（那些模板动辄 7 万字符），这里只带一份引脚清单，
+    第二次 invoke 的负载小、也少一层互相牵连。同样铁律：占位符残留即报错。
+    """
+    wanted = set(re.findall(r"%[A-Z][A-Z0-9_]*%", template))
+    unknown = sorted(wanted - {"%CONFIG%"})
+    if unknown:
+        raise BackendError(f"NC 模板含未知占位符：{unknown}")
+    out = template.replace("%CONFIG%", json.dumps(cfg, ensure_ascii=False))
+    if "%CONFIG%" in out:
+        raise BackendError("NC 模板占位符未替换：%CONFIG%")
+    return out
+
+
+# DRC 规则分诊表（与模板内 RULE_CLASS 同一口径；模板在 EDA 侧判读，这里给 NC 复检复用）
+_DRC_RULE_CLASS = {
+    "NETOBJECTONGRID": {"level": "cosmetic",
+                        "advice": "导线端点不在网格上，来自 EDA 自动布线自选的通道坐标；不影响电气连接，也不影响下单"},
+    "SHOWFLOATING": {"level": "cosmetic",
+                     "advice": "该网络没连到任何引脚，属自动布线残留；若整块板只有一个网络都没接上才需要查"},
+    "CHECKFLOATPIN": {"level": "review",
+                      "advice": "有引脚没接网络：确认是设计允许悬空（如频率设定脚），还是漏接"},
+    "OBJECTOUTSIDESHEET": {"level": "blocking",
+                           "advice": "元件或导线跑出图纸边界，必须调整布局"},
+    "ATTRMATCHCODE": {"level": "review",
+                      "advice": "器件标准化检查：元件属性与供应商编号不匹配（库侧提示，不是接线错误；"
+                                "可在 EDA 里对器件执行「器件标准化」）"},
+}
+
+
+def _drc_summary(drc_list: Any) -> dict[str, Any]:
+    """把 sch_Drc.check 的原始条目汇总成与模板 out.drc 同结构的字典。
+
+    用于「打 NC 标记后复检 DRC」：第二次 invoke 只带回原始列表，分类口径必须与首次一致
+    （同一张 _DRC_RULE_CLASS），否则会出现"同一块板两次 DRC 分级不同"的自相矛盾。
+    """
+    lst = list(drc_list or [])
+    tally = {"fatalError": 0, "error": 0, "warn": 0, "other": 0}
+    levels = {"blocking": 0, "cosmetic": 0, "review": 0}
+    rules: dict[str, int] = {}
+    items: list[dict[str, Any]] = []
+    for e in lst:
+        e = e if isinstance(e, dict) else {}
+        t = e.get("type") or "other"
+        tally[t if t in tally else "other"] += 1
+        rule = e.get("rule") or e.get("code") or "unknown"
+        rules[rule] = rules.get(rule, 0) + 1
+        k = _DRC_RULE_CLASS.get(rule) or {"level": "review", "advice": "未知规则，需人工确认"}
+        level = "blocking" if t in ("fatalError", "error") else k["level"]
+        levels[level] += 1
+        if len(items) < 40:
+            pr = ((e.get("primitives") or [{}])[0]) or {}
+            items.append({
+                "type": t, "rule": rule, "level": level,
+                "object": pr.get("designator") or pr.get("name") or None,
+                "pin": pr.get("name") if (pr.get("name") and pr.get("designator")) else None,
+                "advice": k["advice"],
+            })
+    return {
+        "drc": {
+            "passed": tally["fatalError"] == 0 and tally["error"] == 0,
+            "total": len(lst), "tally": tally, "levels": levels, "rules": rules,
+            "items": items,
+            "auto_fix": "none",
+            "auto_fix_reason": "DRC 只判读；错接由 repair 阶段按网络删除后重建（--no-repair 可关）",
+        },
+        "raw": lst[:20],
+    }
+
 
 # ---------------------------------------------------------------------------
 # 复核 + 自愈（生成链路与"修已有工程"链路共用同一份实现）
@@ -1333,6 +1412,7 @@ try {
     NETOBJECTONGRID: { level: 'cosmetic', advice: '导线端点不在网格上，来自 EDA 自动布线自选的通道坐标；不影响电气连接，也不影响下单' },
     SHOWFLOATING: { level: 'cosmetic', advice: '该网络没连到任何引脚，属自动布线残留；若整块板只有一个网络都没接上才需要查' },
     CHECKFLOATPIN: { level: 'review', advice: '有引脚没接网络：确认是设计允许悬空（如频率设定脚），还是漏接' },
+    ATTRMATCHCODE: { level: 'review', advice: '器件标准化检查：元件属性与供应商编号不匹配（库侧提示，不是接线错误；可在 EDA 里对器件执行「器件标准化」）' },
     OBJECTOUTSIDESHEET: { level: 'blocking', advice: '元件或导线跑出图纸边界，必须调整布局' },
   };
   const classify = (rule) => RULE_CLASS[rule] || { level: 'review', advice: '未知规则，需人工确认' };
@@ -2497,6 +2577,7 @@ class LcedaBackend:
         sid = self.open_session(headless=True)
         _progress(f"会话已连接（{time.monotonic() - _t0:.1f}s），开始原理图阶段"
                   f"（放置器件 → 注入规则 → 复核，通常 30~90 秒）")
+        pc_pre = None
         try:
             # 无界面会话打开后需要一小段初始化时间（渲染进程与用户上下文）
             time.sleep(3)
@@ -2504,6 +2585,26 @@ class LcedaBackend:
             with _heartbeat("原理图阶段"):
                 result = self.invoke(sid, code, timeout=180)
             _progress(f"原理图阶段结束（{time.monotonic() - _ts:.0f}s）")
+            # 悬空脚显式 No-Connect 标记：只标名单判为「允许悬空」且确实无网的脚。
+            # 必须在同一个会话里、关会话前做（工程此刻还开着）；打完标记重跑 DRC 刷新结果，
+            # 否则报告里仍是打标前的 CHECKFLOATPIN（2026-12-22 第四版）。
+            if not result.get("error"):
+                pc_pre = _apply_float_policy(result.get("pinCheck"), bom,
+                                             result.get("netRulesMissed"))
+                if _nc_mark_enabled():
+                    allow = ((((pc_pre or {}).get("unruled") or {})
+                              .get("classified") or {}).get("allowPins") or [])
+                    if allow and result.get("projectUuid"):
+                        nc = self._mark_no_connect(sid, result, allow)
+                        result["noConnect"] = nc
+                        if isinstance(nc.get("drcRawList"), list):
+                            ds = _drc_summary(nc.get("drcRawList"))
+                            result["drc"] = ds["drc"]
+                            result["drcRaw"] = ds["raw"]
+                        if nc.get("marked"):
+                            result["steps"] = list(result.get("steps") or []) + ["noConnect"]
+                        _progress(f"悬空脚 NC 标记：已标 {len(nc.get('marked') or [])} 个、"
+                                  f"未成功 {len(nc.get('failed') or [])} 个")
             # PCB 阶段：原理图链路成功后，同一会话内继续推进到制造文件。
             # 不吞错误——失败如实写进 pcb 字段，但不回滚已交付的原理图。
             if (pcb and not result.get("error")
@@ -2537,8 +2638,9 @@ class LcedaBackend:
         placed_fail = [p for p in placed if not p.get("ok")]
         # 规则外空脚在这里按「允许悬空名单」分类。放在 Python 是因为这属于设计决策，
         # JS 只该负责摆事实（哪些脚没网），判断留给人能单独测的地方。
-        pin_check = _apply_float_policy(result.get("pinCheck"), bom,
-                                        result.get("netRulesMissed"))
+        # 上面在会话内已算过一次（给 NC 标记用），这里直接复用；没有则补算。
+        pin_check = pc_pre if pc_pre is not None else _apply_float_policy(
+            result.get("pinCheck"), bom, result.get("netRulesMissed"))
         return {
             "backend": "lceda",
             "simulated": False,
@@ -2604,6 +2706,8 @@ class LcedaBackend:
             "route_label_only": result.get("routeLabelOnly"),
             "route_add_err": result.get("routeAddErr") or [],
             "repair": result.get("repair"),
+            # 悬空脚 No-Connect 标记（只标名单判为允许悬空的脚；打完重跑过 DRC）
+            "no_connect": result.get("noConnect"),
             "fault_injected": result.get("faultInjected"),
             # 规则推断（模板认不出主芯片时才有内容）
             "inferred_rules": result.get("inferredRules"),
@@ -2656,6 +2760,40 @@ class LcedaBackend:
             "pcb": result.get("pcb"),
             "note": "工程、原理图、元件均为 EDA 真实对象；bom.csv 由本工具选型结果生成。",
         }
+
+    def _mark_no_connect(self, sid: str, result: dict[str, Any],
+                         allow_pins: list[dict[str, Any]]) -> dict[str, Any]:
+        """在已打开的工程里给「允许悬空」的脚打 No-Connect 标记，并返回打标后重跑的 DRC。
+
+        allow_pins 来自 _classify_unruled_pins 的 allowPins（只含确实无网的脚）；
+        失败不抛异常：标记是观感/DRC 分诊的加分项，不能因为它把已经成图的板子整个判失败。
+        """
+        base = {
+            "projectId": result.get("projectUuid"),
+            "schematicName": result.get("schematicName"),
+            "pageName": result.get("pageName"),
+        }
+        desig = result.get("designatorMap") or {}
+        pins = [{
+            "ref": str(p.get("ref") or ""),
+            "designator": str(desig.get(str(p.get("ref") or "")) or p.get("ref") or ""),
+            "pin": str(p.get("pin") or ""),
+            "name": str(p.get("name") or ""),
+        } for p in allow_pins if p.get("ref")]
+        if not pins:
+            return {"enabled": True, "marked": [], "failed": [], "note": "无允许悬空脚"}
+        cfg = {"base": base, "pins": pins}
+        try:
+            code = _render_nc_js(_NC_JS, cfg)
+            res = self.invoke(sid, code, timeout=150)
+        except Exception as exc:  # noqa: BLE001 - 标记失败不阻断交付，如实记录
+            return {"enabled": True, "marked": [], "failed": [],
+                    "error": f"NC 标记调用失败：{str(exc)[:200]}"}
+        if not isinstance(res, dict):
+            return {"enabled": True, "marked": [], "failed": [],
+                    "error": "NC 标记返回非对象"}
+        res["enabled"] = True
+        return res
 
     def _run_pcb_stage(self, sid: str, project_uuid: str, sch_uuid: str,
                        out_dir: Path, title: str, copper_layers: int = 2,

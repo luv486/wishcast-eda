@@ -898,6 +898,11 @@ def main(argv: list[str] | None = None) -> int:
                                   f"标签直接贴在引脚上（不画线）")
                         for fe in (artifacts.get("flag_err") or [])[:4]:
                             print(f"  ! 符号创建失败 {fe}")
+                        nc = artifacts.get("no_connect") or {}
+                        if nc.get("marked") or nc.get("failed") or nc.get("error"):
+                            print(f"悬空脚 NC 标记：{len(nc.get('marked') or [])} 个已标 No-Connect"
+                                  + (f"，{len(nc.get('failed') or [])} 个未成功" if nc.get("failed") else "")
+                                  + (f"，{nc['error']}" if nc.get("error") else ""))
                         if rp.get("flagWarns"):
                             print(f"  ! {rp['flagWarns']} 处符号位置需人工确认")
                         if rp.get("offGridPins"):

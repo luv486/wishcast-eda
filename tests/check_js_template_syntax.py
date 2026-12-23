@@ -20,8 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wishcast.backends import (_PCB_STAGE_JS, _REPAIR_ONLY_JS,  # noqa: E402
-                               _render_js, _render_pcb_js)
+from wishcast.backends import (_NC_JS, _PCB_STAGE_JS, _REPAIR_ONLY_JS,  # noqa: E402
+                               _render_js, _render_nc_js, _render_pcb_js)
 
 # 语法检查不关心取值，只要求"不破坏语法"。用最小但合法的实参。
 _PCB_SUBS = {
@@ -61,6 +61,7 @@ def main() -> int:
     cases = [
         ("pcb_stage.js", lambda: _render_pcb_js(_PCB_STAGE_JS, dict(_PCB_SUBS))),
         ("repair_only.js", lambda: _render_js(_REPAIR_ONLY_JS, dict(_REPAIR_CFG))),
+        ("no_connect.js", lambda: _render_nc_js(_NC_JS, {"base": {}, "pins": []})),
     ]
     ok = 0
     for name, build in cases:

@@ -173,6 +173,19 @@ EOF
 
 配套规则与验收见 `docs/2026-12-21_1530_原理图优化第三版_串口真实连线与降压交叉消除.md`、`docs/目标验收表.md` G53。
 
+## 原理图优化第四版（悬空脚 NC 标记 + DRC 分诊，`sch_opt/`，2026-12-23 09:25）
+
+只做原理图阶段（`--no-pcb`），**布局/布线零改动**，图上只多了绿色 No-Connect 叉号，
+DRC 里的 `CHECKFLOATPIN` 随之消失：
+
+| 文件 | 板型 / 工程 UUID | 看点 |
+|---|---|---|
+| `sch_opt/buck_opt11.png` | 降压 `471bbad3bb2b4a8086e9478e90d5f4e6` | `U1.6 FREQ` 标 NC 绿叉；DRC 2→1（仅剩 `ATTRMATCHCODE`，advice 已说明为器件标准化提示）；26/26、18 条/94 点、总线 3 棵/30 段不变 |
+| `sch_opt/boost_opt10.png` | 升压 `2e9a0e4a1a20457d82e693760f27abe2` | `U1.6 NC` 标 NC 绿叉；DRC 1→0；17/17、9 条/70 点、总线 3 棵/28 段不变 |
+| `sch_opt/uart_opt7.png` | 串口 `266d001a24df4492b41bfbc6c5803a83` | 15 个悬空脚全标 NC：`J1.EH1~4`、`SBU1/2`、`U1` 的 `N.C./OUT#/CTS#/DSR#/RI#/DCD#/DTR#/RTS#/R232`；DRC 1→0；`unknown 4→0`；29/29、26 条/59 点、直连 3 不变 |
+
+配套规则与验收见 `docs/2026-12-23_0925_原理图优化第四版_悬空脚NC标记与DRC分诊.md`、`docs/目标验收表.md` G54。
+
 ## 没有入库的
 
 - 完整 `eda_project.json`、Gerber、PCB 工程 UUID —— 体积与隐私考量，留在本机 `out/`
