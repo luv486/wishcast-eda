@@ -22,7 +22,8 @@ from .bomfile import BomFileError, apply_bom_file, finalize_bom, load_bom_file
 from .design import bom_total_cost, build_bom, make_plan
 from .parser import parse_wish
 from .revise import (ReviseError, affected_rules, apply_revision,
-                     load_baseline, plan_revision)
+                     apply_structural_inheritance, build_revision_report,
+                     inherit_constraints, load_baseline, plan_revision)
 from .verify import run_checks
 
 
@@ -473,6 +474,23 @@ def main(argv: list[str] | None = None) -> int:
         }
 
     spec = parse_wish(args.wish)
+
+    # 改版基线要**先于选型**读：基线里锁定的板框尺寸/成本上限得进 spec.constraints，
+    # 这样 build_bom（预算降级）与 PCB 布局（尺寸上限）才知道这条约束还在。
+    revision: dict[str, Any] | None = None
+    baseline: dict[str, Any] | None = None
+    early_conflicts: list[str] = []
+    if args.revise_from:
+        try:
+            baseline = load_baseline(args.revise_from)
+            if Path(baseline["out_dir"]).resolve() == Path(args.out).resolve():
+                raise ReviseError("--out 不能与 --revise-from 相同，会覆盖基线快照")
+        except ReviseError as exc:
+            print(f"增量改版无法进行：{exc}")
+            return 2
+        inh = inherit_constraints(baseline["spec"], spec)
+        early_conflicts = list(inh["conflicts"])
+
     bom = build_bom(spec)
 
     # 外部 BOM 覆盖：必须在校验和后端生成之前，保证后续全部基于生效 BOM
@@ -484,27 +502,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"BOM 文件错误：{exc}")
             return 2
 
-    # 增量改版：读基线 -> 差分 -> 只替换受影响行。必须在校验与后端之前，
-    # 保证后续所有环节看到的都是"合并后"的 BOM，而不是整板重算的结果。
-    revision: dict[str, Any] | None = None
-    baseline: dict[str, Any] | None = None
-    if args.revise_from:
+    # 改版：读基线 -> 差分 -> 增量只替换受影响行；结构变化（板型/拓扑变了）
+    # 走「整板重建 + 继承锁定约束」，不再一律拒绝（#56）。
+    if args.revise_from and baseline is not None:
         try:
-            baseline = load_baseline(args.revise_from)
-            if Path(baseline["out_dir"]).resolve() == Path(args.out).resolve():
-                raise ReviseError("--out 不能与 --revise-from 相同，会覆盖基线快照")
-            revision = plan_revision(baseline, spec, bom)
+            revision = plan_revision(baseline, spec, bom,
+                                     extra_conflicts=early_conflicts)
         except ReviseError as exc:
             print(f"增量改版无法进行：{exc}")
             return 2
-        if revision["verdict"] in ("conflict", "full_rebuild"):
-            print(f"增量改版被拒绝（{revision['verdict']}）：")
+        if revision["verdict"] == "conflict":
+            print("改版被拒绝（与锁定约束冲突）：")
             for n in revision["notes"]:
                 print(f"  - {n}")
-            print("如需继续，请去掉 --revise-from 整板重建。")
+            print("请改需求，或去掉 --revise-from 整板重建（会丢掉已锁定约束）。")
             return 2
-        bom = apply_revision(baseline["bom"], bom, revision)
-        revision["local_rules"] = affected_rules(bom, revision)
+        if revision["verdict"] == "full_rebuild":
+            bom, exec_inherit = apply_structural_inheritance(baseline["bom"], bom, revision)
+            inh_all = dict(revision.get("inherit") or {})
+            inh_all.update(exec_inherit)
+            revision["inherit"] = inh_all
+        else:
+            bom = apply_revision(baseline["bom"], bom, revision)
+            revision["local_rules"] = affected_rules(bom, revision)
 
     plan = make_plan(spec)
     report = run_checks(spec, bom)
@@ -578,6 +598,29 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if eda_lock is not None:
             eda_lock.release()
+
+    # 改版报告统一落盘：结构级写整份（含继承清单与前后 diff）；增量级在
+    # 后端执行报告上补 diff，原有 replaced/pin_check 等执行细节保留。
+    if revision and artifacts:
+        rrep = build_revision_report(baseline or {}, spec, bom, revision, artifacts)
+        revision["diff"] = rrep["diff"]
+        _rp = out / "revision_report.json"
+        if revision.get("verdict") == "full_rebuild":
+            _rp.write_text(json.dumps(rrep, ensure_ascii=False, indent=2), encoding="utf-8")
+        else:
+            cur: dict[str, Any] = {}
+            if _rp.exists():
+                try:
+                    cur = json.loads(_rp.read_text(encoding="utf-8"))
+                except Exception:
+                    cur = {}
+            cur.setdefault("backend", rrep.get("backend"))
+            cur.setdefault("kind", "revision")
+            cur.setdefault("verdict", revision.get("verdict"))
+            cur["mode"] = "incremental"
+            cur["diff"] = rrep["diff"]
+            cur["inherit"] = revision.get("inherit")
+            _rp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
 
     summary = report["summary"]
     cov = lcsc.coverage(bom)
@@ -732,14 +775,46 @@ def main(argv: list[str] | None = None) -> int:
                   + ("" if _bp.get("within") else f"；超预算 ¥{_bp['shortfall_cny']:.2f}，请放宽预算或换方案"))
         if revision:
             sub = revision["subgraph"]
-            print(f"增量改版：{revision['verdict']} · 复用 {sub['reuse_refs']}/{sub['reuse_total']} "
-                  f"个元件（{sub['reuse_ratio']:.0%}）· 只重算 {len(sub['changed_refs'])} 处选型")
-            chg = ", ".join(sub["changed_refs"]) or "无"
-            add = f"；新增 {', '.join(sub['added_refs'])}" if sub["added_refs"] else ""
-            rem = f"；移除 {', '.join(sub['removed_refs'])}" if sub["removed_refs"] else ""
-            print(f"  变更位号：{chg}{add}{rem}")
-            print(f"  受影响子图：{', '.join(sub['affected_refs']) or '无'} · "
-                  f"网络 {', '.join(sub['affected_nets']) or '无'}")
+            if revision["verdict"] == "full_rebuild":
+                inh = revision.get("inherit") or {}
+                cons = {k: v for k, v in (inh.get("constraints") or {}).items()
+                        if k != "lock_refs" and v is not None}
+                print("结构级改版：整板重建（板型/功能集合变化："
+                      + ", ".join(inh.get("structural_fields") or []) + "）"
+                      + ("· 继承锁定约束 "
+                         + "、".join(f"{k}={v}" for k, v in cons.items())
+                         if cons else ""))
+                kept = inh.get("kept_locked_refs") or []
+                if kept or inh.get("external_lcsc_kept"):
+                    print("  沿用基线锁定位号："
+                          + (", ".join(f"{x['ref']}({x.get('value')})" for x in kept) or "—")
+                          + ("；外部立创编号 " + ", ".join(
+                              f"{x['ref']}={x['lcsc']}" for x in inh.get("external_lcsc_kept") or [])
+                             if inh.get("external_lcsc_kept") else ""))
+            else:
+                print(f"增量改版：{revision['verdict']} · 复用 {sub['reuse_refs']}/{sub['reuse_total']} "
+                      f"个元件（{sub['reuse_ratio']:.0%}）· 只重算 {len(sub['changed_refs'])} 处选型")
+                chg = ", ".join(sub["changed_refs"]) or "无"
+                add = f"；新增 {', '.join(sub['added_refs'])}" if sub["added_refs"] else ""
+                rem = f"；移除 {', '.join(sub['removed_refs'])}" if sub["removed_refs"] else ""
+                print(f"  变更位号：{chg}{add}{rem}")
+                print(f"  受影响子图：{', '.join(sub['affected_refs']) or '无'} · "
+                      f"网络 {', '.join(sub['affected_nets']) or '无'}")
+            d = revision.get("diff") or {}
+            if d:
+                c, nt, cs, sz = d.get("components") or {}, d.get("nets") or {}, d.get("cost") or {}, d.get("size") or {}
+                _sz = ""
+                if sz.get("before_mm") or sz.get("after_mm"):
+                    _b = "×".join(f"{v:g}" for v in (sz.get("before_mm") or [])) or "—"
+                    _a = "×".join(f"{v:g}" for v in (sz.get("after_mm") or [])) or "—"
+                    _sz = f" · 尺寸 {_b}→{_a}mm"
+                    if sz.get("limit_mm"):
+                        _sz += f"（上限 {'×'.join(str(v) for v in sz['limit_mm'])}）"
+                print(f"  改版对照：元件 {c.get('before')}→{c.get('after')}"
+                      f"（增 {len(c.get('added') or [])}/删 {len(c.get('removed') or [])}/改 {len(c.get('changed') or [])}）"
+                      f" · 网络 {nt.get('before')}→{nt.get('after')}"
+                      f"（增 {len(nt.get('added') or [])}/删 {len(nt.get('removed') or [])}/改 {len(nt.get('changed') or [])}）"
+                      f" · BOM ¥{cs.get('before_cny', 0):.2f}→¥{cs.get('after_cny', 0):.2f}{_sz}")
             for n in revision["notes"][:3]:
                 print(f"  - {n}")
         if bom_note:

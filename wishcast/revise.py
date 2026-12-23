@@ -7,10 +7,14 @@
 2. **只重算受影响子图**：节点是位号，边是非公共网络。GND/VIN/VOUT 这类公共网络
    会让所有元件互相连通，如果把它们当边，任何改动都会扩散成整板重建——
    所以公共网络只作为"被复核的网络"记录，不用于扩散受影响元件。
-3. **不猜拓扑**：板型或电源拓扑变了（buck→boost 等）属于结构变化，不做增量，
-   老老实实整板重建。这与规则推断层的边界一致。
+3. **结构变化走「整板重建 + 继承锁定约束」**：板型/电源拓扑变了（buck→boost 等）
+   做不到局部改图，但也不该一句拒绝——整板按新需求重建，同时把基线里锁定的
+   板框尺寸、成本上限、锁定位号、外部指定的立创编号原样带过去（``inherit_constraints``
+   + ``apply_structural_inheritance``）。锁定位号在新方案里不存在或要换料，仍判冲突。
 4. **保留既有证据**：未受影响的 BOM 行原样保留，包括外部指定的立创编号、
    ``lcsc_via='external'`` 等——增量改版不能把用户上次锁的料冲掉。
+5. **改版前后给 diff**：``revision_diff`` 产出元件/网络/规则/成本/尺寸/约束的
+   before/after 对照，写进 ``revision_report.json``（结构级与增量级都写）。
 """
 from __future__ import annotations
 
@@ -163,8 +167,43 @@ def _locked_fields(spec: DesignSpec) -> dict[str, Any]:
     return {str(k): v for k, v in locks.items()}
 
 
+# 位号"还是不是同一颗料"的判据：值/封装/器件类型/料号/耐压一致。
+# 立创编号不参与比较——外部指定的编号天然与内置表推导的不同，它由下一条规则继承。
+_IDENTITY_FIELDS = ("value", "package", "part", "kind", "lcsc_pn", "rated_v")
+
+
+def _same_identity(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return all(a.get(f) == b.get(f) for f in _IDENTITY_FIELDS)
+
+
+def inherit_constraints(old_spec: DesignSpec, new_spec: DesignSpec) -> dict[str, Any]:
+    """把基线里已锁定的约束并入新需求 spec（就地改 ``new_spec.constraints``）。
+
+    基线写过的板框尺寸、成本上限、``lock_refs``、``power.*`` 锁定字段，新需求
+    没提（None）或没这几个键时一律继承——这是"完整保留已锁定约束"的落地。
+    新需求显式给出**不同**值时记冲突（不猜谁优先，交给调用方拒绝）；
+    ``power.*`` 由 :func:`plan_revision` 的逐字段比对报冲突，这里只保留旧值。
+    """
+    old_cons = dict(old_spec.constraints or {})
+    new_cons = dict(new_spec.constraints or {})
+    merged = dict(new_cons)
+    conflicts: list[str] = []
+    inherited: dict[str, Any] = {}
+    for key, val in old_cons.items():
+        if key == "note" or val is None:
+            continue
+        nv = new_cons.get(key)
+        if not key.startswith("power.") and nv is not None and nv != val:
+            conflicts.append(f"锁定约束 {key}={val!r} 被新需求改为 {nv!r}")
+        merged[key] = val
+        inherited[key] = val
+    new_spec.constraints = merged
+    return {"constraints": inherited, "conflicts": conflicts}
+
+
 def plan_revision(baseline: dict[str, Any], new_spec: DesignSpec,
-                  new_bom: list[dict[str, Any]]) -> dict[str, Any]:
+                  new_bom: list[dict[str, Any]],
+                  extra_conflicts: list[str] | None = None) -> dict[str, Any]:
     """生成改版计划。不修改任何输入，返回可审计的 JSON 结构。
 
     返回的 ``verdict``：
@@ -191,7 +230,7 @@ def plan_revision(baseline: dict[str, Any], new_spec: DesignSpec,
 
     # ---- 锁定约束：字段级 -------------------------------------------------
     locked = _locked_fields(old_spec)
-    conflicts: list[str] = []
+    conflicts: list[str] = list(extra_conflicts or [])
     flat_new = _flat_spec(new_spec)
     for field, value in locked.items():
         # parser 默认会往 constraints 塞 layers/max_cost_cny 这类"非需求字段"；
@@ -201,21 +240,71 @@ def plan_revision(baseline: dict[str, Any], new_spec: DesignSpec,
         now = flat_new.get(field)
         if now != value:
             conflicts.append(f"锁定字段 {field}={value!r}，新需求为 {now!r}")
-    # 位号级：锁定的位号不允许换料或删除
+    # 位号级：锁定的位号不允许换料或删除（只换立创编号不算换料，由继承逻辑带走）
+    old_by_ref = {str(x.get("ref") or ""): x for x in old_bom}
+    new_by_ref = {str(x.get("ref") or ""): x for x in new_bom}
     lock_refs = {str(x) for x in (old_spec.constraints or {}).get("lock_refs", [])}
     for ch in bom_changes:
-        if ch["ref"] in lock_refs and ch["kind"] in ("changed", "removed"):
-            conflicts.append(f"位号 {ch['ref']} 已锁定，不允许{ch['kind']}")
-    if conflicts:
+        if ch["ref"] not in lock_refs or ch["kind"] not in ("changed", "removed"):
+            continue
+        if ch["kind"] == "removed":
+            conflicts.append(f"位号 {ch['ref']} 已锁定，不允许删除")
+        elif not _same_identity(old_by_ref.get(ch["ref"]) or {},
+                                new_by_ref.get(ch["ref"]) or {}):
+            conflicts.append(f"位号 {ch['ref']} 已锁定，不允许换料")
+
+    # ---- 结构变化：整板重建 + 继承锁定约束 ---------------------------------
+    structural = [c["field"] for c in req_changes if c["structural"]]
+    inherit_plan: dict[str, Any] | None = None
+    if structural:
+        fields_txt = ", ".join(sorted(set(structural)))
+        for ref in sorted(lock_refs):
+            old_row, new_row = old_by_ref.get(ref), new_by_ref.get(ref)
+            if old_row is None:
+                continue
+            if new_row is None:
+                conflicts.append(f"锁定位号 {ref} 在新方案中不存在，无法整板重建后保留")
+            elif not _same_identity(old_row, new_row):
+                conflicts.append(
+                    f"锁定位号 {ref} 已锁定，新方案要求换料"
+                    f"（{old_row.get('value')} → {new_row.get('value')}）")
+        external_rows = []
+        for ref, row in sorted(old_by_ref.items()):
+            if row.get("lcsc_via") != "external":
+                continue
+            new_row = new_by_ref.get(ref)
+            external_rows.append({
+                "ref": ref, "lcsc": row.get("lcsc"), "value": row.get("value"),
+                "present": new_row is not None,
+                "compatible": bool(new_row is not None and _same_identity(row, new_row)),
+            })
+        eff_cons = dict(new_spec.constraints or {})
+        inherit_plan = {
+            "structural_fields": sorted(set(structural)),
+            "locked_refs": sorted(lock_refs),
+            "carry_locked_refs": sorted(
+                r for r in lock_refs
+                if r in new_by_ref and r in old_by_ref
+                and _same_identity(old_by_ref[r], new_by_ref[r])),
+            "external_lcsc": external_rows,
+            "constraints": {k: eff_cons.get(k) for k in
+                            ("board_size_mm", "max_cost_cny", "lock_refs", "layers")
+                            if k in eff_cons},
+        }
+        if conflicts:
+            verdict = "conflict"
+            notes.extend(conflicts)
+        else:
+            verdict = "full_rebuild"
+            notes.append(
+                f"结构变化（{fields_txt}）：整板重建并继承锁定约束"
+                + ("（" + "、".join(
+                    f"{k}={v!r}" for k, v in inherit_plan["constraints"].items()
+                    if v is not None) + "）" if any(
+                    v is not None for v in inherit_plan["constraints"].values()) else ""))
+    elif conflicts:
         verdict = "conflict"
         notes.extend(conflicts)
-
-    # ---- 结构变化：不做增量 ----------------------------------------------
-    structural = [c["field"] for c in req_changes if c["structural"]]
-    if structural:
-        verdict = "full_rebuild"
-        notes.append("板型/功能集合变化属于结构变化："
-                     + ", ".join(sorted(set(structural))) + "，需要整板重建")
 
     # ---- 子图闭包：只用非公共网络扩散 -----------------------------------
     ref2net, net2ref = _ref_nets(new_bom)
@@ -261,6 +350,7 @@ def plan_revision(baseline: dict[str, Any], new_spec: DesignSpec,
         "locked": {"fields": locked, "refs": sorted(lock_refs)},
         "conflicts": conflicts,
         "notes": notes,
+        "inherit": inherit_plan,
         "subgraph": {
             "changed_refs": changed_refs,
             "added_refs": added_refs,
@@ -314,3 +404,208 @@ def affected_rules(new_bom: list[dict[str, Any]], plan: dict[str, Any]) -> list[
     if not nets:
         return []
     return [r for r in LcedaBackend._net_rules(new_bom) if str(r.get("net") or "") in nets]
+
+
+def apply_structural_inheritance(baseline_bom: list[dict[str, Any]],
+                                 new_bom: list[dict[str, Any]],
+                                 plan: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """结构级改版的数据落地：以新方案 BOM 为主，带回基线锁定的行与外部立创编号。
+
+    - 锁定位号（``constraints.lock_refs``）：新方案里存在且器件同一颗时，整行沿用
+      基线（值/封装/立创编号/理由/服务对象），不改用户上次锁的料；不存在或不兼容
+      由 :func:`plan_revision` 判冲突，不会走到这里。
+    - 外部指定编号（``lcsc_via='external'``）：新方案同位号仍是同一颗器件时沿用旧
+      编号；位号没了或器件变了则不带，记进 ``external_lcsc_dropped`` 交报告说明。
+    """
+    old_by_ref = {str(x.get("ref") or ""): x for x in baseline_bom}
+    lock_refs = {str(x) for x in ((plan.get("inherit") or {}).get("locked_refs") or [])}
+    rows: list[dict[str, Any]] = []
+    kept_locked: list[dict[str, Any]] = []
+    for row in new_bom:
+        r = dict(row)
+        ref = str(r.get("ref") or "")
+        old = old_by_ref.get(ref)
+        if old is not None:
+            if ref in lock_refs and _same_identity(old, r):
+                r = dict(old)
+                kept_locked.append({"ref": ref, "value": r.get("value"),
+                                    "lcsc": r.get("lcsc")})
+            elif old.get("lcsc_via") == "external" and _same_identity(old, r):
+                r["lcsc"] = old.get("lcsc")
+                r["lcsc_via"] = "external"
+                if old.get("lcsc_note") is not None:
+                    r["lcsc_note"] = old.get("lcsc_note")
+        rows.append(r)
+    for i, row in enumerate(rows, start=1):
+        row["idx"] = i
+        row.pop("_locked", None)
+
+    new_refs = {str(r.get("ref") or "") for r in rows}
+    row_by_ref = {str(r.get("ref") or ""): r for r in rows}
+    ext_kept: list[dict[str, Any]] = []
+    ext_dropped: list[dict[str, Any]] = []
+    for ref, old in sorted(old_by_ref.items()):
+        if old.get("lcsc_via") != "external":
+            continue
+        nr = row_by_ref.get(ref)
+        if nr is not None and nr.get("lcsc_via") == "external" and nr.get("lcsc") == old.get("lcsc"):
+            ext_kept.append({"ref": ref, "lcsc": old.get("lcsc"), "value": nr.get("value")})
+        else:
+            ext_dropped.append({
+                "ref": ref, "lcsc": old.get("lcsc"),
+                "reason": "新方案无此位号" if ref not in new_refs
+                else "位号对应器件已变，不沿用旧编号",
+            })
+    return rows, {
+        "kept_locked_refs": kept_locked,
+        "external_lcsc_kept": ext_kept,
+        "external_lcsc_dropped": ext_dropped,
+    }
+
+
+def _size_from_project(out_dir: str | Path) -> list[float] | None:
+    """从基线产物目录的 eda_project.json 里读 PCB 实测尺寸（长边×短边）。"""
+    p = Path(out_dir) / "eda_project.json"
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    for key in ("pcb_size_gate", "pcb_outline", "pcb_layout"):
+        blk = d.get(key)
+        if not isinstance(blk, dict):
+            continue
+        for f in ("actualMm", "sizeMm"):
+            v = blk.get(f)
+            if isinstance(v, (list, tuple)) and len(v) >= 2:
+                try:
+                    return [round(float(x), 2) for x in v[:2]]
+                except (TypeError, ValueError):
+                    continue
+    return None
+
+
+def _size_from_artifacts(artifacts: dict[str, Any] | None) -> list[float] | None:
+    if not isinstance(artifacts, dict):
+        return None
+    pcb = artifacts.get("pcb")
+    if not isinstance(pcb, dict):
+        return None
+    for blk in (pcb.get("sizeLimit"), pcb.get("layout"), pcb.get("outline")):
+        if not isinstance(blk, dict):
+            continue
+        for f in ("actualMm", "sizeMm"):
+            v = blk.get(f)
+            if isinstance(v, (list, tuple)) and len(v) >= 2:
+                try:
+                    return [round(float(x), 2) for x in v[:2]]
+                except (TypeError, ValueError):
+                    continue
+    return None
+
+
+def _bom_cost(bom: list[dict[str, Any]]) -> float:
+    return round(sum(float(b.get("unit_price") or 0) * float(b.get("qty") or 0)
+                     for b in bom), 2)
+
+
+def revision_diff(baseline: dict[str, Any], new_spec: DesignSpec,
+                  new_bom: list[dict[str, Any]],
+                  revision: dict[str, Any] | None = None,
+                  artifacts: dict[str, Any] | None = None) -> dict[str, Any]:
+    """改版前后对照：元件 / 网络 / 规则 / 成本 / 尺寸 / 约束。
+
+    增量级和结构级共用同一份口径，便于 judge 与人工都只看一张表。
+    """
+    old_bom = baseline.get("bom") or []
+    old_spec = baseline.get("spec")
+
+    comp = diff_boms(old_bom, new_bom)
+    added = [c["ref"] for c in comp if c["kind"] == "added"]
+    removed = [c["ref"] for c in comp if c["kind"] == "removed"]
+    changed = [{"ref": c["ref"], "fields": c.get("fields") or {}}
+               for c in comp if c["kind"] == "changed"]
+
+    def _net_map(bom: list[dict[str, Any]]) -> tuple[dict[str, set[str]], int]:
+        rules = LcedaBackend._net_rules(bom)
+        m: dict[str, set[str]] = {}
+        for r in rules:
+            ref, net = str(r.get("ref") or ""), str(r.get("net") or "")
+            if ref and net:
+                m.setdefault(net, set()).add(ref)
+        return m, len(rules)
+
+    old_nets, old_rules = _net_map(old_bom)
+    new_nets, new_rules = _net_map(new_bom)
+    net_changed = []
+    for net in sorted(set(old_nets) & set(new_nets)):
+        if old_nets[net] != new_nets[net]:
+            net_changed.append({
+                "net": net,
+                "added_refs": sorted(new_nets[net] - old_nets[net]),
+                "removed_refs": sorted(old_nets[net] - new_nets[net]),
+            })
+
+    old_cost, new_cost = _bom_cost(old_bom), _bom_cost(new_bom)
+    before_cons = dict(old_spec.constraints or {}) if old_spec is not None else {}
+    after_cons = dict(new_spec.constraints or {})
+    inherited = sorted(
+        k for k, v in before_cons.items()
+        if v is not None and after_cons.get(k) == v and k not in ("note",))
+    return {
+        "verdict": (revision or {}).get("verdict"),
+        "components": {
+            "before": len(old_bom), "after": len(new_bom),
+            "added": added, "removed": removed, "changed": changed,
+            "kept": len({str(x.get("ref") or "") for x in new_bom}
+                        - set(added) - {c["ref"] for c in changed}),
+        },
+        "nets": {
+            "before": len(old_nets), "after": len(new_nets),
+            "added": sorted(set(new_nets) - set(old_nets)),
+            "removed": sorted(set(old_nets) - set(new_nets)),
+            "changed": net_changed,
+        },
+        "rules": {
+            "before": old_rules, "after": new_rules,
+            "delta": new_rules - old_rules,
+        },
+        "cost": {
+            "before_cny": old_cost, "after_cny": new_cost,
+            "delta_cny": round(new_cost - old_cost, 2),
+        },
+        "size": {
+            "before_mm": _size_from_project(baseline.get("out_dir") or ""),
+            "after_mm": _size_from_artifacts(artifacts),
+            "limit_mm": after_cons.get("board_size_mm"),
+        },
+        "constraints": {
+            "before": before_cons, "after": after_cons,
+            "inherited": inherited,
+        },
+    }
+
+
+def build_revision_report(baseline: dict[str, Any], new_spec: DesignSpec,
+                          new_bom: list[dict[str, Any]],
+                          revision: dict[str, Any],
+                          artifacts: dict[str, Any] | None) -> dict[str, Any]:
+    """写进 revision_report.json 的正文（结构级与增量级共用外形）。"""
+    art = artifacts if isinstance(artifacts, dict) else {}
+    structural = revision.get("verdict") == "full_rebuild"
+    report: dict[str, Any] = {
+        "backend": art.get("backend") or art.get("kind") or None,
+        "kind": "revision",
+        "mode": "structural" if structural else "incremental",
+        "verdict": revision.get("verdict"),
+        "project_uuid": art.get("project_uuid") or baseline.get("project_uuid"),
+        "schematic_uuid": art.get("schematic_uuid"),
+        "inherit": revision.get("inherit"),
+        "diff": revision_diff(baseline, new_spec, new_bom, revision, artifacts),
+        "notes": revision.get("notes") or [],
+    }
+    for key in ("steps", "pin_check", "drc", "noConnect", "repair", "replace_errors"):
+        if art.get(key) is not None:
+            report[key] = art.get(key)
+    return report

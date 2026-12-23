@@ -157,6 +157,113 @@ try:
 except ReviseError:
     check("缺基线文件报错", True)
 
+# ---- 9) 结构级改版：整板重建 + 继承锁定约束 + diff（#56） -----------------
+from wishcast.revise import (apply_structural_inheritance,  # noqa: E402
+                            build_revision_report, inherit_constraints,
+                            revision_diff)
+
+s_boost_wish = "12V输入，5V/2A升压输出"
+base_inh = baseline(constraints={"board_size_mm": [40, 35], "max_cost_cny": 25.0,
+                                 "lock_refs": ["C_IN"], "layers": 2})
+s_b2 = parse_wish(s_boost_wish)
+inh = inherit_constraints(base_inh["spec"], s_b2)
+check("继承：基线板框/成本/锁定位号并入新需求",
+      inh["conflicts"] == [] and s_b2.constraints.get("board_size_mm") == [40, 35]
+      and s_b2.constraints.get("max_cost_cny") == 25.0
+      and s_b2.constraints.get("lock_refs") == ["C_IN"], str(inh))
+n_b2 = build_bom(s_b2)
+p_b2 = plan_revision(base_inh, s_b2, n_b2)
+check("结构变化仍判 full_rebuild（不再拒绝）", p_b2["verdict"] == "full_rebuild", p_b2["verdict"])
+check("计划带继承清单", (p_b2.get("inherit") or {}).get("structural_fields") == ["board_type", "functions"]
+      and (p_b2["inherit"].get("constraints") or {}).get("board_size_mm") == [40, 35]
+      and "C_IN" in (p_b2["inherit"].get("carry_locked_refs") or []), str(p_b2.get("inherit")))
+rows_b2, exec_b2 = apply_structural_inheritance(base_inh["bom"], n_b2, p_b2)
+cin_b2 = by_ref(rows_b2, "C_IN")
+check("锁定位号沿用基线整行", cin_b2 == by_ref(base_inh["bom"], "C_IN"), str(cin_b2))
+check("继承执行结果记录锁定位号", [x["ref"] for x in exec_b2["kept_locked_refs"]] == ["C_IN"])
+check("重建后 idx 连续且无内部标记",
+      [r["idx"] for r in rows_b2] == list(range(1, len(rows_b2) + 1))
+      and not any("_locked" in r for r in rows_b2))
+
+# 外部指定编号：同器件继承、不兼容丢弃
+ext_b = build_bom(parse_wish(BASE_WISH))
+for row in ext_b:
+    if row["ref"] == "C_IN":
+        row["lcsc"] = "C888888"
+        row["lcsc_via"] = "external"
+    if row["ref"] == "R_COMP":
+        row["lcsc"] = "C777777"
+        row["lcsc_via"] = "external"   # 升压板没有 R_COMP，应记丢弃
+base_ex = baseline(bom=ext_b, constraints={"board_size_mm": [40, 35], "layers": 2})
+s_ex = parse_wish(s_boost_wish)
+inherit_constraints(base_ex["spec"], s_ex)
+n_ex = build_bom(s_ex)
+p_ex = plan_revision(base_ex, s_ex, n_ex)
+rows_ex, exec_ex = apply_structural_inheritance(base_ex["bom"], n_ex, p_ex)
+check("外部立创编号同器件沿用", by_ref(rows_ex, "C_IN")["lcsc"] == "C888888"
+      and by_ref(rows_ex, "C_IN").get("lcsc_via") == "external", str(by_ref(rows_ex, "C_IN")))
+check("位号消失的外部编号不硬塞", by_ref(rows_ex, "R_COMP") is None
+      and [x["ref"] for x in exec_ex["external_lcsc_dropped"]] == ["R_COMP"],
+      str(exec_ex["external_lcsc_dropped"]))
+check("外部编号沿用清单", [x["ref"] for x in exec_ex["external_lcsc_kept"]] == ["C_IN"])
+
+# 锁定约束冲突：新需求显式改值 / 锁定位号在新方案不存在
+s_c = parse_wish(s_boost_wish)
+s_c.constraints["max_cost_cny"] = 30.0
+inh_c = inherit_constraints(base_inh["spec"], s_c)
+check("锁定约束被改值记冲突",
+      any("max_cost_cny" in c for c in inh_c["conflicts"]) and s_c.constraints["max_cost_cny"] == 25.0,
+      str(inh_c))
+base_missing = baseline(constraints={"lock_refs": ["R_COMP"]})
+s_m = parse_wish(s_boost_wish)
+inherit_constraints(base_missing["spec"], s_m)
+n_m = build_bom(s_m)
+p_m = plan_revision(base_missing, s_m, n_m)
+check("锁定位号在新方案不存在判冲突拒绝",
+      p_m["verdict"] == "conflict" and any("R_COMP" in c for c in p_m["conflicts"]),
+      str(p_m["conflicts"]))
+
+# diff 表：元件/网络/规则/成本/尺寸
+base_diff = baseline()
+_d = Path(base_diff["out_dir"])
+(_d / "eda_project.json").write_text(json.dumps(
+    {"pcb_outline": {"sizeMm": ["30.0", "20.0"]}}), encoding="utf-8")
+s_d, n_d = parse_wish(s_boost_wish), None
+inherit_constraints(base_diff["spec"], s_d)
+n_d = build_bom(s_d)
+p_d = plan_revision(base_diff, s_d, n_d)
+diff_d = revision_diff(base_diff, s_d, n_d, p_d,
+                       {"pcb": {"sizeLimit": {"actualMm": [23.36, 17.03], "limitMm": [40, 35]}}})
+check("diff 元件表：增删改计数与总数",
+      diff_d["components"]["before"] == len(base_diff["bom"])
+      and diff_d["components"]["after"] == len(n_d)
+      and set(diff_d["components"]["changed"] and
+              [c["ref"] for c in diff_d["components"]["changed"]] or []) >= {"U1", "L1"},
+      str(diff_d["components"]))
+check("diff 网络/规则表有前后值",
+      diff_d["nets"]["before"] == 8 and diff_d["nets"]["after"] == 5
+      and diff_d["rules"]["delta"] == diff_d["rules"]["after"] - diff_d["rules"]["before"]
+      and {"BST", "COMP", "COMP_RC"} <= set(diff_d["nets"]["removed"])
+      and any(c["net"] == "VOUT" for c in diff_d["nets"]["changed"]), str(diff_d["nets"]))
+check("diff 成本表", diff_d["cost"]["before_cny"] == round(
+      sum(r["unit_price"] * r["qty"] for r in base_diff["bom"]), 2)
+      and diff_d["cost"]["after_cny"] == round(
+      sum(r["unit_price"] * r["qty"] for r in n_d), 2)
+      and diff_d["cost"]["delta_cny"] == round(
+      diff_d["cost"]["after_cny"] - diff_d["cost"]["before_cny"], 2), str(diff_d["cost"]))
+check("diff 尺寸表读基线工程 + 新产物",
+      diff_d["size"]["before_mm"] == [30.0, 20.0]
+      and diff_d["size"]["after_mm"] == [23.36, 17.03], str(diff_d["size"]))
+check("diff 约束继承清单", "board_size_mm" in diff_d["constraints"]["inherited"]
+      or base_diff["spec"].constraints.get("board_size_mm") is None)
+
+rep_b2 = build_revision_report(base_inh, s_b2, rows_b2, p_b2, {"backend": "lceda",
+                               "project_uuid": "P1", "pin_check": {"matched": 17, "total": 17}})
+check("结构级 revision_report 带模式/继承/diff/引脚复核",
+      rep_b2["mode"] == "structural" and rep_b2["verdict"] == "full_rebuild"
+      and rep_b2["inherit"] and rep_b2["diff"]["verdict"] == "full_rebuild"
+      and rep_b2["pin_check"]["matched"] == 17, str(rep_b2.keys()))
+
 print(f"\n{PASS} passed, {FAIL} failed")
 # 守卫：脚本式检查，断言在模块级跑；不加守卫会让 discover 记成 SystemExit error（假红/假绿，见 test_bomfile.py 注释）
 if __name__ == "__main__":
