@@ -26,7 +26,7 @@ from .revise import (ReviseError, affected_rules, apply_revision,
 from .verify import run_checks
 
 
-def _write_bom_csv(bom, path: Path):
+def _write_bom_csv(bom, path: Path, budget_note: str = ""):
     with path.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["序号", "位号", "型号/值", "器件", "封装", "立创编号",
@@ -35,7 +35,8 @@ def _write_bom_csv(bom, path: Path):
             w.writerow([b["idx"], b["ref"], b["value"], b["part"], b["package"],
                         b.get("lcsc") or "", b["qty"], f"{b['unit_price']:.2f}",
                         f"{b['unit_price']*b['qty']:.2f}", b.get("reason", "")])
-        w.writerow(["", "", "合计", "", "", "", "", "", f"{bom_total_cost(bom):.2f}", ""])
+        # 预算结算写在合计行备注里：降级省了多少 / 是否还在超、差多少，一打开 BOM 就看得到
+        w.writerow(["", "", "合计", "", "", "", "", "", f"{bom_total_cost(bom):.2f}", budget_note])
 
 
 def _write_plan_md(spec, plan, path: Path):
@@ -514,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     (out / "spec.json").write_text(json.dumps(spec.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "plan.md").write_text("", encoding="utf-8")
     _write_plan_md(spec, plan, out / "plan.md")
-    _write_bom_csv(bom, out / "bom.csv")
+    _write_bom_csv(bom, out / "bom.csv", budget_note=(report.get("budget") or {}).get("note", ""))
     (out / "checks.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     # 实际生效的 BOM（含外部覆盖后的立创编号）——复现用的权威快照
     (out / "bom_effective.json").write_text(
@@ -587,6 +588,8 @@ def main(argv: list[str] | None = None) -> int:
     result = {
         "spec": spec.to_dict(),
         "bom_total_cost_cny": bom_total_cost(bom),
+        # 成本约束结算（没写预算为 None）：限价/原价/现价/省了多少/是否达标/差额
+        "budget": report.get("budget"),
         "lcsc_coverage": cov,
         "checks": report,
         "delivery": dv,
@@ -721,6 +724,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ! 这句里做不了：{'、'.join(_miss)} —— 只做能做的那部分，"
                   f"板子上不会有这些，报告里也不会假装有")
         print(f"选型：{len(bom)} 项，BOM 估算 ¥{bom_total_cost(bom):.2f}")
+        _bp = report.get("budget")
+        if _bp:
+            _sw = "、".join(f"{x.get('ref')} {x.get('from')}→{x.get('to')}" for x in _bp.get("swaps") or [])
+            print(f"成本约束：上限 ¥{_bp['limit_cny']:g}，BOM ¥{_bp['after_cny']:.2f}"
+                  + (f"（降级 {len(_bp.get('swaps') or [])} 项省 ¥{_bp['saved_cny']:.2f}：{_sw}）" if _sw else "")
+                  + ("" if _bp.get("within") else f"；超预算 ¥{_bp['shortfall_cny']:.2f}，请放宽预算或换方案"))
         if revision:
             sub = revision["subgraph"]
             print(f"增量改版：{revision['verdict']} · 复用 {sub['reuse_refs']}/{sub['reuse_total']} "
@@ -1045,6 +1054,14 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        # 结构约束：需求写了尺寸上限时把"上限 vs 实测"摆出来；
+                        # 超限时 pcb.note 里已带"最小可行尺寸约 WxH"，这里不重复。
+                        _sl = pcb.get("sizeLimit") or {}
+                        if _sl.get("limitMm"):
+                            _lim = "×".join(f"{v:g}" for v in _sl["limitMm"])
+                            _act = "×".join(f"{v:g}" for v in (_sl.get("actualMm") or [])) or "—"
+                            print(f"  · 结构约束：上限 {_lim}mm，实测 {_act}mm —— "
+                                  + ("满足" if _sl.get("ok") else "超限（见下方说明）"))
                         # 覆铜锚点：底铜/内层没有 GND 连接点时整片铜是孤岛会被删光
                         # （2026-12-18 boost_v3/v7 缺面根因）。补了缝合过孔要当场说出来，
                         # 没补成也要说 —— 不能让人以为"底铜地平面"是原生灌出来的。

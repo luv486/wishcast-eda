@@ -1,0 +1,15 @@
+{
+  "id": "case06_budget_downgrade",
+  "name": "带低预算约束的 555 呼吸灯板（触发成本降级）",
+  "wish": "请做一块锂电池供电的555呼吸灯板，要能Type-C充电，呼吸周期2秒，成本控制在2.35元以内",
+  "expect": {
+    "board_type": "timer_led",
+    "functions_contains": ["breathing_led", "timer_555"],
+    "period_ms": 2000.0,
+    "max_cost_cny": 2.35,
+    "cost_within_limit": true,
+    "verdict": "PASS",
+    "min_bom_items": 10
+  },
+  "notes": "P2-2 预算降级：原 BOM ¥2.39 超 ¥2.35 → 10uF/0805 换 10uF/0402 10V（C962143，仍过 1.5 倍降额），省 ¥0.04 后 ¥2.35 回到预算内；R10 由 info 改走预算结算（超预算会判 error），降级记录写在 BOM 行的 cost_swap 与 reason 里。"
+}

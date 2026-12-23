@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .design import bom_total_cost
+from .design import bom_total_cost, budget_plan
 from .spec import DesignSpec
 
 
@@ -150,13 +150,20 @@ def run_checks(spec: DesignSpec, bom: list[dict[str, Any]]) -> dict[str, Any]:
             f"I2C 上拉 {len(pu)} 个 4.7k" if len(pu) >= 2 else "I2C 总线缺少上拉电阻",
             {"pullups": [p["ref"] for p in pu]})
 
-    # R10 成本估算
+    # R10 成本约束：没写预算 = 只报 BOM 估算；写了预算 = 拿 "预算结算" 判，
+    # 超预算按 error 判失败（选型层已先按替身表降级过一轮，还超就是真超，不许静默放行）
     cost = bom_total_cost(bom)
     limit = spec.constraints.get("max_cost_cny")
-    ok = True if limit is None else cost <= limit
-    add("R10_成本估算", "info", ok,
-        f"BOM 估算 ¥{cost:.2f}" + ("" if limit is None else f" / 上限 ¥{limit}"),
-        {"cost_cny": cost, "limit_cny": limit})
+    plan = budget_plan(bom, limit)
+    if plan is None:
+        add("R10_成本估算", "info", True, f"BOM 估算 ¥{cost:.2f}",
+            {"cost_cny": cost, "limit_cny": None})
+    else:
+        add("R10_成本估算", "error" if not plan["within"] else "info", plan["within"],
+            plan["note"],
+            {"cost_cny": cost, "limit_cny": limit, "saved_cny": plan["saved_cny"],
+             "shortfall_cny": plan["shortfall_cny"],
+             "swaps": [s.get("ref") for s in plan["swaps"]]})
 
     errors = [c for c in checks if not c["passed"] and c["level"] == "error"]
     warns = [c for c in checks if not c["passed"] and c["level"] == "warn"]
@@ -171,4 +178,6 @@ def run_checks(spec: DesignSpec, bom: list[dict[str, Any]]) -> dict[str, Any]:
             "verdict": "PASS" if not errors else "FAIL",
             "bom_cost_cny": cost,
         },
+        # 预算结算（没写预算为 None）：checks.json / --json / 前端都读这一份，不另算
+        "budget": plan,
     }

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .spec import DesignSpec
+from .design import budget_plan
 
 MIN_CLI_VERSION = (4, 1, 70)
 RECOMMENDED_VERSION = (4, 1, 118)
@@ -2554,7 +2555,8 @@ class LcedaBackend:
             "stub": import_stub,
             "page": {"w": 1169, "h": 826},
             "files": [
-                {"name": "bom.csv", "text": self._bom_csv(bom)},
+                {"name": "bom.csv", "text": self._bom_csv(bom, (budget_plan(
+                    bom, (spec.constraints or {}).get("max_cost_cny")) or {}).get("note", ""))},
                 {"name": "eda_project.json", "text": json.dumps({
                     "generated_at": stamp,
                     "generator": "wishcast",
@@ -2914,7 +2916,7 @@ class LcedaBackend:
         return res
 
     @staticmethod
-    def _bom_csv(bom: list[dict[str, Any]]) -> str:
+    def _bom_csv(bom: list[dict[str, Any]], budget_note: str = "") -> str:
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["序号", "位号", "型号/值", "器件", "封装", "立创编号",
@@ -2923,6 +2925,10 @@ class LcedaBackend:
             w.writerow([b["idx"], b["ref"], b["value"], b["part"], b["package"],
                         b.get("lcsc") or "", b["qty"], f"{b['unit_price']:.2f}",
                         b.get("reason", "")])
+        if budget_note:
+            # 只有写了预算才加合计行：没约束的 BOM 保持原样，不凭空多一行
+            w.writerow(["", "", "合计", "", "", "", "",
+                        f"{sum(b['unit_price'] * b['qty'] for b in bom):.2f}", budget_note])
         return buf.getvalue()
 
 

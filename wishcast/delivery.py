@@ -93,6 +93,20 @@ def judge(report: dict[str, Any] | None,
                 "text": f"PCB 质量降级（{', '.join(str(r) for r in reasons) or '未记原因'}）",
             })
 
+    # ---- 2b. 结构约束：写了尺寸上限而实测超了 → 约束没做到，不许 READY ----
+    # 2026-12-23 实测（上限 25×15，实测 30.82×13.58，布局退回「能布通优先」）：
+    # pcb.note 写了超限、delivery 却仍判 READY。约束是用户要求，与 R10 预算同一口径：
+    # 超了就是没做到，要给 DEFECT（板子能用，但不是用户要的那块）。
+    sl = _dict(pcb.get("sizeLimit"))
+    if sl and sl.get("limitMm") and sl.get("ok") is False:
+        lim = "×".join(f"{v:g}" for v in (sl.get("limitMm") or []))
+        act = "×".join(f"{v:g}" for v in (sl.get("actualMm") or [])) or "—"
+        blocking.append({
+            "kind": "size_over_limit",
+            "text": f"超出尺寸上限 {lim}mm：实测 {act}mm"
+                    f"（最小可行尺寸约 {act}mm，布局已退回能布通优先）",
+        })
+
     # ---- 3. 板子根本没生成出来 ----
     if art is None:
         if backend_note:

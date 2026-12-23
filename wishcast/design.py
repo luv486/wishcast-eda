@@ -272,6 +272,13 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
         item.setdefault("idx", i)
         item.setdefault("reason", "")
 
+    # 成本约束：写了预算上限的，先按「已验证的同规格便宜替身」试降级，再算最终价。
+    # 必须排在 annotate 之前：降级会换封装（10uF/0805 → 0402），立创编号与耐压要跟着重查。
+    limit = (spec.constraints or {}).get("max_cost_cny")
+    if limit is not None:
+        max_rail = max([v for v in (vin, vout) if v] or [5.0])
+        apply_budget(bom, float(limit), max_rail=max_rail)
+
     # 立创编号定位：选型定完再统一解析，保证每行都带可精确取件的信息
     lcsc.annotate(bom)
     return bom
@@ -279,3 +286,124 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
 
 def bom_total_cost(bom: list[dict[str, Any]]) -> float:
     return round(sum(b["unit_price"] * b["qty"] for b in bom), 3)
+
+
+# ---------------------------------------------------------------- 成本约束（预算降级）
+# 官方挑战目标「成本与结构约束」里的成本一半：一句话写了预算时，选型不能装作没看见。
+# 做法：① build_bom 末尾 apply_budget() 超预算就按替身表逐项降级、把省的逐行记进 BOM；
+#       ② verify.R10 用 budget_plan() 落结论（达标/仍超多少），不靠"BOM 估算"一句话糊过去。
+# 替身表的形态照 lcsc.CAP_LCSC_HV（同需求的替代件表），但只收**电气等价**的被动件降配：
+# 换 IC 要同步改网表规则（backends._net_rules）、符号引脚与封装，那不属于成本层能决定的，
+# 所以不在这里编造便宜芯片——编一个接不上的替身，省下来的钱还不够返修。
+COST_DOWNGRADES: list[dict[str, Any]] = [
+    {
+        "id": "cap_10uF_0805_to_0402",
+        "kind": "capacitor", "value": "10uF", "package": "0805",
+        "rail_max_v": 6.0,
+        "to": {"package": "0402", "part": "CAP 10uF/10V", "rated_v": 10.0,
+               "unit_price": 0.01, "lcsc": "C962143"},
+        "why": ("10uF/0805 在 ≤6V 轨上可换 10uF/0402 10V（C962143，基础库小封装）："
+                "仍满足 1.5 倍降额，小封装更便宜"),
+    },
+]
+
+
+def _pkg_key(pkg: Any) -> str:
+    return str(pkg or "").strip().upper().replace(" ", "")
+
+
+def _downgrade_applies(item: dict[str, Any], alt: dict[str, Any],
+                       max_rail: float | None) -> bool:
+    """替身是否适用于这一行：同 kind/value/封装、没被外部锁定、确实更便宜、耐压倒额仍够。"""
+    if item.get("_locked"):
+        return False
+    if item.get("kind") != alt.get("kind") or str(item.get("value")) != str(alt.get("value")):
+        return False
+    if _pkg_key(item.get("package")) != _pkg_key(alt.get("package")):
+        return False
+    to = alt.get("to") or {}
+    old_price = float(item.get("unit_price") or 0)
+    new_price = float(to.get("unit_price") or 0)
+    if old_price - new_price <= 1e-9:
+        return False
+    rail = item.get("rail_v")
+    if rail is None:
+        rail = max_rail
+    if rail is None:
+        return False
+    rail = float(rail)
+    if rail > float(alt.get("rail_max_v") or 0) + 1e-9:
+        return False
+    rated = to.get("rated_v")
+    if rated is not None and float(rated) + 1e-9 < 1.5 * rail:
+        return False
+    return True
+
+
+def apply_budget(bom: list[dict[str, Any]], limit: float, max_rail: float | None = None) -> dict[str, Any]:
+    """超预算时按 COST_DOWNGRADES 降级（每行最多降一次、挑省钱最多的），就地改 BOM。
+
+    返回 budget_plan() 结果；预算没超时一行都不动。找不到可换的件就停，
+    差额如实留给 R10 —— 不静默放行，也不拿不存在的便宜件凑数。
+    """
+    for _ in range(len(bom) * max(1, len(COST_DOWNGRADES)) + 1):
+        if bom_total_cost(bom) <= float(limit) + 1e-9:
+            break
+        best: tuple[float, dict[str, Any], dict[str, Any]] | None = None
+        for item in bom:
+            if item.get("cost_swap"):
+                continue
+            for alt in COST_DOWNGRADES:
+                if not _downgrade_applies(item, alt, max_rail):
+                    continue
+                save = float(item.get("unit_price") or 0) - float(alt["to"].get("unit_price") or 0)
+                if best is None or save > best[0] + 1e-9:
+                    best = (save, item, alt)
+        if best is None:
+            break
+        save, item, alt = best
+        to = alt["to"]
+        old_desc = f"{item.get('value')}/{item.get('package')}"
+        new_desc = f"{to.get('value') or item.get('value')}/{to.get('package')}"
+        old_price = float(item.get("unit_price") or 0)
+        for k in ("value", "part", "package", "rated_v", "unit_price", "lcsc"):
+            if k in to:
+                item[k] = to[k]
+        if "lcsc" in to:
+            item["lcsc_via"] = "table"
+            item["lcsc_note"] = f"预算降级为 {new_desc}（{to['lcsc']}）"
+        item["cost_swap"] = {
+            "id": alt["id"], "from": old_desc, "to": new_desc,
+            "price_before": old_price, "price_after": float(to.get("unit_price") or 0),
+            "save_cny": round(save, 4), "why": alt.get("why", ""),
+        }
+        item["reason"] = (str(item.get("reason") or "").rstrip("；") +
+                          f"；预算降级 {old_desc}→{new_desc}（省 ¥{save:.2f}）").strip("；")
+    return budget_plan(bom, limit)
+
+
+def budget_plan(bom: list[dict[str, Any]], limit: float | None) -> dict[str, Any] | None:
+    """从 BOM 上的降级标记还原预算结算：限价 / 原价 / 现价 / 省了多少 / 是否达标 / 还差多少。
+
+    纯函数，不改 BOM。没写预算时返回 None——那是没有约束，不是"预算 0 元且达标"。
+    """
+    if limit is None:
+        return None
+    limit = float(limit)
+    after = bom_total_cost(bom)
+    swaps = [dict(b["cost_swap"], ref=b.get("ref")) for b in bom if b.get("cost_swap")]
+    saved = round(sum(float(s.get("save_cny") or 0) for s in swaps), 2)
+    before = round(after + saved, 2)
+    within = after <= limit + 1e-9
+    shortfall = 0.0 if within else round(after - limit, 2)
+    if within:
+        note = (f"预算 ¥{limit:g}：BOM ¥{after:.2f}"
+                + (f"（已降级 {len(swaps)} 项省 ¥{saved:.2f}，原 ¥{before:.2f}）" if swaps else "")
+                + "，在预算内")
+    else:
+        note = (f"预算 ¥{limit:g}："
+                + (f"降级 {len(swaps)} 项省 ¥{saved:.2f} 后" if swaps else "")
+                + f"BOM ¥{after:.2f} 仍超 ¥{shortfall:.2f}（无更多已验证的同规格便宜件）")
+    return {"limit_cny": limit, "before_cny": before, "after_cny": after,
+            "saved_cny": saved, "within": within, "shortfall_cny": shortfall,
+            "swaps": swaps, "note": note}

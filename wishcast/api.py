@@ -89,6 +89,7 @@ def plan(wish: str, *, topology: str | None = None) -> dict[str, Any]:
         "plan": steps,
         "bom": finalize_bom(bom),
         "bom_total_cost_cny": bom_total_cost(bom),
+        "budget": report.get("budget"),
         "lcsc_coverage": lcsc.coverage(bom),
         "checks": report,
     }

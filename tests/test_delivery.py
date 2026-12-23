@@ -70,6 +70,23 @@ class TestStates(unittest.TestCase):
         self.assertEqual(dv["exit"], 1)
         self.assertIn("布线 3 条未完成", str(dv["blocking"]))
 
+    def test_size_over_limit_is_defect(self):
+        """尺寸上限没满足不是「参考信息」：实测超限必须 DEFECT/exit 1，不许 READY。"""
+        pcb = {"verdict": "PASS", "sizeLimit": {"limitMm": [25, 15], "actualMm": [30.82, 13.58],
+                                                "ok": False, "fallbackUsed": True}}
+        dv = judge(_report(), _art(pcb=pcb))
+        self.assertEqual(dv["state"], "DEFECT")
+        self.assertEqual(dv["exit"], 1)
+        self.assertTrue(any(b["kind"] == "size_over_limit" for b in dv["blocking"]))
+        self.assertIn("30.82×13.58", str(dv["blocking"]))
+
+    def test_size_within_limit_not_blocking(self):
+        pcb = {"verdict": "PASS", "sizeLimit": {"limitMm": [40, 35], "actualMm": [33.49, 13.81],
+                                                "ok": True, "fallbackUsed": False}}
+        dv = judge(_report(), _art(pcb=pcb))
+        self.assertEqual(dv["state"], "READY")
+        self.assertEqual(dv["blocking"], [])
+
     def test_pcb_unverified_is_unverified_exit3(self):
         """没验成 ≠ 有缺陷。退出码 3 才让 CI 知道该修环境而不是改板。"""
         dv = judge(_report(), _art(pcb={"verdict": "UNVERIFIED",
