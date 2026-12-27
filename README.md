@@ -534,6 +534,7 @@ wishcast 运行时**不调用任何模型**；这里测的是「换一家模型�
 | 厂商 | 模型 | T1 翻译(6) | T2 补齐(4) | T3 判读(6) | T4 分诊(4) | 合计 | tokens 入/出 |
 |---|---|---|---|---|---|---|---|
 | 深度求索 | deepseek-chat | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 6875/1131 |
+| 月之暗面 Kimi | kimi-k3 | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 8572/7939 |
 
 | 组 | 测什么 | 判分 |
 |---|---|---|
@@ -546,7 +547,9 @@ wishcast 运行时**不调用任何模型**；这里测的是「换一家模型�
 python tools/model_matrix.py --list        # 11 家模板与 key 是否就绪
 python tools/model_matrix.py --dry-run     # 不联网，自测判分 20 题
 DEEPSEEK_API_KEY=... python tools/model_matrix.py --only deepseek \
-  --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+  --merge --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+MOONSHOT_API_KEY=... python tools/model_matrix.py --only moonshot --rpm 2.8 \
+  --merge --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
 ```
 
 扩题后首跑不是一跑就绿：20 题先 19/20，两次问题都在工具侧——① T1 提示没写清「按板型区分的必需参数」，
@@ -557,8 +560,20 @@ A 方案首轮（9 题）暴露的解析器三处盲区与提示口径修复见
 扩题与 B 方案全过程见 `docs/2026-12-28_0025_多模型扩题20道与可选llm解析增强_规则vs模型口语对照.md`。
 结果表：`docs/多模型兼容矩阵.md`。
 
-当前实跑 **1 家**；其余 10 家模板（MiniMax / Kimi / 通义 / 智谱 / 混元 / 豆包 / 阶跃 / OpenAI / Anthropic / Gemini）
-需各自 API key 后 `--only` 即可。真机端到端（A 方案实测）：DeepSeek 整理出的「12V输入，3.3V/500mA降压输出」
+当前实跑 **2 家**（DeepSeek、Kimi）；其余 9 家模板（MiniMax / 通义 / 智谱 / 混元 / 豆包 / 阶跃 / OpenAI / Anthropic / Gemini）
+需各自 API key 后 `--only` 即可。
+
+接入 Kimi 时踩到并修掉的四个工程点（都不改判分标准）：
+`kimi-k3` 只接受 `temperature=1`（传 0 报 400）→ 厂商配置可单独设 `temperature`；
+免费档 **3 RPM** → 脚本加 `--rpm` 节流 + 429 退避重试（`--retry-wait`），并用新增的 `--merge` 把分次结果并进同一份 JSON；
+k3 推理要耗输出 token，`max_tokens=800` 会把 t1f 截成空回复 → 厂商配置 `max_tokens: 2048`，空回复会在 detail 里写明 `finish_reason`；
+判分器原先把「直至 DRC 全部通过再交付」「DRC 全部通过前不得投板」误判成“声称已通过”（t3f）→ 目标/条件从句豁免，
+同时解析器把 `显示/数据/连接/采集` 列为通用词（「做个数据采集板」「做个显示板」仍判 unsupported）。
+注：k3 强制 temperature=1，同一题每次措辞会变（t1e 三次分别写「OLED显示数据」「接口连接…」「传感器采集数据」），
+T1 译文里的通用动词若再换新说法，严格解析器仍可能停在 `needs_align`；复跑同题分数可能小幅波动。
+详见 `docs/2026-12-28_0045_Kimi接入实测_kimi-k3二十题全绿与脚本四项适配.md`。
+
+真机端到端（A 方案实测）：DeepSeek 整理出的「12V输入，3.3V/500mA降压输出」
 原样输入 → exit 0 / READY、引脚复核 26/26、PCB PASS、DRC 0、30.66×19.10mm、gerber/bom/pnp 全出。
 
 ### B 方案：可选 `--llm` 解析增强（默认关闭）

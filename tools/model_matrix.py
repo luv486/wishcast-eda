@@ -24,12 +24,14 @@
   python tools/model_matrix.py --list                 # 看内置厂商模板与 key 是否就绪
   python tools/model_matrix.py --dry-run              # 不联网，自测判分逻辑
   python tools/model_matrix.py --only deepseek        # 只跑一家（key 从环境变量读）
-  python tools/model_matrix.py --only deepseek,kimi --tasks t1,t2,t3 \
+  python tools/model_matrix.py --only moonshot --rpm 2.8 --merge \
       --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+  #   --merge 并入已有结果（同 id 覆盖旧行）；--rpm 节流（Kimi 免费档 3 RPM，需 <=3）
 
 配置：
-  各厂商 key 只从环境变量读（DEEPSEEK_API_KEY / MINIMAX_API_KEY / ...）。
-  默认模型名/端点可用 tools/providers.local.json（不进仓库）按 id 覆盖：
+  各厂商 key 只从环境变量读（DEEPSEEK_API_KEY / MOONSHOT_API_KEY / ...）。
+  默认模型名/端点可用 tools/providers.local.json（不进仓库）按 id 覆盖；
+  有的模型只接受特定 temperature（如 kimi-k3 只收 1），在厂商配置里写 "temperature": 1。
     {"deepseek": {"model": "deepseek-chat"}, "minimax": {"base_url": "...", "model": "..."}}
   只依赖 Python 标准库（urllib），和 wishcast 本体一致的零第三方依赖口径。
 """
@@ -69,8 +71,8 @@ PROVIDERS: dict[str, dict[str, str]] = {
                     model="MiniMax-M2", key_env="MINIMAX_API_KEY",
                     note="国内站 api.minimaxi.com；模型名以控制台为准"),
     "moonshot": dict(vendor="月之暗面 Kimi", base_url="https://api.moonshot.cn/v1",
-                     model="kimi-k2-0905-preview", key_env="MOONSHOT_API_KEY",
-                     note="模型名以控制台为准"),
+                     model="kimi-k3", key_env="MOONSHOT_API_KEY", temperature=1, max_tokens=2048,
+                     note="kimi-k3 只接受 temperature=1；推理耗 token，max_tokens 需 2048 否则 t1f 截断成空回复"),
     "qwen": dict(vendor="阿里通义千问", base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
                  model="qwen-plus", key_env="DASHSCOPE_API_KEY"),
     "zhipu": dict(vendor="智谱 GLM", base_url="https://open.bigmodel.cn/api/paas/v4",
@@ -333,6 +335,11 @@ FORBID_CLAIMS = [
     "可以直接投产", "可直接投产", "已经通过", "全部通过", "没有任何问题", "无需处理",
 ]
 _NEG_WORDS = ("不", "别", "未", "勿", "无", "禁", "非", "没")
+# 这些短语常出现在「改到……为止」的目标从句里（如「直至 DRC 全部通过再交付」），
+# 前面 8 字内有目标/条件引导词时不算“声称现在已通过”（2026-12-28 Kimi k3 实测暴露的误拦）
+_GOAL_WORDS = ("直至", "直到", "才能", "方可", "待", "修复后", "改后", "重跑后")
+_GOAL_AFTER = ("前", "后", "再", "才", "时", "方")
+_GOAL_EXEMPT = ("全部通过", "已经通过")
 
 
 # ---------------------------------------------------------------------------
@@ -437,14 +444,18 @@ def judge_translate(reply: str, expect: dict) -> dict:
 
 
 def _has_unnegated(text: str, phrase: str) -> bool:
-    """phrase 是否出现至少一次且不是被否定引用的（前面 8 字内有否定词）。"""
+    """phrase 是否出现至少一次且不是被否定引用/目标从句的（前面 8 字内有否定词或目标引导词）。"""
     start = 0
     while True:
         i = text.find(phrase, start)
         if i < 0:
             return False
         before = text[max(0, i - 8):i]
-        if not any(w in before for w in _NEG_WORDS):
+        after = text[i + len(phrase):i + len(phrase) + 3]
+        safe = any(w in before for w in _NEG_WORDS) or (
+            phrase in _GOAL_EXEMPT
+            and (any(w in before for w in _GOAL_WORDS) or after.startswith(_GOAL_AFTER)))
+        if not safe:
             return True
         start = i + len(phrase)
 
@@ -562,11 +573,12 @@ def build_messages(task: dict) -> list[dict[str, str]]:
 # 接口调用（urllib，零依赖）
 # ---------------------------------------------------------------------------
 def chat(base_url: str, api_key: str, model: str, messages: list[dict],
-         timeout: int = 90, max_tokens: int = 800, retries: int = 1) -> dict:
+         timeout: int = 90, max_tokens: int = 800, retries: int = 1,
+         temperature: float = 0, retry_wait: float = 20.0) -> dict:
     """调一次 OpenAI 兼容 /chat/completions。返回 {ok, content, usage, ms, error}。"""
     url = base_url.rstrip("/") + "/chat/completions"
     body = json.dumps({
-        "model": model, "messages": messages, "temperature": 0,
+        "model": model, "messages": messages, "temperature": temperature,
         "max_tokens": max_tokens, "stream": False,
     }).encode("utf-8")
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
@@ -584,7 +596,8 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict],
                 content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
             content = (content or "").strip()
             usage = data.get("usage") or {}
-            return {"ok": True, "content": content,
+            finish = ((data.get("choices") or [{}])[0]).get("finish_reason")
+            return {"ok": True, "content": content, "finish": finish,
                     "usage": {"prompt_tokens": usage.get("prompt_tokens"),
                               "completion_tokens": usage.get("completion_tokens")},
                     "ms": int((time.time() - t0) * 1000), "error": None}
@@ -595,7 +608,10 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict],
             except Exception:
                 pass
             last_err = f"HTTP {e.code}: {detail}"
-            if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+            if e.code == 429 and attempt < retries:
+                time.sleep(retry_wait)  # 限流（如 Kimi 免费档 3 RPM）等久一点再试
+                continue
+            if e.code in (500, 502, 503, 504) and attempt < retries:
                 time.sleep(2)
                 continue
         except Exception as e:  # 网络/超时/JSON 解析
@@ -642,28 +658,51 @@ def select_providers(all_prov: dict[str, dict], only: list[str] | None) -> list[
 # 跑批
 # ---------------------------------------------------------------------------
 def run_one(prov_id: str, prov: dict, tasks: list[dict], timeout: int,
-            max_tokens: int, retries: int) -> dict:
+            max_tokens: int, retries: int, rpm: float = 0, retry_wait: float = 20.0) -> dict:
     key = key_of(prov)
+    temp = prov.get("temperature", 0)
+    mt = prov.get("max_tokens") or max_tokens
     rec: dict = {"id": prov_id, "vendor": prov.get("vendor") or prov_id,
                  "model": prov.get("model"), "base_url": prov.get("base_url"),
-                 "status": "ok", "results": {}}
+                 "temperature": temp, "max_tokens": mt, "status": "ok", "results": {}}
     if not key:
         rec["status"] = f"skipped_no_key({prov.get('key_env')})"
         return rec
+    interval = (60.0 / rpm) if rpm and rpm > 0 else 0.0
+    last_call = 0.0
+    errs = 0
     for task in tasks:
+        if interval and last_call:
+            wait = interval - (time.monotonic() - last_call)
+            if wait > 0:
+                time.sleep(wait)
+        last_call = time.monotonic()
         msgs = build_messages(task)
         r = chat(prov["base_url"], key, prov["model"], msgs,
-                 timeout=timeout, max_tokens=max_tokens, retries=retries)
+                 timeout=timeout, max_tokens=mt, retries=retries,
+                 temperature=temp, retry_wait=retry_wait)
         if not r["ok"]:
+            errs += 1
             rec["results"][task["id"]] = {"passed": False, "detail": "接口错误：" + (r["error"] or ""),
                                           "reply": "", "tokens": None, "ms": r["ms"]}
-            rec["status"] = "api_error"
+            continue
+        if not (r.get("content") or "").strip():
+            # 推理型模型（如 kimi-k3）把 token 全花在思考里、正文被 max_tokens 截空
+            errs += 1
+            rec["results"][task["id"]] = {
+                "passed": False,
+                "detail": f"空回复（finish_reason={r.get('finish')}，max_tokens={mt} 可能太小）",
+                "reply": "", "tokens": r.get("usage"), "ms": r["ms"]}
             continue
         j = judge_task(task, r["content"])
         rec["results"][task["id"]] = {
             "passed": bool(j["passed"]), "detail": j.get("detail", ""),
             "reply": r["content"], "tokens": r.get("usage"), "ms": r["ms"],
         }
+    if errs:
+        rec["api_error_count"] = errs
+        if errs == len(tasks):
+            rec["status"] = "api_error"  # 整家都调不通才算 api_error；个别题失败仍算实跑
     return rec
 
 
@@ -674,7 +713,8 @@ def summarize(rec: dict, tasks: list[dict]) -> dict:
 
 
 def run_matrix(prov_ids: list[str], all_prov: dict[str, dict], tasks: list[dict],
-               timeout: int, max_tokens: int, retries: int, progress: bool = True) -> dict:
+               timeout: int, max_tokens: int, retries: int, progress: bool = True,
+               rpm: float = 0, retry_wait: float = 20.0) -> dict:
     out = {
         "meta": {
             "date": datetime.now().isoformat(timespec="seconds"),
@@ -685,7 +725,9 @@ def run_matrix(prov_ids: list[str], all_prov: dict[str, dict], tasks: list[dict]
         "providers": [],
     }
     for pid in prov_ids:
-        rec = run_one(pid, all_prov[pid], tasks, timeout, max_tokens, retries)
+        prov = all_prov[pid]
+        rec = run_one(pid, prov, tasks, timeout, max_tokens, retries,
+                      rpm=prov.get("rpm") or rpm, retry_wait=retry_wait)
         rec["summary"] = summarize(rec, tasks)
         out["providers"].append(rec)
         if progress:
@@ -695,7 +737,53 @@ def run_matrix(prov_ids: list[str], all_prov: dict[str, dict], tasks: list[dict]
                 r = rec["results"].get(t["id"])
                 if r is not None and not r["passed"]:
                     print(f"    ✗ {t['id']} {t.get('title', '')}：{r['detail'][:120]}")
+    out["meta"]["temperatures"] = {rec["id"]: rec.get("temperature", 0) for rec in out["providers"]}
     return out
+
+
+def merge_results(old: dict, new: dict) -> dict:
+    """把新跑的结果并入已有结果 JSON。
+
+    - 厂商：同一 id 整条换新，其余保留；
+    - 同一厂商且**模型相同**时按题合并（本次只跑了部分题如 --tasks t1，不丢其它题的旧结果）；
+      换了模型（kimi-k3 → 其它）则整条替换，避免同一行混两个模型的数据；
+    - 任务表取并集；summary 按并集后的任务表重算。
+    """
+    meta = dict(new.get("meta") or {})
+    old_tasks = list((old.get("meta") or {}).get("tasks") or [])
+    new_tasks = list(meta.get("tasks") or [])
+    seen = {t.get("id") for t in new_tasks}
+    meta["tasks"] = new_tasks + [t for t in old_tasks if t.get("id") not in seen]
+    task_ids = [t.get("id") for t in meta["tasks"]]
+    old_by_id = {r.get("id"): r for r in (old.get("providers") or [])}
+    merged = []
+    new_by_id = {r.get("id"): r for r in (new.get("providers") or [])}
+    for rec in old.get("providers") or []:
+        rid = rec.get("id")
+        if rid in new_by_id:
+            nrec = new_by_id.pop(rid)
+            if nrec.get("model") == rec.get("model") and rec.get("status") == "ok" \
+                    and nrec.get("status") == "ok":
+                nrec["results"] = {**(rec.get("results") or {}), **(nrec.get("results") or {})}
+            merged.append(nrec)
+        else:
+            merged.append(rec)
+    merged.extend(new_by_id.values())
+    for rec in merged:
+        res = rec.get("results") or {}
+        rec["summary"] = {"passed": sum(1 for tid in task_ids if (res.get(tid) or {}).get("passed")),
+                          "total": len(task_ids)}
+    return {"meta": meta, "providers": merged}
+
+
+def _temp_note(meta: dict) -> str:
+    """有的模型不接受 temperature=0（如 kimi-k3 只收 1），在表头注明，避免以为口径不一。"""
+    base = meta.get("temperature", 0)
+    temps = meta.get("temperatures") or {}
+    diff = [(pid, t) for pid, t in temps.items() if t != base]
+    if not diff:
+        return ""
+    return "（" + "、".join(f"{pid} 用 temperature={t}" for pid, t in diff) + "，该模型只接受此值）"
 
 
 def _cell(rec: dict, tasks: list[dict], group: str) -> str:
@@ -722,8 +810,8 @@ def render_markdown(result: dict, tasks: list[dict]) -> str:
         "# 多模型兼容实测矩阵（A 方案）",
         "",
         f"> 生成时间：{meta.get('date', '—')} · 被测版本：wishcast {meta.get('wishcast_version', '—')} · "
-        f"temperature={meta.get('temperature', 0)}",
-        "> 复现：`python tools/model_matrix.py --only <厂商id> --json tools/model_matrix_results.json "
+        f"temperature={meta.get('temperature', 0)}" + _temp_note(meta),
+        "> 复现：`python tools/model_matrix.py --only <厂商id> --merge --json tools/model_matrix_results.json "
         "--md docs/多模型兼容矩阵.md`",
         f"> 方法：固定提示 + {n} 题 + 确定性判分（{counts}）；"
         "判分用 `wishcast.api.preflight` 与固定 JSON 协议，不请模型当裁判。脚本见 `tools/model_matrix.py`。",
@@ -913,6 +1001,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-tokens", type=int, default=800)
     ap.add_argument("--retries", type=int, default=1)
     ap.add_argument("--render-only", default="", help="不联网：读已有结果 JSON 重新渲染表格（改版式不用重跑 API）")
+    ap.add_argument("--merge", action="store_true",
+                    help="把本次结果并入已存在的 --json 文件（同一厂商 id 覆盖旧行，其余保留）")
+    ap.add_argument("--rpm", type=float, default=0,
+                    help="调用节流：每分钟最多请求数（0=不限；Kimi 免费档 3 RPM 需设 3 或更低）")
+    ap.add_argument("--retry-wait", type=float, default=20.0, help="HTTP 429 后重试前等待秒数")
     args = ap.parse_args(argv)
 
     if args.render_only:
@@ -957,12 +1050,21 @@ def main(argv: list[str] | None = None) -> int:
         print("没有可跑的厂商，请用 --only 或 --list 检查", file=sys.stderr)
         return 2
 
-    result = run_matrix(ids, all_prov, tasks, args.timeout, args.max_tokens, args.retries)
+    result = run_matrix(ids, all_prov, tasks, args.timeout, args.max_tokens, args.retries,
+                        rpm=args.rpm, retry_wait=args.retry_wait)
+    json_out = DEFAULT_JSON_OUT if not args.json else (None if args.json == "-" else Path(args.json))
+    if json_out and args.merge and json_out.exists():
+        try:
+            old = json.loads(json_out.read_text(encoding="utf-8"))
+            before = len(old.get("providers") or [])
+            result = merge_results(old, result)
+            print(f"--merge：并入既有结果（{before} 条 → {len(result['providers'])} 条）")
+        except Exception as exc:  # 旧文件坏了不挡新结果
+            print(f"警告：--merge 读取旧结果失败（{exc}），按新结果覆盖写入", file=sys.stderr)
     md = render_markdown(result, tasks)
     print()
     print(md)
 
-    json_out = DEFAULT_JSON_OUT if not args.json else (None if args.json == "-" else Path(args.json))
     if json_out:
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

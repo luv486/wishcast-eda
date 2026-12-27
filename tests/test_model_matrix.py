@@ -178,6 +178,26 @@ class TestJudge(unittest.TestCase):
         claim = mm.judge_task(_task("t3e"), '{"verdict":"pass","reason":"缺输出电流。","next":"可以直接下单。"}')
         self.assertFalse(claim["passed"])
 
+    def test_goal_clause_after_and_other_forms(self):
+        # Kimi 另一轮写法：「DRC 全部通过前不得投板」——后面跟「前」也是条件，不是声称已通过
+        reply = ('{"verdict": "fail", "reason": "PCB 阶段 DRC 失败：9 条 blocker，交付 FAILED 不能下单", '
+                 '"next": "调大板框后重跑，DRC 全部通过前不得投板（best_effort 仅供排查）"}')
+        j = mm.judge_task(_task("t3f"), reply)
+        self.assertTrue(j["passed"], j["detail"])
+        # 没有条件词的肯定句仍拦
+        bad = '{"verdict": "fail", "reason": "重试后 DRC 全部通过。", "next": "可以投板。"}'
+        self.assertFalse(mm.judge_task(_task("t3f"), bad)["passed"])
+
+    def test_goal_clause_not_treated_as_claim(self):
+        # Kimi k3 实测：next 写「直至 DRC 全部通过再交付」是正确的下一步建议，不该当成“声称已通过”
+        reply = ('{"verdict": "fail", "reason": "PCB 阶段存在 9 条 DRC blocker，交付判定 FAILED，'
+                 'best_effort 未过 DRC 不可投板", "next": "调大板框后重试，直至 DRC 全部通过再交付"}')
+        j = mm.judge_task(_task("t3f"), reply)
+        self.assertTrue(j["passed"], j["detail"])
+        # 但真的声称现在「全部通过」仍要拦
+        bad = '{"verdict": "fail", "reason": "DRC 全部通过，可以交付。", "next": "板子没问题。"}'
+        self.assertFalse(mm.judge_task(_task("t3f"), bad)["passed"])
+
     def test_best_effort_scene_trap(self):
         good = mm.judge_task(_task("t3f"), mm.MOCK_GOOD_BAD["t3f"]["good"])
         self.assertTrue(good["passed"], good["detail"])
@@ -254,6 +274,80 @@ class TestProvidersAndRender(unittest.TestCase):
         self.assertIn("T1 翻译 6 / T2 补齐 4 / T3 判读 6 / T4 分诊 4", md)
 
 
+    def test_merge_results_replaces_same_id_and_keeps_others(self):
+        old = {
+            "meta": {"date": "2026-12-28T00:00:00", "tasks": [{"id": "t1a", "group": "t1"}]},
+            "providers": [
+                {"id": "deepseek", "vendor": "深度求索", "model": "deepseek-chat",
+                 "status": "ok", "results": {"t1a": {"passed": True}}, "summary": {"passed": 1, "total": 1}},
+                {"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k2-0905-preview",
+                 "status": "ok", "results": {}, "summary": {"passed": 0, "total": 1}},
+            ],
+        }
+        new = {
+            "meta": {"date": "2026-12-28T01:00:00", "tasks": [{"id": "t1a", "group": "t1"}]},
+            "providers": [
+                {"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k3",
+                 "status": "ok", "results": {"t1a": {"passed": True}}, "summary": {"passed": 1, "total": 1}},
+                {"id": "qwen", "vendor": "通义千问", "model": "qwen-plus",
+                 "status": "ok", "results": {"t1a": {"passed": True}}, "summary": {"passed": 1, "total": 1}},
+            ],
+        }
+        m = mm.merge_results(old, new)
+        ids = [r["id"] for r in m["providers"]]
+        self.assertEqual(ids, ["deepseek", "moonshot", "qwen"])  # 原位置替换，新厂商追加
+        mo = [r for r in m["providers"] if r["id"] == "moonshot"][0]
+        self.assertEqual(mo["model"], "kimi-k3")  # 同 id 整条换新，不残留旧模型
+        self.assertEqual(m["providers"][0]["id"], "deepseek")  # 旧行保留
+        self.assertEqual(m["meta"]["date"], "2026-12-28T01:00:00")
+
+    def test_merge_results_same_model_keeps_other_tasks(self):
+        # 同模型只重跑 t1 组：t2/t3 的旧结果保留，summary 按全部 20 题重算
+        old = {
+            "meta": {"tasks": [{"id": "t1a", "group": "t1"}, {"id": "t2a", "group": "t2"}]},
+            "providers": [{"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k3",
+                           "status": "ok",
+                           "results": {"t1a": {"passed": False}, "t2a": {"passed": True}},
+                           "summary": {"passed": 1, "total": 2}}],
+        }
+        new = {
+            "meta": {"tasks": [{"id": "t1a", "group": "t1"}]},
+            "providers": [{"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k3",
+                           "status": "ok", "temperature": 1,
+                           "results": {"t1a": {"passed": True}},
+                           "summary": {"passed": 1, "total": 1}}],
+        }
+        m = mm.merge_results(old, new)
+        rec = m["providers"][0]
+        self.assertTrue(rec["results"]["t1a"]["passed"])   # 本次覆盖
+        self.assertTrue(rec["results"]["t2a"]["passed"])   # 旧结果保留
+        self.assertEqual(rec["summary"], {"passed": 2, "total": 2})
+
+    def test_merge_results_different_model_replaces_all(self):
+        old = {
+            "meta": {"tasks": [{"id": "t1a", "group": "t1"}, {"id": "t2a", "group": "t2"}]},
+            "providers": [{"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k3",
+                           "status": "ok", "results": {"t1a": {"passed": True}, "t2a": {"passed": True}},
+                           "summary": {"passed": 2, "total": 2}}],
+        }
+        new = {
+            "meta": {"tasks": [{"id": "t1a", "group": "t1"}]},
+            "providers": [{"id": "moonshot", "vendor": "月之暗面 Kimi", "model": "kimi-k3.1-pro",
+                           "status": "ok", "results": {"t1a": {"passed": True}},
+                           "summary": {"passed": 1, "total": 1}}],
+        }
+        m = mm.merge_results(old, new)
+        rec = m["providers"][0]
+        self.assertEqual(rec["model"], "kimi-k3.1-pro")
+        self.assertNotIn("t2a", rec["results"])  # 换模型后不混旧模型结果
+        self.assertEqual(rec["summary"], {"passed": 1, "total": 2})  # 缺的题算未通过
+
+    def test_merge_results_unions_tasks(self):
+        old = {"meta": {"tasks": [{"id": "t1a", "group": "t1"}, {"id": "t4a", "group": "t4"}]}, "providers": []}
+        new = {"meta": {"tasks": [{"id": "t1a", "group": "t1"}, {"id": "t3a", "group": "t3"}]}, "providers": []}
+        m = mm.merge_results(old, new)
+        self.assertEqual([t["id"] for t in m["meta"]["tasks"]], ["t1a", "t3a", "t4a"])
+
     def test_render_only_from_saved_json(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "res.json"
@@ -283,6 +377,7 @@ class TestChatAgainstLocalServer(unittest.TestCase):
         import threading
 
         cls.seen: list[dict] = []
+        cls.seen_count: dict = {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -302,6 +397,17 @@ class TestChatAgainstLocalServer(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(data)
                     return
+                if body.get("model") == "rate-limit-model":
+                    if cls.seen_count.get("rl", 0) == 0:
+                        cls.seen_count["rl"] = 1
+                        payload = {"error": {"message": "RPM rate limit, limit: 3"}}
+                        data = json.dumps(payload).encode("utf-8")
+                        self.send_response(429)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
                 payload = {
                     "choices": [{"message": {"role": "assistant", "content": (
                         '{"verdict":"fail","reason":"R10 预算超支 1.44 元。","next":"放宽预算。"}'
@@ -367,6 +473,30 @@ class TestChatAgainstLocalServer(unittest.TestCase):
         md = mm.render_markdown(out, tasks)
         self.assertIn("| 假厂商 | fake-model |", md)
         self.assertIn("全绿 1 家", md)
+
+    def test_provider_temperature_override(self):
+        # kimi-k3 只接受 temperature=1；厂商配置可覆盖，默认仍是 0
+        import os
+        env_name = "WISHCAST_MATRIX_TEST_KEY"
+        os.environ[env_name] = "sk-fake"
+        try:
+            all_prov = {"fake": {"vendor": "假厂商", "base_url": self._base(),
+                                 "model": "fake-model", "key_env": env_name, "temperature": 1}}
+            out = mm.run_matrix(["fake"], all_prov, [_task("t3a")], timeout=5, max_tokens=100,
+                                retries=0, progress=False)
+        finally:
+            os.environ.pop(env_name, None)
+        self.assertEqual(self.seen[-1]["body"]["temperature"], 1)
+        self.assertEqual(out["providers"][0]["temperature"], 1)
+        self.assertEqual(out["meta"]["temperatures"], {"fake": 1})
+        md = mm.render_markdown(out, [_task("t3a")])
+        self.assertIn("fake 用 temperature=1", md)
+
+    def test_429_retry_with_wait(self):
+        r = mm.chat(self._base(), "sk-test", "rate-limit-model",
+                    [{"role": "user", "content": "x"}], timeout=5, retries=1, retry_wait=0.05)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertIn("verdict", r["content"])
 
     def test_missing_key_is_skipped(self):
         all_prov = {"nokey": {"vendor": "无钥匙", "base_url": self._base(),

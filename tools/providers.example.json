@@ -2,7 +2,7 @@
   "_说明": "复制为 tools/providers.local.json 后按需覆盖；key 不写在这里，仍从环境变量读（见 key_env）。可用 id 见 python tools/model_matrix.py --list。",
   "deepseek": {"model": "deepseek-chat", "key_env": "DEEPSEEK_API_KEY"},
   "minimax": {"model": "MiniMax-M2", "key_env": "MINIMAX_API_KEY"},
-  "moonshot": {"model": "kimi-k2-0905-preview", "key_env": "MOONSHOT_API_KEY"},
+  "moonshot": {"model": "kimi-k3", "key_env": "MOONSHOT_API_KEY", "temperature": 1},
   "qwen": {"model": "qwen-plus", "key_env": "DASHSCOPE_API_KEY"},
   "zhipu": {"model": "glm-4-flash", "key_env": "ZHIPU_API_KEY"}
 }

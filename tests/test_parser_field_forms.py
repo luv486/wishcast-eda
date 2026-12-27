@@ -92,6 +92,29 @@ class TestFieldOrderVoltage(unittest.TestCase):
         # 「只看显示」这种真没认出功能的仍不能被当成能做
         self.assertEqual(preflight("做个显示板")["verdict"], "unsupported")
 
+    def test_oled_data_word_not_unknown(self):
+        # Kimi k3 译出「5V供电的显示与传感器节点，I2C接口接温湿度传感器，OLED显示数据」：
+        # 字段全对，「数据」只是通用宾语；但真没认出的「采集」仍要报
+        pf = preflight("5V供电的显示与传感器节点，I2C接口接温湿度传感器，OLED显示数据。")
+        self.assertEqual(pf["verdict"], "ready", pf["parsed"]["unknown_terms"])
+        self.assertEqual(pf["parsed"]["board_type"], "sensor_node")
+        self.assertTrue(any("蓝牙" in w for w in parse_wish("做个蓝牙采集板").unknown_terms))
+
+    def test_collect_verb_not_unknown(self):
+        # Kimi k3 同题第 3 种译法「I2C接口温湿度传感器采集数据」：采集是通用动词
+        pf = preflight("5V供电，I2C接口温湿度传感器采集数据，OLED显示温湿度")
+        self.assertEqual(pf["verdict"], "ready", pf["parsed"]["unknown_terms"])
+        self.assertEqual(pf["parsed"]["board_type"], "sensor_node")
+        # 「做个数据采集板」仍认不出功能，绝不因为通用词收了就变可做
+        self.assertEqual(preflight("做个数据采集板")["verdict"], "unsupported")
+
+    def test_connect_verb_not_unknown(self):
+        # Kimi k3 另一轮译法「I2C 接口连接温湿度传感器」：「连接」只是接线动词
+        pf = preflight("做一块 5V 供电的显示与传感器节点板，I2C 接口连接温湿度传感器，OLED 显示数据。")
+        self.assertEqual(pf["verdict"], "ready", pf["parsed"]["unknown_terms"])
+        # 真没认出的功能词（无线 / 蓝牙）仍要报
+        self.assertTrue(any("无线" in w for w in parse_wish("做个无线连接板").unknown_terms))
+
     def test_no_number_means_none_not_guessed(self):
         s = parse_wish("输入电压和输出电压都待定")
         self.assertIsNone(s.power.input_voltage_v)
