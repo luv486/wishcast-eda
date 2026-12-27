@@ -31,7 +31,8 @@
 配置：
   各厂商 key 只从环境变量读（DEEPSEEK_API_KEY / MOONSHOT_API_KEY / ...）。
   默认模型名/端点可用 tools/providers.local.json（不进仓库）按 id 覆盖；
-  有的模型只接受特定 temperature（如 kimi-k3 只收 1），在厂商配置里写 "temperature": 1。
+  有的模型只接受特定 temperature（如 kimi-k3 只收 1），在厂商配置里写 "temperature": 1；
+  有的厂商要传私有开关（如豆包关深度思考），在厂商配置里写 "extra_body": {"thinking": {"type": "disabled"}}。
     {"deepseek": {"model": "deepseek-chat"}, "minimax": {"base_url": "...", "model": "..."}}
   只依赖 Python 标准库（urllib），和 wishcast 本体一致的零第三方依赖口径。
 """
@@ -81,7 +82,9 @@ PROVIDERS: dict[str, dict[str, str]] = {
                     model="hunyuan-turbos-latest", key_env="HUNYUAN_API_KEY"),
     "doubao": dict(vendor="字节豆包(火山方舟)", base_url="https://ark.cn-beijing.volces.com/api/v3",
                    model="doubao-seed-2-2-turbo-261215", key_env="ARK_API_KEY",
-                   note="账号需先在方舟控制台「开通管理」开通模型服务（否则 404 ModelNotOpen）；模型 id 以 /api/v3/models 为准"),
+                   temperature=1, extra_body={"thinking": {"type": "disabled"}},
+                   note="账号需先在方舟控制台「开通管理」开通模型服务（否则 404 ModelNotOpen）；"
+                        "2-2-turbo 的 temperature 固定 1.0（传 0 会被忽略）；关深度思考避免思考 token 吃光 max_tokens"),
     "stepfun": dict(vendor="阶跃星辰", base_url="https://api.stepfun.com/v1",
                     model="step-2-16k", key_env="STEPFUN_API_KEY"),
     "openai": dict(vendor="OpenAI", base_url="https://api.openai.com/v1",
@@ -574,13 +577,22 @@ def build_messages(task: dict) -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 def chat(base_url: str, api_key: str, model: str, messages: list[dict],
          timeout: int = 90, max_tokens: int = 800, retries: int = 1,
-         temperature: float = 0, retry_wait: float = 20.0) -> dict:
-    """调一次 OpenAI 兼容 /chat/completions。返回 {ok, content, usage, ms, error}。"""
+         temperature: float = 0, retry_wait: float = 20.0,
+         extra_body: dict | None = None) -> dict:
+    """调一次 OpenAI 兼容 /chat/completions。返回 {ok, content, usage, ms, error}。
+
+    extra_body：厂商私有开关（如豆包 {"thinking": {"type": "disabled"}}），
+    合并进请求体，但不允许覆盖 model / messages / stream 三个核心字段。
+    """
     url = base_url.rstrip("/") + "/chat/completions"
-    body = json.dumps({
+    payload = {
         "model": model, "messages": messages, "temperature": temperature,
         "max_tokens": max_tokens, "stream": False,
-    }).encode("utf-8")
+    }
+    for k, v in (extra_body or {}).items():
+        if k not in ("model", "messages", "stream"):
+            payload[k] = v
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     last_err = ""
     t0 = time.time()
@@ -680,7 +692,8 @@ def run_one(prov_id: str, prov: dict, tasks: list[dict], timeout: int,
         msgs = build_messages(task)
         r = chat(prov["base_url"], key, prov["model"], msgs,
                  timeout=timeout, max_tokens=mt, retries=retries,
-                 temperature=temp, retry_wait=retry_wait)
+                 temperature=temp, retry_wait=retry_wait,
+                 extra_body=prov.get("extra_body"))
         if not r["ok"]:
             errs += 1
             rec["results"][task["id"]] = {"passed": False, "detail": "接口错误：" + (r["error"] or ""),

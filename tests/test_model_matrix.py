@@ -498,6 +498,25 @@ class TestChatAgainstLocalServer(unittest.TestCase):
         self.assertTrue(r["ok"], r.get("error"))
         self.assertIn("verdict", r["content"])
 
+    def test_provider_extra_body_passthrough(self):
+        # 厂商私有开关（豆包 thinking.disabled）经 extra_body 合并进请求体，且不能覆盖核心字段
+        import os
+        env_name = "WISHCAST_MATRIX_TEST_KEY"
+        os.environ[env_name] = "sk-fake"
+        try:
+            all_prov = {"fake": {"vendor": "假厂商", "base_url": self._base(),
+                                 "model": "fake-model", "key_env": env_name,
+                                 "extra_body": {"thinking": {"type": "disabled"},
+                                                "model": "hijack", "stream": True}}}
+            mm.run_matrix(["fake"], all_prov, [_task("t3a")], timeout=5, max_tokens=100,
+                          retries=0, progress=False)
+        finally:
+            os.environ.pop(env_name, None)
+        body = self.seen[-1]["body"]
+        self.assertEqual(body.get("thinking"), {"type": "disabled"})
+        self.assertEqual(body["model"], "fake-model")
+        self.assertFalse(body["stream"])
+
     def test_missing_key_is_skipped(self):
         all_prov = {"nokey": {"vendor": "无钥匙", "base_url": self._base(),
                               "model": "fake-model", "key_env": "WISHCAST_MATRIX_NO_SUCH_KEY"}}
