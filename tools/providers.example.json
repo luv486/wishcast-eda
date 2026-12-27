@@ -4,5 +4,6 @@
   "minimax": {"model": "MiniMax-M2", "key_env": "MINIMAX_API_KEY"},
   "moonshot": {"model": "kimi-k3", "key_env": "MOONSHOT_API_KEY", "temperature": 1},
   "qwen": {"model": "qwen-plus", "key_env": "DASHSCOPE_API_KEY"},
-  "zhipu": {"model": "glm-4-flash", "key_env": "ZHIPU_API_KEY"}
+  "zhipu": {"model": "glm-4-flash", "key_env": "ZHIPU_API_KEY"},
+  "doubao": {"model": "doubao-seed-2-2-turbo-261215", "key_env": "ARK_API_KEY"}
 }
