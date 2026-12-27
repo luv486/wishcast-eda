@@ -83,6 +83,15 @@ class TestFieldOrderVoltage(unittest.TestCase):
         # 只认「开关降压/开关升压」整词，不泛化「开关」：真没认出的说法仍要被报出
         self.assertEqual(preflight("做个开关电路")["verdict"], "unsupported")
 
+    def test_oled_display_alone_not_unknown(self):
+        # 扩题 t1e：模型写「5V供电，I2C温湿度传感器，OLED显示，I2C接口」——参数全对，
+        # 「OLED显示」里的「显示」只是通用词，不该被判未识别而降成 needs_align
+        pf = preflight("5V供电，I2C温湿度传感器，OLED显示，I2C接口。")
+        self.assertEqual(pf["verdict"], "ready", pf["parsed"]["unknown_terms"])
+        self.assertEqual(pf["parsed"]["board_type"], "sensor_node")
+        # 「只看显示」这种真没认出功能的仍不能被当成能做
+        self.assertEqual(preflight("做个显示板")["verdict"], "unsupported")
+
     def test_no_number_means_none_not_guessed(self):
         s = parse_wish("输入电压和输出电压都待定")
         self.assertIsNone(s.power.input_voltage_v)

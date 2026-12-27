@@ -1,0 +1,421 @@
+{
+  "meta": {
+    "date": "2026-12-28T00:20:39",
+    "model": "deepseek-chat",
+    "base_url": "https://api.deepseek.com/v1",
+    "wishcast_version": "0.1.0"
+  },
+  "cases": [
+    {
+      "id": "c1",
+      "title": "中文口语 + 风扇",
+      "wish": "充电宝 3.7 伏升到 5 伏，带得动 1 安的小风扇",
+      "expect": {
+        "board_type": "boost",
+        "input_voltage_v": 3.7,
+        "output_voltage_v": 5.0,
+        "output_current_a": 1.0
+      },
+      "rule": {
+        "verdict": "unsupported",
+        "fields_ok": false,
+        "fields_note": "board_type: 期望 boost 实际 generic；input_voltage_v: 期望 3.7 实际 None；output_voltage_v: 期望 5.0 实际 None；output_current_a: 期望 1.0 实际 None",
+        "usable": false,
+        "fields": {
+          "board_type": "generic",
+          "input_voltage_v": null,
+          "output_voltage_v": null,
+          "output_current_a": null,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "needs_align",
+        "fields": {
+          "board_type": "boost",
+          "input_voltage_v": 3.7,
+          "output_voltage_v": 5.0,
+          "output_current_a": 1.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 459,
+          "completion_tokens": 49
+        },
+        "ms": 433,
+        "reply": "{\"board_type\":\"boost\",\"input_voltage_v\":3.7,\"output_voltage_v\":5,\"output_current_a\":1,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c2",
+      "title": "「升成」不是「升压」",
+      "wish": "把 3.7V 升成 5V/1A 输出",
+      "expect": {
+        "board_type": "boost",
+        "input_voltage_v": 3.7,
+        "output_voltage_v": 5.0,
+        "output_current_a": 1.0
+      },
+      "rule": {
+        "verdict": "unsupported",
+        "fields_ok": false,
+        "fields_note": "board_type: 期望 boost 实际 generic；input_voltage_v: 期望 3.7 实际 None",
+        "usable": false,
+        "fields": {
+          "board_type": "generic",
+          "input_voltage_v": null,
+          "output_voltage_v": 5.0,
+          "output_current_a": 1.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "needs_align",
+        "fields": {
+          "board_type": "boost",
+          "input_voltage_v": 3.7,
+          "output_voltage_v": 5.0,
+          "output_current_a": 1.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 452,
+          "completion_tokens": 49
+        },
+        "ms": 522,
+        "reply": "{\"board_type\":\"boost\",\"input_voltage_v\":3.7,\"output_voltage_v\":5,\"output_current_a\":1,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c3",
+      "title": "全中文数字",
+      "wish": "十二伏输入，五点零伏输出，两安电流的降压板",
+      "expect": {
+        "board_type": "buck",
+        "input_voltage_v": 12.0,
+        "output_voltage_v": 5.0,
+        "output_current_a": 2.0
+      },
+      "rule": {
+        "verdict": "needs_align",
+        "fields_ok": false,
+        "fields_note": "input_voltage_v: 期望 12.0 实际 None；output_voltage_v: 期望 5.0 实际 None；output_current_a: 期望 2.0 实际 None",
+        "usable": false,
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": null,
+          "output_voltage_v": null,
+          "output_current_a": null,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "needs_align",
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 12.0,
+          "output_voltage_v": 5.0,
+          "output_current_a": 2.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 450,
+          "completion_tokens": 50
+        },
+        "ms": 372,
+        "reply": "{\"board_type\":\"buck\",\"input_voltage_v\":12,\"output_voltage_v\":5.0,\"output_current_a\":2,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c4",
+      "title": "「降到」+ LDO",
+      "wish": "用 LDO 把 5V 降到 3.3V，给传感器供电 100mA",
+      "expect": {
+        "board_type": "buck",
+        "input_voltage_v": 5.0,
+        "output_voltage_v": 3.3,
+        "output_current_a": 0.1
+      },
+      "rule": {
+        "verdict": "needs_align",
+        "fields_ok": false,
+        "fields_note": "input_voltage_v: 期望 5.0 实际 None；output_voltage_v: 期望 3.3 实际 None",
+        "usable": false,
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": null,
+          "output_voltage_v": null,
+          "output_current_a": 0.1,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "needs_align",
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 5.0,
+          "output_voltage_v": 3.3,
+          "output_current_a": 0.1,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 457,
+          "completion_tokens": 51
+        },
+        "ms": 523,
+        "reply": "{\"board_type\":\"generic\",\"input_voltage_v\":5,\"output_voltage_v\":3.3,\"output_current_a\":0.1,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c5",
+      "title": "「降到」写成「降」",
+      "wish": "24V 降到 12V 输出 2A，降压",
+      "expect": {
+        "board_type": "buck",
+        "input_voltage_v": 24.0,
+        "output_voltage_v": 12.0,
+        "output_current_a": 2.0
+      },
+      "rule": {
+        "verdict": "needs_align",
+        "fields_ok": false,
+        "fields_note": "input_voltage_v: 期望 24.0 实际 None",
+        "usable": false,
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": null,
+          "output_voltage_v": 12.0,
+          "output_current_a": 2.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "needs_align",
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 24.0,
+          "output_voltage_v": 12.0,
+          "output_current_a": 2.0,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 449,
+          "completion_tokens": 48
+        },
+        "ms": 480,
+        "reply": "{\"board_type\":\"buck\",\"input_voltage_v\":24,\"output_voltage_v\":12,\"output_current_a\":2,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c6",
+      "title": "规则已能解析（带预算）",
+      "wish": "12V 转 5V 1A 降压，预算 3 元以内",
+      "expect": {
+        "board_type": "buck",
+        "input_voltage_v": 12.0,
+        "output_voltage_v": 5.0,
+        "output_current_a": 1.0,
+        "max_cost_cny": 3.0
+      },
+      "rule": {
+        "verdict": "ready",
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 12.0,
+          "output_voltage_v": 5.0,
+          "output_current_a": 1.0,
+          "period_ms": null,
+          "max_cost_cny": 3.0,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "ready",
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 12.0,
+          "output_voltage_v": 5.0,
+          "output_current_a": 1.0,
+          "period_ms": null,
+          "max_cost_cny": 3.0,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 454,
+          "completion_tokens": 48
+        },
+        "ms": 376,
+        "reply": "{\"board_type\":\"buck\",\"input_voltage_v\":12,\"output_voltage_v\":5,\"output_current_a\":1,\"period_ms\":null,\"max_cost_cny\":3,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c7",
+      "title": "规则已能解析（mA 换算）",
+      "wish": "5V 输入，12V 输出 300mA，升压",
+      "expect": {
+        "board_type": "boost",
+        "input_voltage_v": 5.0,
+        "output_voltage_v": 12.0,
+        "output_current_a": 0.3
+      },
+      "rule": {
+        "verdict": "ready",
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "fields": {
+          "board_type": "boost",
+          "input_voltage_v": 5.0,
+          "output_voltage_v": 12.0,
+          "output_current_a": 0.3,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "ready",
+        "fields": {
+          "board_type": "boost",
+          "input_voltage_v": 5.0,
+          "output_voltage_v": 12.0,
+          "output_current_a": 0.3,
+          "period_ms": null,
+          "max_cost_cny": null,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 450,
+          "completion_tokens": 49
+        },
+        "ms": 528,
+        "reply": "{\"board_type\":\"boost\",\"input_voltage_v\":5,\"output_voltage_v\":12,\"output_current_a\":0.3,\"period_ms\":null,\"max_cost_cny\":null,\"board_size_mm\":null}"
+      }
+    },
+    {
+      "id": "c8",
+      "title": "规则已能解析（预算 + 电流）",
+      "wish": "输入 9V，输出 5V，电流 2A，降压，成本不超过 4 元",
+      "expect": {
+        "board_type": "buck",
+        "input_voltage_v": 9.0,
+        "output_voltage_v": 5.0,
+        "output_current_a": 2.0,
+        "max_cost_cny": 4.0
+      },
+      "rule": {
+        "verdict": "ready",
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 9.0,
+          "output_voltage_v": 5.0,
+          "output_current_a": 2.0,
+          "period_ms": null,
+          "max_cost_cny": 4.0,
+          "board_size_mm": null
+        }
+      },
+      "llm": {
+        "used": "llm",
+        "reason": "模型字段全部通过校验且数字在原话有依据",
+        "issues": [],
+        "fields_ok": true,
+        "fields_note": "",
+        "usable": true,
+        "verdict_after": "ready",
+        "fields": {
+          "board_type": "buck",
+          "input_voltage_v": 9.0,
+          "output_voltage_v": 5.0,
+          "output_current_a": 2.0,
+          "period_ms": null,
+          "max_cost_cny": 4.0,
+          "board_size_mm": null
+        },
+        "tokens": {
+          "prompt_tokens": 458,
+          "completion_tokens": 48
+        },
+        "ms": 387,
+        "reply": "{\"board_type\":\"buck\",\"input_voltage_v\":9,\"output_voltage_v\":5,\"output_current_a\":2,\"period_ms\":null,\"max_cost_cny\":4,\"board_size_mm\":null}"
+      }
+    }
+  ],
+  "summary": {
+    "total": 8,
+    "rule_usable": 3,
+    "llm_usable": 8,
+    "fallbacks": 0,
+    "fallback_notes": [],
+    "prompt_tokens": 3629,
+    "completion_tokens": 392
+  }
+}

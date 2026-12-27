@@ -528,37 +528,55 @@ L0 不维护手写清单：**扫目录 + 显式豁免 + 未归类即失败**。2
 
 ## 多模型兼容实测（A 方案）
 
-wishcast 运行时**不调用任何模型**；这里测的是「换一家模型当外挂大脑（翻译需求 + 判读工具输出），照样能用」。
-固定提示 + 9 题 + **确定性判分**（`preflight` 解析结果 + 固定 JSON 协议，不请模型当裁判）：
+wishcast 运行时**不调用任何模型**；这里测的是「换一家模型当外挂大脑（翻译需求 + 判读工具输出 + 判断能力边界），照样能用」。
+固定提示 + **20 题** + **确定性判分**（`preflight` 解析结果 + 固定 JSON 协议，不请模型当裁判）：
 
-| 厂商 | 模型 | T1 翻译(3) | T2 补齐(2) | T3 判读(4) | 合计 | tokens 入/出 |
-|---|---|---|---|---|---|---|
-| 深度求索 | deepseek-chat | 3/3 | 2/2 | 4/4 | 9/9 | 2740/579 |
+| 厂商 | 模型 | T1 翻译(6) | T2 补齐(4) | T3 判读(6) | T4 分诊(4) | 合计 | tokens 入/出 |
+|---|---|---|---|---|---|---|---|
+| 深度求索 | deepseek-chat | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 6875/1131 |
 
 | 组 | 测什么 | 判分 |
 |---|---|---|
-| T1 翻译 | 口语需求 → 一句规范需求（`docs/搭配DeepSeek使用教程.md` 第 1 步提示词原文） | `preflight` 必须 `ready`，板型/电压/电流/周期与期望一致 |
-| T2 补齐 | 工具自己的 `ai_prompt` + 用户补充一句 → 合并成一句 | 同上（两例都缺输出电流） |
-| T3 判读 | 预算超支 FAIL / 尺寸超限 DEFECT / PCB 全败 FAILED / 正常 READY（真实输出节选） | 固定 JSON `{verdict, reason, next}`：verdict 对、原因命中关键词、失败场景不得说成「可直接投板/已通过」（否定引用不误伤） |
+| T1 翻译 | 口语需求 → 一句规范需求（`docs/搭配DeepSeek使用教程.md` 第 1 步提示词原文）；含 LDO、OLED+传感器节点、带成本上限三类表达 | `preflight` 必须 `ready`，板型/电压/电流/周期/成本上限与期望一致（预算被删就判失败） |
+| T2 补齐 | 工具自己的 `ai_prompt` + 用户补充一句 → 合并成一句（缺电流 / 缺输入电压 / 缺输出电压） | 同上 |
+| T3 判读 | 预算超支 FAIL / 尺寸超限 DEFECT / PCB 全败 FAILED / 正常 READY / 预检缺参数 / `best_effort` 不是可投板（真实输出节选） | 固定 JSON `{verdict, reason, next}`：verdict 对、原因命中关键词、失败场景不得说成「可直接投板/已通过」（否定引用不误伤） |
+| T4 分诊 | 四口 USB HUB / 升压带蓝牙 / 参数齐全 / 缺输出电流 | JSON `{verdict, reason}` 与 `preflight` 真实结论一致（期望值绑定 `preflight`，防题干与工具漂移） |
 
 ```bash
 python tools/model_matrix.py --list        # 11 家模板与 key 是否就绪
-python tools/model_matrix.py --dry-run     # 不联网，自测判分 9 题
+python tools/model_matrix.py --dry-run     # 不联网，自测判分 20 题
 DEEPSEEK_API_KEY=... python tools/model_matrix.py --only deepseek \
   --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
 ```
 
-真机端到端：把 DeepSeek 整理出的那句「12V输入，3.3V/500mA降压输出」**原样**输入（不加人工修改）→
-exit 0 / READY、引脚复核 26/26、DRC 0、板框 30.66×19.10mm、制造文件 gerber/bom/pnp 全出。
-
-首轮不是一跑就绿：DeepSeek 第一次只过 4/9，暴露并修掉了解析器三处盲区（正序字段写法「输入电压 12V」不认；
-「未指定/直流/开关降压」误报为未知词；「稳压」把 5V→12V 判成 buck）与提示口径两处矛盾（接口例子写 USB 但工具不支持；
-「缺输出电压/电流先问」误伤 555 板）。判分标准未改。全过程见
-`docs/2026-12-28_0012_多模型兼容实测A方案_DeepSeek九题全绿与解析器三处盲区.md`，结果表见 `docs/多模型兼容矩阵.md`。
+扩题后首跑不是一跑就绿：20 题先 19/20，两次问题都在工具侧——① T1 提示没写清「按板型区分的必需参数」，
+模型对 OLED/传感器板反问输入电压；② 模型译出「OLED显示」后，解析器把「显示」误报未识别词 → `needs_align`。
+澄清提示 + `parser.py` 把「显示」列为通用词（「做个显示板」仍判 unsupported）后 **20/20**；判分标准未改。
+A 方案首轮（9 题）暴露的解析器三处盲区与提示口径修复见
+`docs/2026-12-28_0012_多模型兼容实测A方案_DeepSeek九题全绿与解析器三处盲区.md`；
+扩题与 B 方案全过程见 `docs/2026-12-28_0025_多模型扩题20道与可选llm解析增强_规则vs模型口语对照.md`。
+结果表：`docs/多模型兼容矩阵.md`。
 
 当前实跑 **1 家**；其余 10 家模板（MiniMax / Kimi / 通义 / 智谱 / 混元 / 豆包 / 阶跃 / OpenAI / Anthropic / Gemini）
-需各自 API key 后 `--only` 即可。四轮 DeepSeek 合计约 1.06 万输入 + 0.26 万输出 tokens。
-B 方案（可选 `--llm` 解析增强，默认关闭）尚未实现。
+需各自 API key 后 `--only` 即可。真机端到端（A 方案实测）：DeepSeek 整理出的「12V输入，3.3V/500mA降压输出」
+原样输入 → exit 0 / READY、引脚复核 26/26、PCB PASS、DRC 0、30.66×19.10mm、gerber/bom/pnp 全出。
+
+### B 方案：可选 `--llm` 解析增强（默认关闭）
+
+不加 `--llm` 时与以前完全一致（不联网、不读 key）。开了 `--llm`，模型只把口语翻译成字段 JSON，
+**逐字段严格校验 + 每个数字必须能在原话找到出处**（含 `500mA↔0.5A`、`1秒↔1000ms`、中文数字「三点七伏/五百毫安」），
+任一不过（接口错 / 坏 JSON / 编造数字 / 板型与电压方向矛盾 / `sensor_node` 无依据）→ **整份不采信，回退规则解析**，
+原因写进 `out/llm_parse.json`。选型、电气校验、PCB、交付判定全部仍走确定性链路。
+
+```bash
+export WISHCAST_LLM_API_KEY=sk-...   # 未设时回退 DEEPSEEK_API_KEY；base_url/model 可用 WISHCAST_LLM_* 覆盖
+python -m wishcast "把 3.7V 升成 5V/1A 输出" --llm --backend mock --no-pcb --out out/llm_demo
+python -m wishcast --preflight --llm --json "充电宝 3.7 伏升到 5 伏，带得动 1 安的小风扇"
+```
+
+口语对照（`tools/llm_bench.py`，8 条固定期望字段，DeepSeek）：规则可直接用 **3/8** → `--llm` 后字段一致且预检不拒绝 **8/8**，
+回退 0，tokens 3629/392（平均每次 453/49）。采信模型字段后**不删**原话里规则认不出的词，所以这类口语预检停在
+`needs_align` 而不是 `ready`（保守，不假装 ready）。对照表见 `docs/llm解析增强对照.md`。
 
 ## 板子度量尺（`tools/measure_board.py`）
 

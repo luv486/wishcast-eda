@@ -61,7 +61,7 @@ _STALE_TOP_FILES = (
     "spec.json", "plan.md", "bom.csv", "bom_effective.json", "bom_override.json",
     "bom_lcsc.json", "checks.json", "delivery.json", "eda_project.json",
     "board_preview.svg", "revision_plan.json", "revision_report.json",
-    "repair_report.json",
+    "repair_report.json", "llm_parse.json",
 )
 _STALE_DIRS = ("manufacturing",)
 
@@ -86,6 +86,26 @@ def clean_stale_artifacts(out: Path) -> list[str]:
             except OSError:
                 pass
     return sorted(removed)
+
+
+def _llm_enhance(wish: str, *, quiet: bool = False):
+    """--llm：可选的模型解析增强。返回 (spec, meta, exit_code)。
+
+    未配置 key（LlmError）按用法错返回 2；接口错误/校验不过已由 parse_wish_llm
+    回退规则解析并写进 meta（不抛异常）。
+    """
+    from .llm import LlmError, parse_wish_llm
+    try:
+        spec, meta = parse_wish_llm(wish)
+    except LlmError as exc:
+        print(f"--llm 无法使用：{exc}")
+        return None, None, 2
+    if not quiet:
+        state = "采用模型字段" if meta.get("used") == "llm" else "回退规则解析"
+        print(f"解析增强（--llm，{meta.get('model')}）：{state}（{meta.get('reason')}）")
+        for it in (meta.get("issues") or [])[:3]:
+            print(f"  · 未采信：{it}")
+    return spec, meta, 0
 
 
 # 降级原因的人话。判据由 backends._apply_quality_gate 产出，这里只负责说清楚。
@@ -317,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="只做需求预检：输出缺口、能力边界与对齐提示词，不生成任何工程（给前端弹窗用）")
 
     g_adv = ap.add_argument_group("进阶（改变画出来的板子本身）")
+    g_adv.add_argument("--llm", action="store_true",
+                       help="可选：用外部大模型（OpenAI 兼容接口）把口语需求翻译成字段，严格校验+原话数字依据，任一不过即回退规则解析；默认关闭。需设置 WISHCAST_LLM_API_KEY（或 DEEPSEEK_API_KEY）")
     g_adv.add_argument("--pcb-layers", type=int, default=2, choices=[2, 4, 6, 8, 10, 12, 14, 16],
                        help="PCB 铜箔层数（默认 2 层）。4 层的真实副作用见 --help 末尾")
     g_adv.add_argument("--pcb-rounds", type=int, default=3, choices=[1, 2, 3, 4, 5],
@@ -398,7 +420,13 @@ def main(argv: list[str] | None = None) -> int:
         from .preflight import preflight
         if not args.wish:
             ap.error("--preflight 需要需求文本，例如：python -m wishcast --preflight \"12V转3.3V\"")
-        res = preflight(args.wish)
+        pf_spec = None
+        pf_meta = None
+        if args.llm:
+            pf_spec, pf_meta, code = _llm_enhance(args.wish, quiet=bool(args.json))
+            if code:
+                return code
+        res = preflight(args.wish, spec=pf_spec, parse_meta=pf_meta)
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
@@ -429,6 +457,15 @@ def main(argv: list[str] | None = None) -> int:
     if not args.wish:
         ap.error("缺少需求文本，例如：python -m wishcast \"锂电池供电的555呼吸灯板\"")
 
+    # 可选模型解析增强（--llm）：解析发生在预检之前，这样"模型听懂了但规则没认出"
+    # 的口语需求不会被预检误拒；任一校验不过由 parse_wish_llm 回退规则解析。
+    llm_spec = None
+    llm_meta = None
+    if args.llm:
+        llm_spec, llm_meta, _llm_code = _llm_enhance(args.wish, quiet=bool(args.json))
+        if _llm_code:
+            return _llm_code
+
     # 生成前的需求预检：判为「超出能力」就在建任何东西之前拒绝。
     # 不设这道闸的话，"随便做点什么" 会被按默认值猜成一块只有 1 颗电容的板，
     # 校验印 PASS、制造文件照落 —— 那是把"没听懂"包装成"做完了"，
@@ -436,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
     capability: dict[str, Any] | None = None
     if not args.no_preflight:
         from .preflight import BOARD_TYPES, preflight
-        pf = preflight(args.wish)
+        pf = preflight(args.wish, spec=llm_spec, parse_meta=llm_meta)
         if pf["verdict"] == "unsupported":
             print("拒绝生成：这句需求超出了工具当前能力，没有建任何工程。")
             print(f"  原话：{args.wish}")
@@ -473,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
             "can_do": list((pf.get("capability") or {}).get("can_do") or []),
         }
 
-    spec = parse_wish(args.wish)
+    spec = llm_spec if llm_spec is not None else parse_wish(args.wish)
 
     # 改版基线要**先于选型**读：基线里锁定的板框尺寸/成本上限得进 spec.constraints，
     # 这样 build_bom（预算降级）与 PCB 布局（尺寸上限）才知道这条约束还在。
@@ -533,6 +570,8 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     stale_cleared = clean_stale_artifacts(out)
     (out / "spec.json").write_text(json.dumps(spec.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    if llm_meta is not None:
+        (out / "llm_parse.json").write_text(json.dumps(llm_meta, ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "plan.md").write_text("", encoding="utf-8")
     _write_plan_md(spec, plan, out / "plan.md")
     _write_bom_csv(bom, out / "bom.csv", budget_note=(report.get("budget") or {}).get("note", ""))
@@ -643,6 +682,8 @@ def main(argv: list[str] | None = None) -> int:
         "out_dir": str(out.resolve()),
         "stale_cleared": stale_cleared,
     }
+    if llm_meta is not None:
+        result["llm_parse"] = llm_meta
     (out / "delivery.json").write_text(
         json.dumps(dv, ensure_ascii=False, indent=2), encoding="utf-8")
 

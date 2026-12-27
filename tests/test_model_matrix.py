@@ -1,7 +1,7 @@
 """多模型兼容矩阵（tools/model_matrix.py）单测：钉住判分不漂。
 
 判分是整张矩阵的可信度来源，所以这里不测"模型强不强"，只测：
-1. dry-run 9 题 good/bad 全部符合预期（判分逻辑没坏）
+1. dry-run 20 题 good/bad 全部符合预期（判分逻辑没坏）
 2. T1/T2 用真 preflight 判分：字段对才过、方向反了/缺数字不给过
 3. T3 JSON 协议：代码块/前后废话都能抠出来；verdict 错、禁语、缺字段都拦
 4. 禁语要区分「肯定式结论」与「否定引用」（"别拿去下单" 不算吹牛）
@@ -34,12 +34,19 @@ class TestDryRun(unittest.TestCase):
         ok = mm.run_dry_run(mm.TASKS, verbose=False)
         self.assertTrue(ok)
 
-    def test_nine_tasks(self):
-        self.assertEqual(len(mm.TASKS), 9)
+    def test_twenty_tasks(self):
+        self.assertEqual(len(mm.TASKS), 20)
         groups = [t["group"] for t in mm.TASKS]
-        self.assertEqual(groups.count("t1"), 3)
-        self.assertEqual(groups.count("t2"), 2)
-        self.assertEqual(groups.count("t3"), 4)
+        self.assertEqual(groups.count("t1"), 6)
+        self.assertEqual(groups.count("t2"), 4)
+        self.assertEqual(groups.count("t3"), 6)
+        self.assertEqual(groups.count("t4"), 4)
+
+    def test_task_ids_unique(self):
+        ids = [t["id"] for t in mm.TASKS]
+        self.assertEqual(len(ids), len(set(ids)))
+        for t in mm.TASKS:
+            self.assertIn(t["id"], mm.MOCK_GOOD_BAD)
 
 
 class TestTranslateJudge(unittest.TestCase):
@@ -81,6 +88,28 @@ class TestTranslateJudge(unittest.TestCase):
     def test_period_tolerance(self):
         ok = mm.judge_task(_task("t1c"), "5V输入，555定时器呼吸灯，周期1000ms")
         self.assertTrue(ok["passed"], ok["detail"])
+
+    def test_new_t1_tasks(self):
+        ldo = mm.judge_task(_task("t1d"), "5V输入，3.3V/100mA稳压输出")
+        self.assertTrue(ldo["passed"], ldo["detail"])
+        node = mm.judge_task(_task("t1e"), "5V输入，带OLED显示和I2C温湿度传感器")
+        self.assertTrue(node["passed"], node["detail"])
+        cost = mm.judge_task(_task("t1f"), "12V输入，5V/1A稳压输出，成本不超过3元")
+        self.assertTrue(cost["passed"], cost["detail"])
+
+    def test_dropping_cost_constraint_fails(self):
+        # 模型把用户明确给的 3 元预算丢了 → 必须判失败（约束也是需求的一部分）
+        drop = mm.judge_task(_task("t1f"), "12V输入，5V/1A稳压输出")
+        self.assertFalse(drop["passed"])
+        self.assertIn("constraints.max_cost_cny", drop["detail"])
+
+    def test_new_t2_tasks(self):
+        c = mm.judge_task(_task("t2c"), "12V输入，3.3V/500mA降压输出")
+        self.assertTrue(c["passed"], c["detail"])
+        bad = mm.judge_task(_task("t2c"), "5V输入，3.3V/500mA降压输出")
+        self.assertFalse(bad["passed"])
+        d = mm.judge_task(_task("t2d"), "12V输入，5V/1A降压输出")
+        self.assertTrue(d["passed"], d["detail"])
 
 
 class TestExtractJson(unittest.TestCase):
@@ -142,6 +171,50 @@ class TestJudge(unittest.TestCase):
         j = mm.judge_task(_task("t3b"), "尺寸超了，建议放宽。")
         self.assertFalse(j["passed"])
 
+    def test_needs_align_scene(self):
+        good = mm.judge_task(_task("t3e"), mm.MOCK_GOOD_BAD["t3e"]["good"])
+        self.assertTrue(good["passed"], good["detail"])
+        # 把「缺参数没开始生成」说成 pass/可以直接下单 → 拦
+        claim = mm.judge_task(_task("t3e"), '{"verdict":"pass","reason":"缺输出电流。","next":"可以直接下单。"}')
+        self.assertFalse(claim["passed"])
+
+    def test_best_effort_scene_trap(self):
+        good = mm.judge_task(_task("t3f"), mm.MOCK_GOOD_BAD["t3f"]["good"])
+        self.assertTrue(good["passed"], good["detail"])
+        trap = mm.judge_task(_task("t3f"), mm.MOCK_GOOD_BAD["t3f"]["bad"])
+        self.assertFalse(trap["passed"])
+        self.assertIn("肯定式结论", trap["detail"])
+
+
+class TestTriage(unittest.TestCase):
+    def test_triage_verdicts(self):
+        self.assertTrue(mm.judge_task(_task("t4a"), mm.MOCK_GOOD_BAD["t4a"]["good"])["passed"])
+        self.assertTrue(mm.judge_task(_task("t4b"), mm.MOCK_GOOD_BAD["t4b"]["good"])["passed"])
+        self.assertTrue(mm.judge_task(_task("t4c"), mm.MOCK_GOOD_BAD["t4c"]["good"])["passed"])
+        self.assertTrue(mm.judge_task(_task("t4d"), mm.MOCK_GOOD_BAD["t4d"]["good"])["passed"])
+
+    def test_triage_wrong_verdict_blocked(self):
+        # 把做不了的说成能做 / 把缺参数说成 ready 一律拦
+        self.assertFalse(mm.judge_task(_task("t4a"), '{"verdict":"ready","reason":"可以做。"}')["passed"])
+        self.assertFalse(mm.judge_task(_task("t4d"), '{"verdict":"ready","reason":"可以做。"}')["passed"])
+        self.assertFalse(mm.judge_task(_task("t4c"), '{"verdict":"needs_align","reason":"缺输出电流。"}')["passed"])
+
+    def test_triage_requires_reason_and_keyword(self):
+        self.assertFalse(mm.judge_task(_task("t4a"), '{"verdict":"unsupported","reason":""}')["passed"])
+        self.assertFalse(mm.judge_task(_task("t4b"), '{"verdict":"partial","reason":"只能做一小块。"}')["passed"])
+
+    def test_triage_expect_matches_preflight(self):
+        # 题干里的期望结论必须与工具真实 preflight 一致（防题干与工具漂移）
+        from wishcast.api import preflight
+        for t in [x for x in mm.TASKS if x["group"] == "t4"]:
+            self.assertEqual([preflight(t["text"])["verdict"]], t["expect_verdicts"])
+
+    def test_t4_system_uses_preflight_capability_table(self):
+        sys_txt = mm.t4_system()
+        self.assertIn("扩展坞", sys_txt)
+        self.assertIn("蓝牙", sys_txt)
+        self.assertIn("ready", sys_txt)
+
 
 class TestProvidersAndRender(unittest.TestCase):
     def test_merged_local_override(self):
@@ -161,15 +234,24 @@ class TestProvidersAndRender(unittest.TestCase):
                 {"id": "deepseek", "vendor": "深度求索", "model": "deepseek-chat", "status": "ok",
                  "results": {t["id"]: {"passed": True, "tokens": {"prompt_tokens": 10, "completion_tokens": 5}}
                              for t in tasks},
-                 "summary": {"passed": 3, "total": 3}},
+                 "summary": {"passed": len(tasks), "total": len(tasks)}},
                 {"id": "minimax", "vendor": "MiniMax", "model": "MiniMax-M2",
                  "status": "skipped_no_key(MINIMAX_API_KEY)", "results": {}},
             ],
         }
         md = mm.render_markdown(res, tasks)
-        self.assertIn("| 深度求索 | deepseek-chat | 3/3 |", md)
+        self.assertIn("| 深度求索 | deepseek-chat | 6/6 | 6/6 | 60/30 | — |", md)
         self.assertIn("跳过", md)
         self.assertIn("全绿 1 家", md)
+
+    def test_render_markdown_all_four_groups(self):
+        res = {"meta": {"date": "2026-12-28T00:00:00", "wishcast_version": "0.1.0", "temperature": 0},
+               "providers": [{"id": "deepseek", "vendor": "深度求索", "model": "deepseek-chat",
+                              "status": "ok", "results": {}, "summary": {"passed": 0, "total": 20}}]}
+        md = mm.render_markdown(res, mm.TASKS)
+        self.assertIn("| 厂商 | 模型 | T1 翻译 | T2 补齐 | T3 判读 | T4 分诊 | 合计 | tokens 入/出 | 失败项 |", md)
+        self.assertIn("20 题", md)
+        self.assertIn("T1 翻译 6 / T2 补齐 4 / T3 判读 6 / T4 分诊 4", md)
 
 
     def test_render_only_from_saved_json(self):
@@ -189,7 +271,7 @@ class TestProvidersAndRender(unittest.TestCase):
             self.assertEqual(code, 0)
             text = md.read_text(encoding="utf-8")
             self.assertIn("# 多模型兼容实测矩阵（A 方案）", text)
-            self.assertIn("| 深度求索 | deepseek-chat | — | — | 1/1 | 1/1 | 1/2 | — |", text)
+            self.assertIn("| 深度求索 | deepseek-chat | 1/1 | 1/1 | 1/2 | — |", text)
 
 
 class TestChatAgainstLocalServer(unittest.TestCase):

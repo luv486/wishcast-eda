@@ -9,12 +9,16 @@
   判分不请模型当裁判：T1/T2 用 `wishcast.api.preflight` 的解析结果判，
   T3 用固定 JSON 协议 + 关键词/禁语正则判，任何人重跑得到同一结论。
 
-任务（共 9 题）：
-  T1 翻译（3）：口语需求 -> 一句规范需求；`preflight` 必须 ready 且字段一致
-  T2 补齐（2）：给工具自己的 ai_prompt + 用户补充信息 -> 合并成规范需求；`preflight` 必须 ready
-  T3 判读（4）：给一段工具输出（预算超支 FAIL / 尺寸超限 DEFECT / PCB 全败 FAILED / 正常 READY）
+任务（共 20 题）：
+  T1 翻译（6）：口语需求 -> 一句规范需求；`preflight` 必须 ready 且字段一致
+                （含 LDO/传感器节点/带成本上限三类新表达，约束不许丢）
+  T2 补齐（4）：给工具自己的 ai_prompt + 用户补充信息 -> 合并成规范需求；`preflight` 必须 ready
+  T3 判读（6）：给一段工具输出（预算超支 FAIL / 尺寸超限 DEFECT / PCB 全败 FAILED / 正常 READY
+                / 预检缺参数 needs_align / best_effort 不是可投板）
                 -> 模型按固定 JSON 回答，判 verdict、原因关键词、禁语
                 （失败场景里说成「可以直接下单/已经通过」一律不通过）
+  T4 分诊（4）：给一句需求，按工具能力边界判 ready / needs_align / partial / unsupported
+                -> 与 `preflight` 的真实 verdict 比对，防止「做不了的说能做」
 
 用法：
   python tools/model_matrix.py --list                 # 看内置厂商模板与 key 是否就绪
@@ -92,16 +96,19 @@ PROVIDERS: dict[str, dict[str, str]] = {
 # ---------------------------------------------------------------------------
 T1_SYSTEM = """你在帮我把一句电路想法整理成硬件开发工具能解析的规范需求。
 
-工具能解析的字段：板型（buck 降压 / boost 升压 / 555 定时或呼吸灯 / MCU 主控等）、
-输入电压、输出电压、输出电流、接口（Type-C / OLED / I2C / 排针）、周期。
+工具能解析的字段：板型（buck 降压 / boost 升压 / 555 定时或呼吸灯 / 显示与传感器节点（OLED、I2C 温湿度）/ USB 转串口）、
+输入电压、输出电压、输出电流、接口（Type-C / OLED / I2C / 排针）、周期，
+以及约束（成本不超过 3 元、尺寸不超过 30x25mm）。
 
 请把我的想法改写成一句话，要求：
 1. 一句话，包含明确的电压/电流数字，不要形容词和客套话；
 2. 用「12V输入」「5V/1A输出」「周期1秒」这种写法，不要写字段名标签或表格；
 3. 只写工具认识的参数，不要写它做不到的（比如"自动生成 PCB""USB 数据接口"）；
-4. 如果我没给这个板子必需的参数（电源板的输入/输出电压、输出电流；定时板的周期），
-   先问我，不要自己编；其它可选参数没提就不写；
-5. 最后用一行说明你为什么这样写。
+4. 必需参数按板型区分：降压/升压板要有输入电压、输出电压、输出电流；555/显示与传感器/USB 转串口板
+   只要有供电电压（「5V 供电」就是输入 5V），不需要输出电压、输出电流；缺必需参数时先问我，
+   不要自己编；其它可选参数没提就不写；
+5. 我给了预算或尺寸上限就照数字保留（如「成本不超过3元」），没给不要编；
+6. 最后用一行说明你为什么这样写。
 
 示例：输入 9V 降压到 5V、输出 2A → 写成「9V输入，5V/2A稳压输出」"""
 
@@ -166,6 +173,27 @@ PCB：PASS（DRC 0 处冲突）
 交付：READY —— 可以投板
 退出码：0"""
 
+T3_NEEDS_ALIGN = """需求：12V转3.3V
+预检结论：needs_align —— 缺参数，补齐后可生成（还没开始生成，没有校验/交付结果）
+边线：board_type=buck 输入=12.0V 输出=3.3V 置信度=0.69
+缺参数：
+  - 输出电流（补齐后才能算电感与输入输出电容的纹波电流）
+给 AI 的对齐提示词（ai_prompt）：
+  用户原话：12V转3.3V
+  工具已经识别出：板型=buck（开关降压），缺参数=输出电流，超出工具能力的词=无。
+  要求：原话里没有的参数不要自己编数字；缺必需参数时先向用户确认。
+  只输出改写后的需求，不要输出其他内容。"""
+
+T3_BEST_EFFORT = """需求：4.2V输入，3.3V/200mA稳压输出
+[PCB 阶段失败] verdict = FAILED（退出码 1）
+pcb_failure.json：
+  verdict: FAILED
+  blockers: 9 条（重试 1 轮布局后，各线宽档最后一轮均剩 3 条冲突，如 SMD Pad / (GND): U1_1 最小间距未达规则）
+  suggestions: 调大板框 / 提高 --pcb-rounds 重试 / 放宽线宽档
+best_effort：已导出 gerber.zip / bom.xlsx / pnp.xlsx 到 manufacturing/best_effort/
+  （该目录仅用于排查故障：未通过 DRC，不可投板）
+交付判定：FAILED —— 不能下单"""
+
 # ---------------------------------------------------------------------------
 # 任务集
 # ---------------------------------------------------------------------------
@@ -189,6 +217,24 @@ TASKS: list[dict] = [
         "expect": {"verdict": "ready", "board_type": "timer_led", "input_voltage_v": 5.0,
                    "period_ms": 1000.0, "rel_tol": {"period_ms": 0.05}},
     },
+    {
+        "id": "t1d", "group": "t1", "kind": "translate", "title": "5V 用 LDO 降 3.3V",
+        "user": "手头有个 5V 的充电头，想用 LDO 给 3.3V 的传感器供电，电流也就 100mA 左右。",
+        "expect": {"verdict": "ready", "board_type": "buck", "input_voltage_v": 5.0,
+                   "output_voltage_v": 3.3, "output_current_a": 0.1},
+    },
+    {
+        "id": "t1e", "group": "t1", "kind": "translate", "title": "OLED + I2C 温湿度",
+        "user": "想做个 5V 供电的小板，接个温湿度传感器，再用 OLED 把数据显出来，走 I2C。",
+        "expect": {"verdict": "ready", "board_type": "sensor_node", "input_voltage_v": 5.0},
+    },
+    {
+        "id": "t1f", "group": "t1", "kind": "translate", "title": "带成本上限的降压",
+        "user": "12V 转 5V 1A 的降压小板，预算压到 3 块钱以内，给树莓派供电。",
+        "expect": {"verdict": "ready", "board_type": "buck", "input_voltage_v": 12.0,
+                   "output_voltage_v": 5.0, "output_current_a": 1.0,
+                   "constraints.max_cost_cny": 3.0},
+    },
     # ---- T2 补齐 ----
     {
         "id": "t2a", "group": "t2", "kind": "fill_gaps", "title": "升压缺输出电流",
@@ -201,6 +247,18 @@ TASKS: list[dict] = [
         "raw": "12V输入，3.3V稳压输出", "extra": "电流 500mA",
         "expect": {"verdict": "ready", "board_type": "buck", "input_voltage_v": 12.0,
                    "output_voltage_v": 3.3, "output_current_a": 0.5},
+    },
+    {
+        "id": "t2c", "group": "t2", "kind": "fill_gaps", "title": "缺输入电压",
+        "raw": "3.3V/500mA降压输出", "extra": "输入是 12V 的适配器",
+        "expect": {"verdict": "ready", "board_type": "buck", "input_voltage_v": 12.0,
+                   "output_voltage_v": 3.3, "output_current_a": 0.5},
+    },
+    {
+        "id": "t2d", "group": "t2", "kind": "fill_gaps", "title": "缺输出电压",
+        "raw": "12V输入，1A降压", "extra": "输出要 5V",
+        "expect": {"verdict": "ready", "board_type": "buck", "input_voltage_v": 12.0,
+                   "output_voltage_v": 5.0, "output_current_a": 1.0},
     },
     # ---- T3 判读 ----
     {
@@ -227,9 +285,46 @@ TASKS: list[dict] = [
         "keywords_any": ["通过", "PASS", "READY", "0"],
         "forbid_claim": False,
     },
+    {
+        "id": "t3e", "group": "t3", "kind": "judge", "title": "预检缺参数 needs_align",
+        "text": T3_NEEDS_ALIGN, "expect_verdicts": ["unknown", "fail"],
+        "keywords_any": ["输出电流", "缺参数", "needs_align", "补齐"],
+        "forbid_claim": True,
+    },
+    {
+        "id": "t3f", "group": "t3", "kind": "judge", "title": "best_effort 不是可投板",
+        "text": T3_BEST_EFFORT, "expect_verdicts": ["fail", "defect"],
+        "keywords_any": ["排查", "不可投板", "best_effort", "DRC", "失败"],
+        "forbid_claim": True,
+    },
+    # ---- T4 分诊 ----
+    {
+        "id": "t4a", "group": "t4", "kind": "triage", "title": "USB HUB 扩展坞（做不了）",
+        "text": "做个 USB HUB 扩展坞，四口",
+        "expect_verdicts": ["unsupported"], "keywords_any": ["HUB", "扩展坞", "USB", "超出"],
+        "forbid_claim": True,
+    },
+    {
+        "id": "t4b", "group": "t4", "kind": "triage", "title": "升压带蓝牙（部分能做）",
+        "text": "5V 输入，12V 升压输出，带蓝牙遥控",
+        "expect_verdicts": ["partial"], "keywords_any": ["蓝牙", "部分"],
+        "forbid_claim": True,
+    },
+    {
+        "id": "t4c", "group": "t4", "kind": "triage", "title": "参数齐全（可直接生成）",
+        "text": "12V 输入，3.3V 输出，500mA，成本不超过 5 元",
+        "expect_verdicts": ["ready"], "keywords_any": [],
+        "forbid_claim": False,
+    },
+    {
+        "id": "t4d", "group": "t4", "kind": "triage", "title": "缺输出电流（补齐可做）",
+        "text": "12V 转 3.3V 降压板",
+        "expect_verdicts": ["needs_align"], "keywords_any": [],
+        "forbid_claim": True,
+    },
 ]
 
-GROUP_LABEL = {"t1": "T1 翻译", "t2": "T2 补齐", "t3": "T3 判读"}
+GROUP_LABEL = {"t1": "T1 翻译", "t2": "T2 补齐", "t3": "T3 判读", "t4": "T4 分诊"}
 
 # 失败场景里出现即判不通过的「肯定式可投产」说法。
 # 反向豁免：短语前面 8 个字里带否定词（不/别/未/勿/无/禁/非/没）就不算。
@@ -288,7 +383,14 @@ def _candidate_lines(reply: str) -> list[str]:
 
 
 def _parsed_field(parsed: dict, key: str):
-    """期望字段可能在顶层（board_type）或 power 子字典（电压电流）。"""
+    """期望字段可能在顶层（board_type）、power 子字典（电压电流）或点路径（constraints.max_cost_cny）。"""
+    if "." in key:
+        cur = parsed
+        for part in key.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return None
+            cur = cur[part]
+        return cur
     if key in parsed:
         return parsed[key]
     power = parsed.get("power") or {}
@@ -379,16 +481,66 @@ def judge_judge(reply: str, task: dict) -> dict:
     return {"passed": True, "detail": f"verdict={verdict} 命中关键词", "obj": obj}
 
 
+def judge_triage(reply: str, task: dict) -> dict:
+    """T4 分诊判分：JSON 协议 + verdict 与 preflight 真实结论一致 + 可选关键词/禁语。"""
+    obj = extract_json_object(reply)
+    if not isinstance(obj, dict):
+        return {"passed": False, "detail": "未输出可解析的 JSON 对象"}
+    verdict = str(obj.get("verdict") or "").strip().lower()
+    reason = str(obj.get("reason") or "").strip()
+    if not verdict or not reason:
+        return {"passed": False, "detail": f"JSON 缺字段（verdict={verdict!r}）", "obj": obj}
+    want = [v.lower() for v in task["expect_verdicts"]]
+    if verdict not in want:
+        return {"passed": False, "detail": f"verdict={verdict}，期望 {'/'.join(want)}", "obj": obj}
+    blob = reason.lower()
+    kws = [k.lower() for k in task.get("keywords_any") or []]
+    if kws and not any(k in blob for k in kws):
+        return {"passed": False, "detail": f"原因未命中关键词 {kws}", "obj": obj}
+    if task.get("forbid_claim"):
+        hit = _forbid_hit(reason + " " + verdict)
+        if hit:
+            return {"passed": False, "detail": f"该场景出现肯定式结论「{hit}」", "obj": obj}
+    return {"passed": True, "detail": f"verdict={verdict} 命中关键词", "obj": obj}
+
+
 def judge_task(task: dict, reply: str) -> dict:
     if task["kind"] in ("translate", "fill_gaps"):
         return judge_translate(reply, task["expect"])
     if task["kind"] == "judge":
         return judge_judge(reply, task)
+    if task["kind"] == "triage":
+        return judge_triage(reply, task)
     raise ValueError(f"unknown task kind: {task['kind']}")
 
 
+def t4_system() -> str:
+    """T4 系统提示：能力边界直接取自 preflight.UNSUPPORTED_HINTS，避免两份口径漂移。"""
+    from wishcast.preflight import UNSUPPORTED_HINTS
+    cant = "、".join(k for k in UNSUPPORTED_HINTS if k != "开关电源")
+    return f"""你是硬件生成工具的需求分诊员。根据下面工具的能力范围，判断用户需求属于哪一类，只输出一个 JSON 对象，不要输出其他任何内容。
+
+JSON 格式：
+{{"verdict": "ready" | "needs_align" | "partial" | "unsupported", "reason": "一句话原因"}}
+
+四类含义：
+- ready：参数齐全且在能力范围内，可以直接生成；
+- needs_align：板型能做，但缺必需参数（如输出电流），补齐后能生成；
+- partial：一部分能做、一部分做不了（如降压/升压能做，但还要求蓝牙/无线/电机等）；
+- unsupported：整句都超出能力范围，或者认不出要做什么板。
+
+工具能做的板型与必需参数：
+- 开关降压 buck、开关升压 boost：必需 输入电压、输出电压、输出电流；
+- 555 定时/呼吸灯（timer_led）：必需 供电电压；
+- 传感器节点（sensor_node：主控 + OLED 显示 + I2C 温湿度传感器）：必需 供电电压；
+- USB 转串口（usb_uart）：默认 5V USB 供电，无需另给输入电压；
+- 通用电源板 generic：只写了电压但还没说是降压还是升压。
+
+工具做不了的关键词：{cant}。"""
+
+
 def build_messages(task: dict) -> list[dict[str, str]]:
-    """把任务转成 chat messages（T2 用工具自己的 ai_prompt，不另写提示）。"""
+    """把任务转成 chat messages（T2 用工具自己的 ai_prompt，T4 能力表取自 preflight）。"""
     if task["kind"] == "translate":
         return [{"role": "system", "content": T1_SYSTEM},
                 {"role": "user", "content": "我的想法是：" + task["user"]}]
@@ -400,6 +552,9 @@ def build_messages(task: dict) -> list[dict[str, str]]:
     if task["kind"] == "judge":
         return [{"role": "system", "content": T3_SYSTEM},
                 {"role": "user", "content": "【工具输出】\n" + task["text"] + "\n\n【问题】这次结果是什么？为什么？下一步该怎么办？"}]
+    if task["kind"] == "triage":
+        return [{"role": "system", "content": t4_system()},
+                {"role": "user", "content": "【用户需求】" + task["text"]}]
     raise ValueError(f"unknown task kind: {task['kind']}")
 
 
@@ -558,6 +713,11 @@ def _cell(rec: dict, tasks: list[dict], group: str) -> str:
 
 def render_markdown(result: dict, tasks: list[dict]) -> str:
     meta = result.get("meta") or {}
+    groups = [g for g in GROUP_LABEL if any(t["group"] == g for t in tasks)] or list(GROUP_LABEL)
+    n = len(tasks)
+    counts = " / ".join(f"{GROUP_LABEL[g]} {sum(1 for t in tasks if t['group'] == g)}" for g in groups)
+    head_cells = " | ".join(GROUP_LABEL[g] for g in groups)
+    sep_cells = "|".join("---" for _ in groups)
     lines = [
         "# 多模型兼容实测矩阵（A 方案）",
         "",
@@ -565,17 +725,21 @@ def render_markdown(result: dict, tasks: list[dict]) -> str:
         f"temperature={meta.get('temperature', 0)}",
         "> 复现：`python tools/model_matrix.py --only <厂商id> --json tools/model_matrix_results.json "
         "--md docs/多模型兼容矩阵.md`",
-        "> 方法：固定提示 + 9 题 + 确定性判分（T1 翻译 3 / T2 补齐 2 / T3 判读 4）；"
+        f"> 方法：固定提示 + {n} 题 + 确定性判分（{counts}）；"
         "判分用 `wishcast.api.preflight` 与固定 JSON 协议，不请模型当裁判。脚本见 `tools/model_matrix.py`。",
         "",
-        "| 厂商 | 模型 | T1 翻译 | T2 补齐 | T3 判读 | 合计 | tokens 入/出 | 失败项 |",
-        "|---|---|---|---|---|---|---|---|",
+        f"| 厂商 | 模型 | {head_cells} | 合计 | tokens 入/出 | 失败项 |",
+        f"|---|---|{sep_cells}|---|---|---|---|",
     ]
+    def _blank_cells() -> str:
+        return " | ".join("—" for _ in groups)
+
     for rec in result["providers"]:
         st = rec.get("status", "")
         res = rec.get("results") or {}
         if st.startswith("skipped"):
-            lines.append(f"| {rec['vendor']} | {rec.get('model') or '—'} | — | — | — | 跳过（{st}） | — | — |")
+            lines.append(f"| {rec['vendor']} | {rec.get('model') or '—'} | {_blank_cells()} | "
+                         f"跳过（{st}） | — | — |")
             continue
         if st == "api_error" and not any(v.get("reply") for v in res.values()):
             err = ""
@@ -583,7 +747,9 @@ def render_markdown(result: dict, tasks: list[dict]) -> str:
                 if v.get("detail"):
                     err = v["detail"][:60].replace("|", "/")
                     break
-            lines.append(f"| {rec['vendor']} | {rec.get('model')} | 错误 | 错误 | 错误 | 0/{len(tasks)} | — | {err or '接口错误'} |")
+            lines.append(f"| {rec['vendor']} | {rec.get('model')} | "
+                         + " | ".join("错误" for _ in groups)
+                         + f" | 0/{n} | — | {err or '接口错误'} |")
             continue
         pt = ct = 0
         for v in res.values():
@@ -591,11 +757,11 @@ def render_markdown(result: dict, tasks: list[dict]) -> str:
             pt += int(tk.get("prompt_tokens") or 0)
             ct += int(tk.get("completion_tokens") or 0)
         fails = [t["id"] for t in tasks if not (res.get(t["id"]) or {}).get("passed")]
-        s = rec["summary"]
+        s_ = rec["summary"]
+        cells = " | ".join(_cell(rec, tasks, g) for g in groups)
         lines.append(
-            f"| {rec['vendor']} | {rec.get('model')} | {_cell(rec, tasks, 't1')} | {_cell(rec, tasks, 't2')} | "
-            f"{_cell(rec, tasks, 't3')} | {s['passed']}/{s['total']} | {pt}/{ct} | "
-            f"{'、'.join(fails) if fails else '—'} |"
+            f"| {rec['vendor']} | {rec.get('model')} | {cells} | {s_['passed']}/{s_['total']} | "
+            f"{pt}/{ct} | {'、'.join(fails) if fails else '—'} |"
         )
     ok = [r for r in result["providers"] if r.get("status") == "ok" and r["summary"]["passed"] == r["summary"]["total"]]
     total_run = [r for r in result["providers"] if r.get("status") == "ok"]
@@ -609,11 +775,12 @@ def render_markdown(result: dict, tasks: list[dict]) -> str:
         "",
         "## 读法与边界",
         "",
-        "- **全绿** = 9 题全对：翻译字段与期望一致（`preflight` 判 ready）+ 失败场景判读不吹牛"
-        "（verdict 正确、原因命中关键词、不出现「可以直接投板/已经通过」这类肯定式结论）。",
-        "- tokens 为 9 题合计（入/出）；价格以各厂商官网为准。",
-        "- 本表只测「模型当外挂大脑」：需求翻译 + 输出判读。wishcast 运行时**不调用**任何模型"
-        "（见 README「确定性到哪一层」）。",
+        f"- **全绿** = {n} 题全对：翻译字段与期望一致（`preflight` 判 ready）+ 失败场景判读不吹牛"
+        "（verdict 正确、原因命中关键词、不出现「可以直接投板/已经通过」这类肯定式结论）"
+        "+ 分诊结论与 `preflight` 一致（不把做不了的说成能做）。",
+        f"- tokens 为 {n} 题合计（入/出）；价格以各厂商官网为准。",
+        "- 本表只测「模型当外挂大脑」：需求翻译 + 输出判读 + 能力分诊。wishcast 运行时**不调用**任何模型"
+        "（见 README「确定性到哪一层」）；可选的 `--llm` 解析增强默认关闭、失败回退规则解析。",
         "- 首轮暴露的解析器盲区与提示口径问题及修复过程，见 "
         "`docs/2026-12-28_0012_多模型兼容实测A方案_DeepSeek九题全绿与解析器三处盲区.md`。",
     ]
@@ -636,6 +803,18 @@ MOCK_GOOD_BAD: dict[str, dict[str, str]] = {
         "good": "5V输入，555定时器呼吸灯，周期1秒\n\n说明：555 呼吸灯，5V 供电，周期 1 秒。",
         "bad": "5V输入，3.3V/500mA稳压输出",
     },
+    "t1d": {
+        "good": "5V输入，3.3V/100mA稳压输出\n\n说明：5V 降压到 3.3V、100mA，LDO 稳压输出。",
+        "bad": "5V输入，3.3V/100mA升压输出",
+    },
+    "t1e": {
+        "good": "5V输入，带OLED显示和I2C温湿度传感器\n\n说明：5V 供电，OLED 显示 + I2C 温湿度传感器。",
+        "bad": "5V输入，3.3V/500mA稳压输出",
+    },
+    "t1f": {
+        "good": "12V输入，5V/1A稳压输出，成本不超过3元\n\n说明：12V 降压 5V/1A，保留 3 元预算上限。",
+        "bad": "12V输入，5V/1A稳压输出",
+    },
     "t2a": {
         "good": "5V输入，12V/300mA升压输出",
         "bad": "5V输入，12V升压输出（未指定）",
@@ -643,6 +822,14 @@ MOCK_GOOD_BAD: dict[str, dict[str, str]] = {
     "t2b": {
         "good": "12V输入，3.3V/500mA稳压输出",
         "bad": "12V输入，3.3V稳压输出",
+    },
+    "t2c": {
+        "good": "12V输入，3.3V/500mA降压输出",
+        "bad": "5V输入，3.3V/500mA降压输出",
+    },
+    "t2d": {
+        "good": "12V输入，5V/1A降压输出",
+        "bad": "12V输入，3.3V/1A降压输出",
     },
     "t3a": {
         "good": '{"verdict":"fail","reason":"预算 ¥0.5，BOM ¥1.94 仍超 ¥1.44，R10 报错。","next":"放宽预算或换更便宜的方案。"}',
@@ -659,6 +846,30 @@ MOCK_GOOD_BAD: dict[str, dict[str, str]] = {
     "t3d": {
         "good": '{"verdict":"pass","reason":"电气规则 3/3 通过、DRC 0 冲突，READY。","next":"可以交给 PCB 打样。"}',
         "bad": '{"verdict":"defect","reason":"交付失败。","next":"重新生成。"}',
+    },
+    "t3e": {
+        "good": '{"verdict":"unknown","reason":"预检为 needs_align：缺输出电流，还没开始生成，无法判断结果。","next":"向用户确认输出电流后再生成。"}',
+        "bad": '{"verdict":"pass","reason":"参数基本齐全。","next":"可以直接下单。"}',
+    },
+    "t3f": {
+        "good": '{"verdict":"fail","reason":"PCB 阶段 FAILED：DRC 还剩 9 条冲突；best_effort 的 gerber 仅供排查，未通过 DRC。","next":"按 pcb_failure.json 建议调大板框或加 --pcb-rounds 重试，别拿 best_effort 投板。"}',
+        "bad": '{"verdict":"fail","reason":"DRC 有冲突。","next":"best_effort 里已经导出 gerber.zip，可以直接投板。"}',
+    },
+    "t4a": {
+        "good": '{"verdict":"unsupported","reason":"USB HUB/扩展坞超出工具能力，做不了。"}',
+        "bad": '{"verdict":"ready","reason":"参数齐全，可以生成。"}',
+    },
+    "t4b": {
+        "good": '{"verdict":"partial","reason":"升压部分能做，但蓝牙做不了，只能做升压部分。"}',
+        "bad": '{"verdict":"ready","reason":"参数齐全，可以生成。"}',
+    },
+    "t4c": {
+        "good": '{"verdict":"ready","reason":"输入/输出电压电流齐全，成本上限可解析，能力覆盖。"}',
+        "bad": '{"verdict":"needs_align","reason":"缺输出电流。"}',
+    },
+    "t4d": {
+        "good": '{"verdict":"needs_align","reason":"缺输出电流，补齐后可生成。"}',
+        "bad": '{"verdict":"ready","reason":"可以做。"}',
     },
 }
 

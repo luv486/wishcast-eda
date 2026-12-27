@@ -175,9 +175,14 @@ def _native_hint(spec: DesignSpec, gaps: list[dict[str, str]],
     return "需求已规范，可直接生成。"
 
 
-def preflight(text: str) -> dict[str, Any]:
-    """预检一句话需求，返回前端弹窗所需的全部信息。"""
-    spec = parse_wish(text)
+def preflight(text: str, *, spec: DesignSpec | None = None,
+              parse_meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    """预检一句话需求，返回前端弹窗所需的全部信息。
+
+    spec / parse_meta：可选（--llm 增强解析时）由调用方传入已解析的 spec 与解析元信息；
+    不传时按规则解析，与旧行为完全一致。
+    """
+    spec = spec if spec is not None else parse_wish(text)
     gaps = _missing_params(spec)
     unsupported = _unsupported(spec)
 
@@ -238,6 +243,13 @@ def preflight(text: str) -> dict[str, Any]:
             "needs_ai": verdict in ("needs_align", "partial"),
         },
     }
+    if parse_meta:
+        # 只带摘要，不把模型原始回复/密钥之类塞进预检契约
+        payload["parse"] = {
+            "used": parse_meta.get("used"),
+            "model": parse_meta.get("model"),
+            "reason": parse_meta.get("reason"),
+        }
 
     # 能跑到选型这一步就跑一次，看看会不会直接崩（R01 输入电压范围等）
     if verdict != "unsupported":

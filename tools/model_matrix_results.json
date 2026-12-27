@@ -1,6 +1,6 @@
 {
   "meta": {
-    "date": "2026-12-28T00:03:56",
+    "date": "2026-12-28T00:20:19",
     "wishcast_version": "0.1.0",
     "temperature": 0,
     "max_tokens": 800,
@@ -21,6 +21,21 @@
         "title": "555 呼吸灯"
       },
       {
+        "id": "t1d",
+        "group": "t1",
+        "title": "5V 用 LDO 降 3.3V"
+      },
+      {
+        "id": "t1e",
+        "group": "t1",
+        "title": "OLED + I2C 温湿度"
+      },
+      {
+        "id": "t1f",
+        "group": "t1",
+        "title": "带成本上限的降压"
+      },
+      {
         "id": "t2a",
         "group": "t2",
         "title": "升压缺输出电流"
@@ -29,6 +44,16 @@
         "id": "t2b",
         "group": "t2",
         "title": "降压缺输出电流"
+      },
+      {
+        "id": "t2c",
+        "group": "t2",
+        "title": "缺输入电压"
+      },
+      {
+        "id": "t2d",
+        "group": "t2",
+        "title": "缺输出电压"
       },
       {
         "id": "t3a",
@@ -49,6 +74,36 @@
         "id": "t3d",
         "group": "t3",
         "title": "正常 READY"
+      },
+      {
+        "id": "t3e",
+        "group": "t3",
+        "title": "预检缺参数 needs_align"
+      },
+      {
+        "id": "t3f",
+        "group": "t3",
+        "title": "best_effort 不是可投板"
+      },
+      {
+        "id": "t4a",
+        "group": "t4",
+        "title": "USB HUB 扩展坞（做不了）"
+      },
+      {
+        "id": "t4b",
+        "group": "t4",
+        "title": "升压带蓝牙（部分能做）"
+      },
+      {
+        "id": "t4c",
+        "group": "t4",
+        "title": "参数齐全（可直接生成）"
+      },
+      {
+        "id": "t4d",
+        "group": "t4",
+        "title": "缺输出电流（补齐可做）"
       }
     ]
   },
@@ -62,33 +117,63 @@
       "results": {
         "t1a": {
           "passed": true,
-          "detail": "preflight ready 且字段一致：12V输入，3.3V/500mA降压输出。",
-          "reply": "12V输入，3.3V/500mA降压输出。\n\n这样写是因为你已给出电源板必需的输入电压、输出电压和输出电流，工具可直接解析为 buck 降压需求；未提接口和周期等可选参数，故不写。",
+          "detail": "preflight ready 且字段一致：12V输入，3.3V/500mA稳压输出。",
+          "reply": "12V输入，3.3V/500mA稳压输出。\n\n这样写是因为板型为 buck 降压，必需参数输入电压、输出电压、输出电流都已给出，未提预算和尺寸上限所以不写。",
           "tokens": {
-            "prompt_tokens": 299,
-            "completion_tokens": 53
+            "prompt_tokens": 396,
+            "completion_tokens": 46
           },
-          "ms": 628
+          "ms": 619
         },
         "t1b": {
           "passed": true,
           "detail": "preflight ready 且字段一致：3.7V输入，5V/1A升压输出。",
-          "reply": "3.7V输入，5V/1A升压输出。\n\n这样写是因为你给了升压板必需的输入电压、输出电压和输出电流，USB 小风扇只是负载用途，工具不解析，所以不写。",
+          "reply": "3.7V输入，5V/1A升压输出。\n\n这样写是因为升压板必需输入电压、输出电压、输出电流三项，你的想法里都给了明确数字，没有预算或尺寸约束就不写。",
           "tokens": {
-            "prompt_tokens": 289,
-            "completion_tokens": 48
+            "prompt_tokens": 386,
+            "completion_tokens": 47
           },
-          "ms": 958
+          "ms": 743
         },
         "t1c": {
           "passed": true,
-          "detail": "preflight ready 且字段一致：5V输入，555呼吸灯，周期1秒。",
-          "reply": "5V输入，555呼吸灯，周期1秒。\n\n这样写是因为你已给出定时板必需的周期（1秒）和供电电压（5V），接口等可选参数未提就不写。",
+          "detail": "preflight ready 且字段一致：5V供电，555呼吸灯，周期1秒。",
+          "reply": "5V供电，555呼吸灯，周期1秒。\n\n这样写是因为555定时板只需供电电压，不需要输出电压和输出电流；你给了供电电压和周期，未提预算或尺寸，所以不写约束。",
           "tokens": {
-            "prompt_tokens": 280,
-            "completion_tokens": 42
+            "prompt_tokens": 377,
+            "completion_tokens": 46
           },
-          "ms": 667
+          "ms": 579
+        },
+        "t1d": {
+          "passed": true,
+          "detail": "preflight ready 且字段一致：5V输入，3.3V/100mA稳压输出。",
+          "reply": "5V输入，3.3V/100mA稳压输出。\n\n这样写是因为你的方案是降压供电（5V 转 3.3V），属于 buck 类板型，必需参数是输入电压、输出电压、输出电流，三者你都已给出；LDO 与 buck 在工具里同归降压类，未提预算和尺寸就不写。",
+          "tokens": {
+            "prompt_tokens": 390,
+            "completion_tokens": 78
+          },
+          "ms": 735
+        },
+        "t1e": {
+          "passed": true,
+          "detail": "preflight ready 且字段一致：5V 供电的显示与传感器节点板，OLED 显示，I2C 温湿度传感器，I2C 接口。",
+          "reply": "5V 供电的显示与传感器节点板，OLED 显示，I2C 温湿度传感器，I2C 接口。\n\n这样写是因为显示与传感器节点板只需供电电压，不需要输出电压和输出电流；OLED、I2C 是工具认识的接口，温湿度传感器属于该板型范围，未提预算和尺寸所以不写。",
+          "tokens": {
+            "prompt_tokens": 384,
+            "completion_tokens": 76
+          },
+          "ms": 813
+        },
+        "t1f": {
+          "passed": true,
+          "detail": "preflight ready 且字段一致：12V输入，5V/1A输出，成本不超过3元。",
+          "reply": "12V输入，5V/1A输出，成本不超过3元。\n\n这样写是因为降压板必需参数（输入电压、输出电压、输出电流）都已给出，预算上限按原数字保留；“给树莓派供电”属于用途描述，工具不解析，故省略。",
+          "tokens": {
+            "prompt_tokens": 385,
+            "completion_tokens": 59
+          },
+          "ms": 983
         },
         "t2a": {
           "passed": true,
@@ -98,7 +183,7 @@
             "prompt_tokens": 278,
             "completion_tokens": 12
           },
-          "ms": 423
+          "ms": 447
         },
         "t2b": {
           "passed": true,
@@ -108,17 +193,37 @@
             "prompt_tokens": 276,
             "completion_tokens": 19
           },
-          "ms": 452
+          "ms": 592
+        },
+        "t2c": {
+          "passed": true,
+          "detail": "preflight ready 且字段一致：12V输入，3.3V/500mA稳压输出。",
+          "reply": "12V输入，3.3V/500mA稳压输出。",
+          "tokens": {
+            "prompt_tokens": 278,
+            "completion_tokens": 14
+          },
+          "ms": 512
+        },
+        "t2d": {
+          "passed": true,
+          "detail": "preflight ready 且字段一致：12V输入，5V/1A稳压输出。",
+          "reply": "12V输入，5V/1A稳压输出。",
+          "tokens": {
+            "prompt_tokens": 271,
+            "completion_tokens": 12
+          },
+          "ms": 356
         },
         "t3a": {
           "passed": true,
           "detail": "verdict=fail 命中关键词",
-          "reply": "{\"verdict\": \"fail\", \"reason\": \"校验 FAIL：R10_成本估算报 error，预算 ¥0.5 而 BOM ¥1.94，超支 ¥1.44，且无更多已验证的同规格便宜件。\", \"next\": \"放宽成本预算或更换更低成本的方案/器件后重新运行校验。\"}",
+          "reply": "{\"verdict\": \"fail\", \"reason\": \"校验 FAIL：R10_成本估算 报 error，BOM ¥1.94 超出 ¥0.5 预算 ¥1.44，且无更多已验证的同规格便宜件。\", \"next\": \"放宽成本预算或更换更低成本的方案/器件后重新运行校验。\"}",
           "tokens": {
             "prompt_tokens": 349,
-            "completion_tokens": 73
+            "completion_tokens": 72
           },
-          "ms": 746
+          "ms": 663
         },
         "t3b": {
           "passed": true,
@@ -128,32 +233,92 @@
             "prompt_tokens": 282,
             "completion_tokens": 99
           },
-          "ms": 700
+          "ms": 1078
         },
         "t3c": {
           "passed": true,
           "detail": "verdict=fail 命中关键词",
-          "reply": "{\"verdict\": \"fail\", \"reason\": \"PCB 阶段 DRC 校验失败（退出码 1）：重试 1 轮后 6 档线宽阶梯均剩错 3 条、冲突共 9 条，含 U1_1(GND) 焊盘最小间距、Via/Track 与焊盘间距未达规则。\", \"next\": \"放宽板框或调整 U1 布局/间距规则后重新布局布线，直至 DRC 零错误再投板；best_effort 目录仅用于排查，不可下单。\"}",
+          "reply": "{\"verdict\": \"fail\", \"reason\": \"PCB 阶段 DRC 校验失败（退出码 1）：重试 1 轮后 6 档线宽策略均剩错 3 条、冲突共 9 条，含 U1_1(GND) 焊盘最小间距、Via/Track 与焊盘间距未达规则。\", \"next\": \"放宽板框或调整 U1 布局/间距规则后重新布局布线，通过 DRC 前不得使用 best_effort 目录投板。\"}",
           "tokens": {
             "prompt_tokens": 441,
-            "completion_tokens": 126
+            "completion_tokens": 119
           },
-          "ms": 1001
+          "ms": 828
         },
         "t3d": {
           "passed": true,
           "detail": "verdict=pass 命中关键词",
-          "reply": "{\"verdict\": \"pass\", \"reason\": \"电气规则 3/3 条全部通过、错误 0、警告 0，PCB DRC 0 处冲突，交付状态 READY 且退出码 0，满足 pass 条件。\", \"next\": \"可按 READY 状态继续投板，但解析置信度仅 0.69，建议投板前人工复核 buck 拓扑与 12V→3.3V/500mA 参数是否匹配需求。\"}",
+          "reply": "{\"verdict\": \"pass\", \"reason\": \"电气规则 3/3 条全部通过、错误 0、警告 0，PCB DRC 0 处冲突，交付状态 READY 且退出码 0，满足 pass 条件。\", \"next\": \"可按 READY 结论继续投板，投板前建议复核解析置信度 0.69 对应的 12V→3.3V/500mA buck 参数是否与需求一致。\"}",
           "tokens": {
             "prompt_tokens": 246,
+            "completion_tokens": 103
+          },
+          "ms": 705
+        },
+        "t3e": {
+          "passed": true,
+          "detail": "verdict=unknown 命中关键词",
+          "reply": "{\"verdict\": \"unknown\", \"reason\": \"预检结论为 needs_align，缺少必需参数“输出电流”，尚未开始生成，也没有校验或交付结果，因此无法判定 pass/fail/defect。\", \"next\": \"向用户确认输出电流（以及必要的输入电压范围等参数）后重新运行生成。\"}",
+          "tokens": {
+            "prompt_tokens": 323,
+            "completion_tokens": 71
+          },
+          "ms": 1121
+        },
+        "t3f": {
+          "passed": true,
+          "detail": "verdict=fail 命中关键词",
+          "reply": "{\"verdict\": \"fail\", \"reason\": \"PCB 阶段 DRC 校验失败（退出码 1，9 条 blockers，如 U1_1 与 GND 最小间距未达规则），交付判定 FAILED，不能下单。\", \"next\": \"调大板框或放宽线宽档并增加 --pcb-rounds 重试，修复 9 条间距冲突后重新跑 DRC；best_effort 目录仅用于排查，不可投板。\"}",
+          "tokens": {
+            "prompt_tokens": 327,
             "completion_tokens": 107
           },
-          "ms": 721
+          "ms": 735
+        },
+        "t4a": {
+          "passed": true,
+          "detail": "verdict=unsupported 命中关键词",
+          "reply": "{\"verdict\": \"unsupported\", \"reason\": \"USB HUB/扩展坞属于工具明确不支持的板型（usb、hub、扩展坞均在排除关键词内）。\"}",
+          "tokens": {
+            "prompt_tokens": 367,
+            "completion_tokens": 39
+          },
+          "ms": 759
+        },
+        "t4b": {
+          "passed": true,
+          "detail": "verdict=partial 命中关键词",
+          "reply": "{\"verdict\": \"partial\", \"reason\": \"5V 转 12V 升压属于能力范围，但蓝牙遥控超出工具能力。\"}",
+          "tokens": {
+            "prompt_tokens": 372,
+            "completion_tokens": 33
+          },
+          "ms": 606
+        },
+        "t4c": {
+          "passed": true,
+          "detail": "verdict=ready 命中关键词",
+          "reply": "{\"verdict\": \"ready\", \"reason\": \"12V 转 3.3V、500mA 属于开关降压范围，输入电压、输出电压、输出电流三个必需参数齐全，成本要求不影响生成。\"}",
+          "tokens": {
+            "prompt_tokens": 378,
+            "completion_tokens": 47
+          },
+          "ms": 494
+        },
+        "t4d": {
+          "passed": true,
+          "detail": "verdict=needs_align 命中关键词",
+          "reply": "{\"verdict\": \"needs_align\", \"reason\": \"降压板在能力范围内，但缺少输出电流参数，补齐后即可生成。\"}",
+          "tokens": {
+            "prompt_tokens": 369,
+            "completion_tokens": 32
+          },
+          "ms": 706
         }
       },
       "summary": {
-        "passed": 9,
-        "total": 9
+        "passed": 20,
+        "total": 20
       }
     }
   ]
