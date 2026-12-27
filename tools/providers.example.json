@@ -5,5 +5,8 @@
   "moonshot": {"model": "kimi-k3", "key_env": "MOONSHOT_API_KEY", "temperature": 1},
   "qwen": {"model": "qwen-plus", "key_env": "DASHSCOPE_API_KEY"},
   "zhipu": {"model": "glm-4-flash", "key_env": "ZHIPU_API_KEY"},
+  "ark-glm53": {"model": "glm-5-3-flash-260828", "key_env": "ARK_API_KEY", "temperature": 1},
+  "ark-glm54": {"model": "glm-5-4-261123", "key_env": "ARK_API_KEY", "temperature": 1},
+  "ark-coze": {"model": "coze-2-2-turbo-261215", "key_env": "ARK_API_KEY", "temperature": 1},
   "doubao": {"model": "doubao-seed-2-2-turbo-261215", "key_env": "ARK_API_KEY"}
 }

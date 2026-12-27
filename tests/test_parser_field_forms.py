@@ -115,6 +115,16 @@ class TestFieldOrderVoltage(unittest.TestCase):
         # 真没认出的功能词（无线 / 蓝牙）仍要报
         self.assertTrue(any("无线" in w for w in parse_wish("做个无线连接板").unknown_terms))
 
+    def test_timer_short_form_not_unknown(self):
+        # 方舟 Coze 实测 t1c：模型写「555 定时呼吸灯，5V 供电，周期1秒」，参数全对，
+        # 但「定时」不在词表（词表只有「定时器」）被报未知词→needs_align
+        pf = preflight("555 定时呼吸灯，5V 供电，周期1秒。")
+        self.assertEqual(pf["verdict"], "ready", pf["parsed"]["unknown_terms"])
+        self.assertEqual(pf["parsed"]["board_type"], "timer_led")
+        # 「定时」只是通用修饰，不能把没有 555 的需求认成 555 板
+        self.assertNotEqual(parse_wish("做个定时插座").board_type, "timer_led")
+        self.assertEqual(preflight("做个定时插座")["verdict"], "unsupported")
+
     def test_no_number_means_none_not_guessed(self):
         s = parse_wish("输入电压和输出电压都待定")
         self.assertIsNone(s.power.input_voltage_v)

@@ -78,6 +78,19 @@ PROVIDERS: dict[str, dict[str, str]] = {
                  model="qwen-plus", key_env="DASHSCOPE_API_KEY"),
     "zhipu": dict(vendor="智谱 GLM", base_url="https://open.bigmodel.cn/api/paas/v4",
                   model="glm-4-flash", key_env="ZHIPU_API_KEY"),
+    "ark-glm53": dict(vendor="智谱 GLM(方舟托管)", base_url="https://ark.cn-beijing.volces.com/api/v3",
+                      model="glm-5-3-flash-260828", key_env="ARK_API_KEY", temperature=1,
+                      extra_body={"thinking": {"type": "disabled"}},
+                      note="火山方舟免费模型（豆包自家模型要付费、本账号未开通）；刚开通时各节点缓存未同步"
+                           "会偶发 404 ModelNotOpen，带 --retries 10 跑"),
+    "ark-glm54": dict(vendor="智谱 GLM(方舟托管)", base_url="https://ark.cn-beijing.volces.com/api/v3",
+                      model="glm-5-4-261123", key_env="ARK_API_KEY", temperature=1,
+                      extra_body={"thinking": {"type": "disabled"}},
+                      note="火山方舟免费模型；同 ark-glm53 的 ModelNotOpen 偶发问题"),
+    "ark-coze": dict(vendor="字节 Coze(方舟托管)", base_url="https://ark.cn-beijing.volces.com/api/v3",
+                     model="coze-2-2-turbo-261215", key_env="ARK_API_KEY", temperature=1,
+                     extra_body={"thinking": {"type": "disabled"}},
+                     note="火山方舟免费模型；同 ark-glm53 的 ModelNotOpen 偶发问题"),
     "hunyuan": dict(vendor="腾讯混元", base_url="https://api.hunyuan.cloud.tencent.com/v1",
                     model="hunyuan-turbos-latest", key_env="HUNYUAN_API_KEY"),
     "doubao": dict(vendor="字节豆包(火山方舟)", base_url="https://ark.cn-beijing.volces.com/api/v3",
@@ -623,6 +636,11 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict],
             if e.code == 429 and attempt < retries:
                 time.sleep(retry_wait)  # 限流（如 Kimi 免费档 3 RPM）等久一点再试
                 continue
+            # 方舟刚开通的模型在各节点缓存未同步时会偶发 404 ModelNotOpen（实测 5 次里 2–3 次成功）；
+            # 真正没开通的模型重试完仍会失败，并如实把错误写进结果。
+            if e.code == 404 and "ModelNotOpen" in detail and attempt < retries:
+                time.sleep(2)
+                continue
             if e.code in (500, 502, 503, 504) and attempt < retries:
                 time.sleep(2)
                 continue
@@ -782,6 +800,7 @@ def merge_results(old: dict, new: dict) -> dict:
         else:
             merged.append(rec)
     merged.extend(new_by_id.values())
+    meta["temperatures"] = {rec.get("id"): rec.get("temperature", 0) for rec in merged}
     for rec in merged:
         res = rec.get("results") or {}
         rec["summary"] = {"passed": sum(1 for tid in task_ids if (res.get(tid) or {}).get("passed")),

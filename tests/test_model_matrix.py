@@ -348,6 +348,16 @@ class TestProvidersAndRender(unittest.TestCase):
         m = mm.merge_results(old, new)
         self.assertEqual([t["id"] for t in m["meta"]["tasks"]], ["t1a", "t3a", "t4a"])
 
+    def test_merge_results_recomputes_temperatures(self):
+        # 合并后 temperatures 要覆盖所有已合并厂商，否则表头漏标 Kimi 等已知 temperature=1 的模型
+        old = {"meta": {"tasks": [], "temperatures": {"deepseek": 0, "moonshot": 1}},
+               "providers": [{"id": "deepseek", "model": "x", "status": "ok", "temperature": 0, "results": {}},
+                             {"id": "moonshot", "model": "y", "status": "ok", "temperature": 1, "results": {}}]}
+        new = {"meta": {"tasks": [], "temperatures": {"ark-glm53": 1}},
+               "providers": [{"id": "ark-glm53", "model": "glm", "status": "ok", "temperature": 1, "results": {}}]}
+        m = mm.merge_results(old, new)
+        self.assertEqual(m["meta"]["temperatures"], {"deepseek": 0, "moonshot": 1, "ark-glm53": 1})
+
     def test_render_only_from_saved_json(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "res.json"
@@ -403,6 +413,19 @@ class TestChatAgainstLocalServer(unittest.TestCase):
                         payload = {"error": {"message": "RPM rate limit, limit: 3"}}
                         data = json.dumps(payload).encode("utf-8")
                         self.send_response(429)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                if body.get("model") == "flaky-model":
+                    # 方舟刚开通时偶发 404 ModelNotOpen：第一次失败，第二次成功
+                    if cls.seen_count.get("flaky", 0) == 0:
+                        cls.seen_count["flaky"] = 1
+                        payload = {"error": {"code": "ModelNotOpen",
+                                             "message": "has not activated the model"}}
+                        data = json.dumps(payload).encode("utf-8")
+                        self.send_response(404)
                         self.send_header("Content-Type", "application/json")
                         self.send_header("Content-Length", str(len(data)))
                         self.end_headers()
@@ -495,6 +518,12 @@ class TestChatAgainstLocalServer(unittest.TestCase):
     def test_429_retry_with_wait(self):
         r = mm.chat(self._base(), "sk-test", "rate-limit-model",
                     [{"role": "user", "content": "x"}], timeout=5, retries=1, retry_wait=0.05)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertIn("verdict", r["content"])
+
+    def test_modelnotopen_retry_then_ok(self):
+        r = mm.chat(self._base(), "sk-test", "flaky-model",
+                    [{"role": "user", "content": "x"}], timeout=5, retries=2)
         self.assertTrue(r["ok"], r.get("error"))
         self.assertIn("verdict", r["content"])
 

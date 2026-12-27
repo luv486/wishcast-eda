@@ -535,6 +535,9 @@ wishcast 运行时**不调用任何模型**；这里测的是「换一家模型�
 |---|---|---|---|---|---|---|---|
 | 深度求索 | deepseek-chat | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 6875/1131 |
 | 月之暗面 Kimi | kimi-k3 | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 8572/7939 |
+| 智谱 GLM(方舟托管) | glm-5-3-flash-260828 | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 7108/1221 |
+| 智谱 GLM(方舟托管) | glm-5-4-261123 | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 7108/1003 |
+| 字节 Coze(方舟托管) | coze-2-2-turbo-261215 | 6/6 | 4/4 | 6/6 | 4/4 | 20/20 | 8043/1060 |
 
 | 组 | 测什么 | 判分 |
 |---|---|---|
@@ -550,6 +553,9 @@ DEEPSEEK_API_KEY=... python tools/model_matrix.py --only deepseek \
   --merge --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
 MOONSHOT_API_KEY=... python tools/model_matrix.py --only moonshot --rpm 2.8 \
   --merge --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+ARK_API_KEY=... python tools/model_matrix.py --only ark-glm53,ark-glm54,ark-coze --retries 10 \
+  --merge --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+python tools/model_matrix.py --render-only tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
 ```
 
 扩题后首跑不是一跑就绿：20 题先 19/20，两次问题都在工具侧——① T1 提示没写清「按板型区分的必需参数」，
@@ -560,8 +566,17 @@ A 方案首轮（9 题）暴露的解析器三处盲区与提示口径修复见
 扩题与 B 方案全过程见 `docs/2026-12-28_0025_多模型扩题20道与可选llm解析增强_规则vs模型口语对照.md`。
 结果表：`docs/多模型兼容矩阵.md`。
 
-当前实跑 **2 家**（DeepSeek、Kimi）；其余 9 家模板（MiniMax / 通义 / 智谱 / 混元 / 豆包 / 阶跃 / OpenAI / Anthropic / Gemini）
-需各自 API key 后 `--only` 即可。
+当前实跑 **5 行**（DeepSeek、Kimi、智谱 GLM-5.3-Flash / GLM-5.4 方舟托管、字节 Coze 2.2 Turbo 方舟托管）；
+豆包自家 `doubao-seed-*` 在方舟要付费开通，本账号只开了免费模型故未测；其余模板
+（MiniMax / 通义 / 智谱直连 / 混元 / 阶跃 / OpenAI / Anthropic / Gemini）需各自 API key 后 `--only` 即可。
+
+接入火山方舟（字节 key）时踩到并修掉的五个工程点（都不改判分标准）：
+方舟账号的**安心体验模式只管不扣费，不替代「开通模型」**——没在控制台开通的模型一律 404 `ModelNotOpen`（模型未开通）；
+刚开通的模型各节点缓存未同步会**间歇 404 `ModelNotOpen`**（同一模型连测 5 次只成功 2–3 次）→ `chat()` 把 404 且含该错误码当临时错误重试（2 秒），配 `--retries 10`；
+模型有私有开关时用厂商配置的 `extra_body` 透传（如方舟 `{"thinking":{"type":"disabled"}}` 关深度思考），并可按厂商设 `temperature`（方舟这三个模型实测按 1 跑）；
+解析器通用词加「定时」（Coze 译「555 定时呼吸灯」被词表只有「定时器」误报未知词；「做个定时插座」仍判 unsupported）；
+`--merge` 后 `temperatures` 按合并后的全部厂商重算（否则会丢 Kimi 的 temp=1 注记）。
+详见 `docs/2026-12-28_0120_火山方舟免费模型接入_豆包未开与GLM-Coze三行全绿.md`。
 
 接入 Kimi 时踩到并修掉的四个工程点（都不改判分标准）：
 `kimi-k3` 只接受 `temperature=1`（传 0 报 400）→ 厂商配置可单独设 `temperature`；
