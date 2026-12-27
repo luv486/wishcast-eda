@@ -23,7 +23,7 @@
 | wishcast | 未见同名硬件产品，仅个别许愿类小站点 |
 | gild | 沉金＝gilding，一词即工序；未见同名 EDA 工具 |
 
-同赛道已知竞品（用于差异化，不作命名依据）：`wishflip.com` 的 Maker 线
+同赛道同类产品（用于区分命名，不作命名依据）：`wishflip.com` 的 Maker 线
 （"Describe a circuit in a sentence... deterministic planner assigns real GPIO pins"）、
 `bananaboard.app`（一句话 → 原理图 + 布线 + Gerber）、论文 Words2Wires（2023，GPT-4 生成可用电路）。
 
