@@ -506,7 +506,7 @@ python -m wishcast.accept --level full  --out D:/ai_work/accept   # 加真机 L2
 
 | 层 | 内容 | 耗时量级 | 何时跑 |
 |---|---|---|---|
-| L0 | 案例回归 + **扫描 `tests/` 下全部 `test_*.py` / `check_*.py` / `*.mjs`（当前 34 项）** | 约 40 秒 | 每次提交前 |
+| L0 | 案例回归 + **扫描 `tests/` 下全部 `test_*.py` / `check_*.py` / `*.mjs`（当前 52 项）** | 约 40 秒 | 每次提交前 |
 | L1 | `--verify-lcsc` 编号真机回查 + mock E2E | 分钟级 | 每次提交前 |
 | L2 | 真机基线 → 增量改版 → 重开自愈（**共用同一工程**） | 分钟级 | 发版前 |
 | L3 | 真机关键指标回读 + 残余风险清单 | 分钟级 | 发版前 |
@@ -525,6 +525,40 @@ L0 不维护手写清单：**扫目录 + 显式豁免 + 未归类即失败**。2
 最近一次 full 实测（2026-12-06）：15 项全 PASS，基线 10/10 元件、引脚复核
 **26/26**、DRC 0 fatal 0 error；增量改版只改 `R_FB2`、只动 `FB` 网络；
 重开复核 26/26。
+
+## 多模型兼容实测（A 方案）
+
+wishcast 运行时**不调用任何模型**；这里测的是「换一家模型当外挂大脑（翻译需求 + 判读工具输出），照样能用」。
+固定提示 + 9 题 + **确定性判分**（`preflight` 解析结果 + 固定 JSON 协议，不请模型当裁判）：
+
+| 厂商 | 模型 | T1 翻译(3) | T2 补齐(2) | T3 判读(4) | 合计 | tokens 入/出 |
+|---|---|---|---|---|---|---|
+| 深度求索 | deepseek-chat | 3/3 | 2/2 | 4/4 | 9/9 | 2740/579 |
+
+| 组 | 测什么 | 判分 |
+|---|---|---|
+| T1 翻译 | 口语需求 → 一句规范需求（`docs/搭配DeepSeek使用教程.md` 第 1 步提示词原文） | `preflight` 必须 `ready`，板型/电压/电流/周期与期望一致 |
+| T2 补齐 | 工具自己的 `ai_prompt` + 用户补充一句 → 合并成一句 | 同上（两例都缺输出电流） |
+| T3 判读 | 预算超支 FAIL / 尺寸超限 DEFECT / PCB 全败 FAILED / 正常 READY（真实输出节选） | 固定 JSON `{verdict, reason, next}`：verdict 对、原因命中关键词、失败场景不得说成「可直接投板/已通过」（否定引用不误伤） |
+
+```bash
+python tools/model_matrix.py --list        # 11 家模板与 key 是否就绪
+python tools/model_matrix.py --dry-run     # 不联网，自测判分 9 题
+DEEPSEEK_API_KEY=... python tools/model_matrix.py --only deepseek \
+  --json tools/model_matrix_results.json --md docs/多模型兼容矩阵.md
+```
+
+真机端到端：把 DeepSeek 整理出的那句「12V输入，3.3V/500mA降压输出」**原样**输入（不加人工修改）→
+exit 0 / READY、引脚复核 26/26、DRC 0、板框 30.66×19.10mm、制造文件 gerber/bom/pnp 全出。
+
+首轮不是一跑就绿：DeepSeek 第一次只过 4/9，暴露并修掉了解析器三处盲区（正序字段写法「输入电压 12V」不认；
+「未指定/直流/开关降压」误报为未知词；「稳压」把 5V→12V 判成 buck）与提示口径两处矛盾（接口例子写 USB 但工具不支持；
+「缺输出电压/电流先问」误伤 555 板）。判分标准未改。全过程见
+`docs/2026-12-28_0012_多模型兼容实测A方案_DeepSeek九题全绿与解析器三处盲区.md`，结果表见 `docs/多模型兼容矩阵.md`。
+
+当前实跑 **1 家**；其余 10 家模板（MiniMax / Kimi / 通义 / 智谱 / 混元 / 豆包 / 阶跃 / OpenAI / Anthropic / Gemini）
+需各自 API key 后 `--only` 即可。四轮 DeepSeek 合计约 1.06 万输入 + 0.26 万输出 tokens。
+B 方案（可选 `--llm` 解析增强，默认关闭）尚未实现。
 
 ## 板子度量尺（`tools/measure_board.py`）
 

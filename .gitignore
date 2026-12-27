@@ -10,3 +10,7 @@ dist/
 accept/
 tmp/
 *.log
+
+# 多模型矩阵的本地覆盖配置（模型名/端点按各家控制台调整，不入库；模板见 tools/providers.example.json）
+tools/providers.local.json
+

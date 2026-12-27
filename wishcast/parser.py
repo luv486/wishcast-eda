@@ -33,6 +33,12 @@ INTERFACE_WORDS: dict[str, list[str]] = {
 
 _V_IN = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*(?:输入|供电|input|进)", re.I)
 _V_OUT = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*(?:输出|out)", re.I)# "3.3V/500mA 稳压输出" 这类写法
+# 正序字段写法：「输入电压 12V / 输入：5V / Vin=12V」「输出电压 3.3V / Vout=3.3V」。
+# 旧正则只认「12V输入 / 3.3V输出」这种数字在前、关键词在后的写法；2026-12-28 多模型
+# 实测里模型按字段名报值（「输入电压 12V，输出电压 3.3V，输出电流 500mA」）内容全对
+# 却判缺参——这里补上反序写法，仅在原正则抓不到时兜底，不改变旧写法的解析结果。
+_V_IN_FIELD = re.compile(r"(?:输入电压|输入|vin|供电电压|供电)\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*[vV]", re.I)
+_V_OUT_FIELD = re.compile(r"(?:输出电压|输出|vout)\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*[vV]", re.I)
 _V_SLASH = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\s*/\s*(\d+(?:\.\d+)?)\s*(?:ma|mA|A)", re.I)
 _V_TRANS = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]?\s*转\s*(\d+(?:\.\d+)?)\s*[vV]", re.I)
 _V_ANY = re.compile(r"(\d+(?:\.\d+)?)\s*[vV]\b")
@@ -92,6 +98,8 @@ _GENERIC_WORDS: tuple[str, ...] = (
     "以及", "还有", "带个", "带一个", "加上", "外加", "另外",
     "引出", "引脚", "脚", "接口", "pin",
     "小", "的", "大", "点",
+    # 模型按字段填空时常见的占位词：不是功能也不是参数，别当未知词报
+    "未指定", "未知", "待定",
 )
 
 # 已知词（含所有词表条目 + 电源/接口常见说法）。用于判断"这句话里哪些片段没被认出来"。
@@ -104,6 +112,11 @@ _KNOWN_WORDS: frozenset[str] = frozenset(
     "锂电池", "锂电", "lipo", "18650", "聚合物电池", "type-c", "typec",
     "type c", "usb-c", "usb_a", "usb-a", "usb a", "排针", "杜邦", "端子",
     "周期", "秒", "毫秒", "ms", "呼吸周期", "稳压", "降压", "升压", "压差",
+    # 直流/交流这类供电性质修饰词：只说明是 DC 还是 AC，不是没认出的功能（AC-DC 另算）
+    "直流",
+    # 拓扑的完整叫法（模型会写「buck 开关降压」）；只认整词，不把「开关」两字泛化，
+    # 这样「做个开关电路」这类真没认出的说法仍会进 unknown_terms
+    "开关降压", "开关升压",
     # 约束类说法：被 _find_constraints 认领，不该再算"未识别"
     "成本", "价格", "造价", "预算", "费用", "元", "块钱", "rmb", "人民币",
     "以内", "以下", "之内", "封顶", "上限", "不超过", "不大于", "控制在", "限制在",
@@ -208,9 +221,13 @@ def parse_wish(text: str) -> DesignSpec:
     interfaces = _find_terms(text, INTERFACE_WORDS)
 
     power = PowerSpec()
-    # 电压：优先 "X输入 / Y输出 / A转B"
+    # 电压：优先 "X输入 / Y输出 / A转B"；抓不到再试正序字段写法「输入电压 X / 输出电压 Y」
     v_in = _first_float(_V_IN, text)
+    if v_in is None:
+        v_in = _first_float(_V_IN_FIELD, text)
     v_out = _first_float(_V_OUT, text)
+    if v_out is None:
+        v_out = _first_float(_V_OUT_FIELD, text)
     m_slash = _V_SLASH.search(text)
     if m_slash:
         v_out = float(m_slash.group(1))
@@ -264,7 +281,15 @@ def parse_wish(text: str) -> DesignSpec:
     elif "boost" in functions:
         board_type = "boost"
     elif "buck" in functions:
-        board_type = "buck"
+        # 词表里「稳压」归在 buck 关键词里（历史口径），但升压板也常写「稳压输出」：
+        # 「5V输入，12V/300mA稳压输出」——电压关系明确是升压，却因「稳压」被判成 buck。
+        # 当 v_out > v_in 且文中没有显式的降压词（降压/ldo/buck/step-down）时，以电压方向为准。
+        explicit_buck = any(w in low for w in ("降压", "ldo", "buck", "step-down"))
+        if v_in is not None and v_out is not None and v_out > v_in and not explicit_buck:
+            board_type = "boost"
+            functions = [f for f in functions if f != "buck"] + ["boost"]
+        else:
+            board_type = "buck"
     elif "sensor_temp_humidity" in functions or "display_oled" in functions:
         board_type = "sensor_node"
     elif "usb_uart" in functions:
