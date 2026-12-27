@@ -139,6 +139,59 @@ def test_gold_limit_downgrade():
     print("PASS gold 20% limit + downgrade")
 
 
+def test_single_side_prefers_detail_reduction():
+    """单面超限先减细节再描边（2026-12-27 真机回归发现）。
+
+    旧代码 `if sides > 1` 让单面直接落到描边：5px 细线矢量化后每边缩 1px，
+    面积只剩 84%，自检「形状完整」下限 0.88 必红（立绘真机 234.9/279.2）。
+    修法：单面先试减细节档，块面保住、细纹里也能过 0.88。
+    """
+    from gild.preprocess import fit_gold_limit
+    from gild.vectorize import build_shapes
+
+    mm_per_px, side_px = 0.05, 300
+    mask = Image.new("L", (side_px, side_px), 0)
+    dr = ImageDraw.Draw(mask)
+    dr.rectangle((60, 60, 189, 189), fill=255)          # 块面 130x130 -> 18.8%
+    for y in (10, 20, 30, 40):                          # 2px 细线 4 条 -> 超 20%
+        dr.rectangle((20, y, 219, y + 1), fill=255)
+    total = sum(1 for v in mask.getdata() if v == 255)
+    assert total / (side_px * side_px) > 0.20, total / (side_px * side_px)
+
+    new_mask, how, sides_after, info = fit_gold_limit(
+        mask, mm_per_px, 0.12, side_px * mm_per_px, side_px * mm_per_px,
+        None, 1, 0.20)
+    assert how == "减细节", (how, info)
+    assert sides_after == 1
+    after = sum(1 for v in new_mask.getdata() if v == 255) / total
+    assert after < 1.0 and 0.20 >= info[info["chosen"]]["ratio"], (after, info)
+    # 关键：降级后矢量面积 / 栅格面积 必须过自检 0.88 下限
+    def _area(polys):
+        tot = 0.0
+        for pts in polys:
+            a = 0.0
+            for i in range(len(pts)):
+                x1, y1 = pts[i]
+                x2, y2 = pts[(i + 1) % len(pts)]
+                a += x1 * y2 - x2 * y1
+            tot += abs(a) / 2
+        return tot
+    shapes = build_shapes(new_mask, 1.0, 3.0)
+    vec = _area(s["outer"] for s in shapes) - _area(
+        h for s in shapes for h in (s.get("holes") or []))
+    raster = sum(1 for v in new_mask.getdata() if v == 255)
+    assert vec / raster >= 0.88, round(vec / raster, 3)
+
+    # 实心大块减细节无效 -> 仍然回退到描边（不能把兜底档改没）
+    solid = Image.new("L", (side_px, side_px), 0)
+    ImageDraw.Draw(solid).rectangle((20, 20, 259, 259), fill=255)
+    _, how2, _, _ = fit_gold_limit(
+        solid, mm_per_px, 0.12, side_px * mm_per_px, side_px * mm_per_px,
+        None, 1, 0.20)
+    assert how2 == "描边", how2
+    print("PASS single-side downgrade prefers detail reduction")
+
+
 def test_user_holes():
     """用户自定义孔：坐标按画稿 mm 生效，板框反向扩出去兜住孔。"""
     from gild.geometry import parse_hole
@@ -1169,6 +1222,7 @@ if __name__ == "__main__":
     test_hue_detection()
     test_alpha_mask()
     test_gold_limit_downgrade()
+    test_single_side_prefers_detail_reduction()
     test_user_holes()
     test_image_holes()
     test_back_mirror()

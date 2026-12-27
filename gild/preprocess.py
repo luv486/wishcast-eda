@@ -411,7 +411,10 @@ def fit_gold_limit(mask: Image.Image, mm_per_px: float, min_feature_mm: float,
 
       1. 减细节：最小线宽按 1.6 / 2.4 / 3.5 倍放做开运算，砍掉细纹和碎块。
          面积是被细节撑起来的图（网点、刻度、细线背景）能被救回来；
-         若砍掉一半以上内容才达标，说明面积本来就来自主体，这档没意义。
+         若砍掉三分之一以上内容才达标，说明面积本来就来自主体，这档没意义。
+         **单面也走这一档**（2026-12-27 修）：12-08 起单面成了默认输入，
+         旧代码 `if sides > 1` 把单面直接甩到描边——细线描边矢量化后
+         每边缩 ~1px（5px 带宽只剩 4px，面积 84%），自检 形状完整 必红。
       2. 改单面（保块面）：双面超限但单面合规时，问题只是"两面各来一遍"。
          牺牲背面图案，换正面完整块面——用户上一轮明确在意背面，所以这一档
          只在双面减细节也救不了时才走，并且必须重提示。
@@ -455,17 +458,16 @@ def fit_gold_limit(mask: Image.Image, mm_per_px: float, min_feature_mm: float,
             if edge.getbbox():
                 yield edge, f"outline_w{w}"
 
-    # 档 1：双面减细节
-    if sides > 1:
-        for m, tag, removed, careful in thin_candidates(mask):
-            r = single_ratio(m) * sides + other_ratio
-            info[tag] = {"min_feature_mm": round(careful, 3),
-                         "removed": round(removed, 3), "ratio": round(r, 4)}
-            # 砍掉超过三分之一才达标 = 面积来自主体而不是碎纹，
-            # 这一档等于把画砍一半换白嫖，不如直接改单面保块面。
-            if r <= max_ratio and removed <= 0.35:
-                info["chosen"] = tag
-                return m, "减细节（双面保留）", sides, info
+    # 档 1：减细节（单面、双面都适用；单面不能跳过去直接描边）
+    for m, tag, removed, careful in thin_candidates(mask):
+        r = single_ratio(m) * sides + other_ratio
+        info[tag] = {"min_feature_mm": round(careful, 3),
+                     "removed": round(removed, 3), "ratio": round(r, 4)}
+        # 砍掉超过三分之一才达标 = 面积来自主体而不是碎纹，
+        # 这一档等于把画砍一半换白嫖，不如直接改单面保块面。
+        if r <= max_ratio and removed <= 0.35:
+            info["chosen"] = tag
+            return m, ("减细节（双面保留）" if sides > 1 else "减细节"), sides, info
 
     # 档 2：改单面，保住块面
     if sides > 1:
