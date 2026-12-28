@@ -407,6 +407,12 @@ python -m wishcast --verify-lcsc
 22. **PCB 最小闭环已实测全通**：`dmt_Pcb.createPcb` → `dmt_Board.createBoard(schUuid, pcbUuid)` → `openDocument` → `pcb_Document.importChanges(undefined, true)`（force 跳弹窗，44 焊盘带真实网络）→ Polyline 板框 → `pcb_ManufactureData.getGerberFile` → `sys_FileSystem.saveFileToFileSystem`，产出 33KB 嘉立创下单格式完整制版包（GTL/GBL/GTO/GBO/GTS/GBS/GTP/GKO/GDL/GDD/DRL×2/飞针）。实录见 `docs/PCB探针实录.md`。
 23. **`pcb_PrimitiveComponent.getAllPins` 不是静态方法**；数焊盘用 `pcb_PrimitivePad.getAll()`。`pcb_Document.save()` 存在，导 Gerber 前先 save 一次稳妥。
 
+### 工程历史里为什么常常只看到原理图（以及工程包自检）
+
+- 嘉立创EDA 的「工程历史 / 历史记录」（顶部 文件 → 工程历史）是**按文档保存**的：一条记录只挂当时保存的那个文档。官方文档写明「在当前工程页面下，以原理图页或 PCB 图页为基本单位」。
+- 一次生成里原理图会被保存多次（放置、自愈、图纸信息各一次，加上 EDA 自动保存），而 PCB 只在覆铜前落盘与导出制造文件前各保存一次，所以历史列表绝大多数条目展开是「【原理图页】主图」，只有末尾几条是「【PCB】PCB1」。**板子没有丢**：展开末尾的 PCB 记录，或在 PCB 页签下看「当前文档」页签，就能看到；左侧工程树的「板子 → 原理图 + PCB1」与导出的 `.epro2` 也都含 PCB 域。
+- 为防「PCB 阶段报 PASS、工程里却没有板子」的静默丢失，生成收尾会做**工程包自检**（`wishcast/archive_check.py`）：离线解析 `manufacturing/project.epro2`，核对 PCB 文档域存在、器件数与丝印文字数与 PCB 阶段记的一致；对不上就把 PCB 降为 `FAILED`，并在 `eda_project.json` 的 `pcb_archive_check` 留证。工程包没导出来（例如无「下载工程」权限）时只记「未判定」，不改结论。`WISHCAST_PROJECT_ARCHIVE_CHECK=0` 可关闭。
+
 ## 已知限制
 
 - 解析器为规则实现，覆盖常见电源/定时/传感器场景；未覆盖的表述会进入 `unknown_terms`（真实实现，贪心最长匹配覆盖，3 个标准案例零误报），不臆造。`--preflight` 据此判断能力边界。

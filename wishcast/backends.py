@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .archive_check import apply_archive_verdict, verify_project_archive
 from .spec import DesignSpec
 from .design import budget_plan
 
@@ -2757,6 +2758,28 @@ class LcedaBackend:
         # 上面在会话内已算过一次（给 NC 标记用），这里直接复用；没有则补算。
         pin_check = pc_pre if pc_pre is not None else _apply_float_policy(
             result.get("pinCheck"), bom, result.get("netRulesMissed"))
+        # 交付工程包自检：会话已关，离线解析导出的 .epro2，确认 PCB 文档域真在、数字对得上。
+        # 不通过就把 PCB 判 FAILED（工程包里的板子缺内容 == 交付出去的工程缺板子）；
+        # 工程包没导出来（可能无下载工程权限）时 ok=None，只记原因、不改结论。
+        pcb_res = result.get("pcb")
+        if isinstance(pcb_res, dict) and pcb_res.get("verdict") in ("PASS", "PASS_WITH_WARNING"):
+            if os.environ.get("WISHCAST_PROJECT_ARCHIVE_CHECK", "1") != "0":
+                _ta = time.monotonic()
+                _arc = Path(pcb_res.get("manufacturing_dir") or (Path(out_dir) / "manufacturing")) / "project.epro2"
+                _progress("交付工程包自检：离线解析 project.epro2，核对原理图与 PCB 内容（约 1 秒）")
+                rb = verify_project_archive(_arc, pcb_res, sch_components=len(placed_ok))
+                rb["ms"] = int((time.monotonic() - _ta) * 1000)
+                apply_archive_verdict(pcb_res, rb)
+                if rb.get("ok") is False:
+                    _progress("交付工程包自检未通过：" + "；".join(rb.get("issues") or []))
+                elif rb.get("ok") is True:
+                    _progress("交付工程包自检通过：工程包里原理图与 PCB 都在")
+                else:
+                    _progress(f"交付工程包自检未判定：{rb.get('unknown') or '读不到工程包'}")
+            else:
+                pcb_res["archive"] = {"ok": None, "skipped": True,
+                                      "unknown": "WISHCAST_PROJECT_ARCHIVE_CHECK=0"}
+
         return {
             "backend": "lceda",
             "simulated": False,

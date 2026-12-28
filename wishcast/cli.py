@@ -753,6 +753,8 @@ def main(argv: list[str] | None = None) -> int:
             rec["pcb_pour_anchor_log"] = pcb.get("pourAnchorLog")
             # 降级原因：verdict 只给一个词，具体缺什么在这里（缺面 / 回滚 / 超尺寸）
             rec["pcb_quality"] = pcb.get("quality")
+            # 工程包自检：离线解析 project.epro2，核对原理图/PCB 域是否真在（板子有没有落进交付工程）
+            rec["pcb_archive_check"] = pcb.get("archive")
             # 布局择优留痕：每轮铺了哪几面、最后用的是哪一轮
             rec["pcb_layout"] = pcb.get("layout")
             rec["pcb_layout_rounds"] = pcb.get("layoutAttempts")
@@ -1181,6 +1183,25 @@ def main(argv: list[str] | None = None) -> int:
                               f" · 丝印 {silk_note}"
                               f" · DRC {'0 问题' if drc_ok else json.dumps(drc_p, ensure_ascii=False)[:80]}"
                               f" · 制造文件 {mfg_ok}/3{rb}")
+                        _rbr = pcb.get("archive")
+                        if isinstance(_rbr, dict) and not _rbr.get("skipped"):
+                            _rbo = _rbr.get("ok")
+                            if _rbo is False:
+                                print("  · 工程包自检：未通过 —— "
+                                      + "；".join(_rbr.get("issues") or []))
+                            elif _rbo is True:
+                                _ac = _rbr.get("actual") or {}
+                                _ex = _rbr.get("expected") or {}
+                                _bits = []
+                                if _ex.get("pcb_components") is not None:
+                                    _bits.append(f"PCB 器件 {_ac.get('pcb_components')}/{_ex['pcb_components']}")
+                                if _ex.get("pcb_strings") is not None:
+                                    _bits.append(f"丝印 {_ac.get('pcb_strings')}/{_ex['pcb_strings']}")
+                                _bits.append(f"PCB 文档 {_ac.get('pcb_docs')} 个")
+                                print("  · 工程包自检：通过（工程包里原理图与 PCB 都在；"
+                                      + "、".join(_bits) + "）")
+                            else:
+                                print(f"  · 工程包自检：未判定（{_rbr.get('unknown') or '读不到工程包'}）")
                         # 结构约束：需求写了尺寸上限时把"上限 vs 实测"摆出来；
                         # 超限时 pcb.note 里已带"最小可行尺寸约 WxH"，这里不重复。
                         _sl = pcb.get("sizeLimit") or {}
