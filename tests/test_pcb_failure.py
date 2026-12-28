@@ -7,13 +7,19 @@ python -m unittest tests.test_pcb_failure
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+# 一键验收（wishcast/accept.py）按 `python tests/xxx.py` 直接跑，不带仓库根到 sys.path；
+# 这里自己补上，否则 L0 会报 ModuleNotFoundError: No module named 'wishcast'。
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
 from wishcast.backends import (_PCB_STAGE_JS, _finalize_pcb_failure,
-                               _render_pcb_js)
-from wishcast.delivery import judge
+                               _render_pcb_js)  # noqa: E402
+from wishcast.delivery import judge  # noqa: E402
 
 _SUBS = {
     "%PROJECT%": '"x"', "%PROJNAME%": '"x"', "%TITLE%": '"x"', "%OUTDIR%": '"x"',
