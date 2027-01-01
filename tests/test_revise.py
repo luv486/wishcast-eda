@@ -63,19 +63,24 @@ b0 = baseline()
 s5, n5 = draft("12V输入，5V/500mA稳压输出")
 p = plan_revision(b0, s5, n5)
 check("输出电压变化判为增量", p["verdict"] == "incremental", p["verdict"])
-check("只改 R_FB2", [c["ref"] for c in p["bom_changes"]] == ["R_FB2"],
+# 2027-01-02 起反馈分压按 E24 配对选值（3.3V→75k/24k，5V→43k/8.2k），
+# 改输出电压时上下分压两颗一起变（旧法固定 R1=100k 只变 R_FB2）。
+check("只改反馈分压 R_FB1/R_FB2",
+      [c["ref"] for c in p["bom_changes"]] == ["R_FB1", "R_FB2"],
       str(p["bom_changes"]))
 check("受影响网络只有 FB", p["subgraph"]["affected_nets"] == ["FB"],
       str(p["subgraph"]["affected_nets"]))
 check("子图闭包含 U1/R_FB1/R_FB2",
       p["subgraph"]["affected_refs"] == ["R_FB1", "R_FB2", "U1"],
       str(p["subgraph"]["affected_refs"]))
-check("复用 7/10", p["subgraph"]["reuse_refs"] == 7 and p["subgraph"]["reuse_total"] == 10,
+# 11 颗件（新增 R_FREQ）里受影响 3 颗（U1 + 上下分压）→ 复用 8/11
+check("复用 8/11", p["subgraph"]["reuse_refs"] == 8 and p["subgraph"]["reuse_total"] == 11,
       str(p["subgraph"]["reuse_ratio"]))
 check("局部规则只含 FB 三条", len(affected_rules(n5, p)) == 3
       and all(r["net"] == "FB" for r in affected_rules(n5, p)))
 merged = apply_revision(b0["bom"], n5, p)
-check("合并后 R_FB2 用新值", by_ref(merged, "R_FB2")["value"] == "20k")
+check("合并后 R_FB2 用新值", by_ref(merged, "R_FB2")["value"] == "8.2k")
+check("合并后 R_FB1 用新值", by_ref(merged, "R_FB1")["value"] == "43k")
 check("合并后 C_IN 原样保留", by_ref(merged, "C_IN") == by_ref(b0["bom"], "C_IN"))
 check("合并后条数不变", len(merged) == len(b0["bom"]))
 
@@ -241,9 +246,9 @@ check("diff 元件表：增删改计数与总数",
               [c["ref"] for c in diff_d["components"]["changed"]] or []) >= {"U1", "L1"},
       str(diff_d["components"]))
 check("diff 网络/规则表有前后值",
-      diff_d["nets"]["before"] == 8 and diff_d["nets"]["after"] == 5
+      diff_d["nets"]["before"] == 9 and diff_d["nets"]["after"] == 5
       and diff_d["rules"]["delta"] == diff_d["rules"]["after"] - diff_d["rules"]["before"]
-      and {"BST", "COMP", "COMP_RC"} <= set(diff_d["nets"]["removed"])
+      and {"BST", "COMP", "COMP_RC", "FREQ"} <= set(diff_d["nets"]["removed"])
       and any(c["net"] == "VOUT" for c in diff_d["nets"]["changed"]), str(diff_d["nets"]))
 check("diff 成本表", diff_d["cost"]["before_cny"] == round(
       sum(r["unit_price"] * r["qty"] for r in base_diff["bom"]), 2)

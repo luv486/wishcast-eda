@@ -117,8 +117,18 @@ class TestDefectsFixed(unittest.TestCase):
 
         57 → 58 是 SHT30 第 7 脚 R 定案接 GND（2026-12-17）：数据手册 Table 7 写明
         「No electrical function; to be connected to VSS」，此前挂在名单的 decide 里。
+        58 → 61 是 MP1584 的 FREQ 从 allow 改判 forbid（2027-01-02）：U1.FREQ 接 FREQ 网络、
+        R_FREQ.1 接 FREQ、R_FREQ.2 接地，三条规则一起长出来。
         """
-        self.assertEqual(len(_rules(_BOM_DS1)), 58)
+        self.assertEqual(len(_rules(_BOM_DS1)), 61)
+
+    def test_mp1584_freq_wired_through_r_freq(self):
+        """FREQ 不再悬空：U1.FREQ -> R_FREQ.1，R_FREQ.2 -> GND（同一网络 FREQ）。"""
+        nets = _pin_nets(_BOM_DS1, "U1")
+        self.assertEqual(nets.get("FREQ"), "FREQ", nets)
+        rf = _pin_nets(_BOM_DS1, "R_FREQ")
+        self.assertEqual(rf.get("1"), "FREQ")
+        self.assertEqual(rf.get("2"), "GND")
 
     def test_old_sht30_rules_kept(self):
         """补脚不许顺手改坏原有的四条：SDA/SCL/VDD/VSS 的网络一个都不许动。"""

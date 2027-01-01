@@ -165,6 +165,55 @@ def run_checks(spec: DesignSpec, bom: list[dict[str, Any]]) -> dict[str, Any]:
              "shortfall_cny": plan["shortfall_cny"],
              "swaps": [s.get("ref") for s in plan["swaps"]]})
 
+    # ---- R11 反馈分压的设定点：拿 BOM 里实际贴的 R_FB1/R_FB2 反算 Vout，与目标比 ----
+    # 2026-12-29 仿真核对发现：固定 R1=100k、R2 吸附 E24 会给 3.3V 板配成 100k/33k ->
+    # 实际 3.224V（偏低 2.3%）。选型已改成 E24 配对搜索（75k/24k → 3.300V），
+    # 这条规则负责把"实际设定点"算出来并拦住以后再被改偏。
+    _parts_u = " ".join(str(b.get("part") or "") + " " + str(b.get("value") or "")
+                        for b in bom).upper()
+    has_mp = "MP1584" in _parts_u
+    has_mt = "MT3608" in _parts_u
+    vref = 0.8 if has_mp else (0.6 if has_mt else None)
+    rfb1 = _find(bom, ref="R_FB1")
+    rfb2 = _find(bom, ref="R_FB2")
+    r1v = _parse_res(rfb1[0]["value"]) if rfb1 else None
+    r2v = _parse_res(rfb2[0]["value"]) if rfb2 else None
+    if vref is not None and vout and r1v and r2v and r1v > 0 and r2v > 0:
+        vset = vref * (1.0 + r1v / r2v)
+        err = abs(vset - vout) / vout
+        ok = err <= 0.02
+        add("R11_输出设定点", "error", ok,
+            f"分压 {rfb1[0]['value']}/{rfb2[0]['value']}（Vref {vref}V）设定 {vset:.3f}V，"
+            f"目标 {vout}V，偏差 {err*100:.2f}%" + ("" if ok else "，超出 ±2%"),
+            {"vset": round(vset, 4), "target": vout, "err_pct": round(err * 100, 2),
+             "vref": vref, "r1": r1v, "r2": r2v})
+        # R12 只在 MP1584 上判：手册要求 R2 < 40kΩ（吸收 FB 脚约 20µA 电流）
+        if has_mp:
+            ok_r2 = r2v <= 40_000.0
+            add("R12_反馈下电阻上限", "warn", ok_r2,
+                f"R_FB2={rfb2[0]['value']}（{r2v:g}Ω）" + ("≤ 40kΩ，符合手册" if ok_r2
+                                                        else "，超过 MP1584 手册建议的 40kΩ"),
+                {"r2": r2v, "limit": 40_000})
+
+    # ---- R13 开关频率设定电阻（MP1584 FREQ 脚不能悬空）----
+    if has_mp:
+        rf = _find(bom, ref="R_FREQ")
+        rfv = _parse_res(rf[0]["value"]) if rf else None
+        if not rf:
+            add("R13_开关频率设定", "error", False,
+                "缺少 R_FREQ：MP1584 的 FREQ 脚悬空，开关频率没有定义（手册要求 FREQ 经电阻到地）",
+                {"r_freq": None})
+        elif not rfv or rfv <= 0:
+            add("R13_开关频率设定", "error", False,
+                f"R_FREQ 的值无法解析：{rf[0].get('value')!r}", {"r_freq": rf[0].get("value")})
+        else:
+            f_khz = (180000.0 / (rfv / 1000.0)) ** (1.0 / 1.1)
+            ok = 100.0 <= f_khz <= 1500.0
+            add("R13_开关频率设定", "error", ok,
+                f"R_FREQ={rf[0]['value']} → fsw≈{f_khz:.0f}kHz（手册可编程范围 100k–1.5MHz）"
+                + ("" if ok else "，超出范围"),
+                {"r_freq": rfv, "fsw_khz": round(f_khz, 1)})
+
     errors = [c for c in checks if not c["passed"] and c["level"] == "error"]
     warns = [c for c in checks if not c["passed"] and c["level"] == "warn"]
 

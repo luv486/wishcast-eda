@@ -47,6 +47,51 @@ def e24_nearest(value: float) -> float:
     return best * decade
 
 
+def _fmt_res_value(v: float) -> str:
+    """欧姆值 -> BOM 串（75000 -> 75k，8200 -> 8.2k，470 -> 470）。"""
+    if v >= 1e6:
+        return f"{v / 1e6:g}M"
+    if v >= 1e3:
+        return f"{v / 1e3:g}k"
+    return f"{v:g}"
+
+
+# E24 电阻候选：10Ω ~ 910kΩ
+_E24_RES_VALUES = [round(b * (10 ** k), 6) for k in (1, 2, 3, 4, 5) for b in E24]
+
+
+def divider_pair(vout: float, vfb: float, r2_max: float = 40_000.0,
+                 r2_min: float = 1_000.0, r1_min: float = 10_000.0,
+                 r1_max: float = 1_000_000.0) -> tuple[float, float, float]:
+    """按目标输出电压选 E24 反馈分压 (R1 上、R2 下、实际输出)，而不是只把 R2 吸附 E24。
+
+    旧做法固定 R1=100k、把理想 R2 吸附到最近 E24：3.3V 用 MP1584（Vref=0.8V）时
+    理想 R2 = 100k/(3.3/0.8-1) = 32.0k，E24 最近档是 33k -> 实际 3.224V，偏低 2.3%。
+    改为一对一对在 E24 里搜误差最小：75k/24k 正好 3.300V（2026-12-29 仿真核对时发现）。
+
+    r2_max=40k 来自 MP1584 数据手册「Setting the Output Voltage」：FB 脚外有约 20µA
+    电流，R2 需小于 40kΩ。对 0.6V 基准的 MT3608 取同一上限更保守。
+    返回 (r1, r2, vout_calc)。
+    """
+    best: tuple[tuple[float, float], float, float, float] | None = None
+    for r2 in _E24_RES_VALUES:
+        if r2 < r2_min or r2 > r2_max:
+            continue
+        for r1 in _E24_RES_VALUES:
+            if r1 < r1_min or r1 > r1_max:
+                continue
+            vo = vfb * (1.0 + r1 / r2)
+            err = abs(vo - vout)
+            # 误差相同（如 110k/15k 与 220k/30k 都等于 5.000V）时取阻值大的那对：分压电流更小
+            key = (round(err, 6), -r1)
+            if best is None or key < best[0]:
+                best = (key, r1, r2, vo)
+    if best is None:
+        raise ValueError(
+            f"E24 组合里找不到满足 R2 ∈ [{r2_min:g},{r2_max:g}]、R1 ∈ [{r1_min:g},{r1_max:g}] 的分压对")
+    return best[1], best[2], best[3]
+
+
 def make_plan(spec: DesignSpec) -> list[dict[str, Any]]:
     """生成设计任务 DAG。"""
     steps = [
@@ -183,9 +228,10 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
         bom.append({"ref": "D1", "value": "SS34", "part": "肖特基 SS34",
                     "package": "SMA", "qty": 1, "unit_price": PRICE["SS34"],
                     "kind": "diode", "reason": "升压整流，低正向压降"})
-        r1 = 100_000.0
-        r2 = e24_nearest(r1 / ((vout or 12.0) / 0.6 - 1))
-        bom += [_res("100k", "R_FB1", "反馈上分压"), _res(f"{r2/1000:g}k", "R_FB2", "反馈下分压（按 Vout 反算）")]
+        r1, r2, vset = divider_pair(vout or 12.0, 0.6)
+        _why = f"E24 配对选值，Vout 设定 {vset:.3f}V"
+        bom += [_res(_fmt_res_value(r1), "R_FB1", f"反馈上分压（{_why}）"),
+                _res(_fmt_res_value(r2), "R_FB2", f"反馈下分压（{_why}）")]
         # 1206 封装的 100uF MLCC 在库里只有 6.3V/10V，12V 轨过不了 2 倍降额。
         # 实测有 10uF/25V 与 22uF/25V 的 1206 标准件（C3839999 / C2835562），
         # 用它们替代，既不降额失守，也不用来源不明的 C99 扩展编号。
@@ -223,10 +269,10 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
             bom.append({"ref": "D1", "value": "SS34", "part": "肖特基 SS34",
                         "package": "SMA", "qty": 1, "unit_price": PRICE["SS34"],
                         "kind": "diode", "reason": "续流二极管"})
-            r1 = 100_000.0
-            r2 = e24_nearest(r1 / ((vout or 3.3) / 0.8 - 1))
-            bom += [_res("100k", "R_FB1", "反馈上分压"),
-                    _res(f"{r2/1000:g}k", "R_FB2", "反馈下分压（按 Vout 反算）")]
+            r1, r2, vset = divider_pair(vout or 3.3, 0.8)
+            _why = f"E24 配对选值，Vout 设定 {vset:.3f}V"
+            bom += [_res(_fmt_res_value(r1), "R_FB1", f"反馈上分压（{_why}）"),
+                    _res(_fmt_res_value(r2), "R_FB2", f"反馈下分压（{_why}）")]
             # 输入滤波按 1.5 倍降额选实际耐压（12V 轨 25V 件，24V 轨换 50V 电解）。
             bom.append(_in_cap(rail_in))
             bom.append(_cap("22uF", 25.0, "C_OUT", rail_out, package="0805"))
@@ -239,6 +285,10 @@ def build_bom(spec: DesignSpec) -> list[dict[str, Any]]:
             bom.append(_res("10k", "R_COMP", "COMP 补偿电阻"))
             bom.append(_cap("10nF", 16.0, "C_COMP", 5.0))
             bom[-1]["reason"] = "COMP 补偿电容，与 R_COMP 串联到地"
+            # 开关频率不是悬空就能「默认」的：手册 «Programmable Oscillator» 写明频率由
+            # FREQ 到地电阻设定 R(kΩ)=180000/f_s(kHz)^1.1（100k -> ≈900kHz），没定义悬空值。
+            # 2026-12-29 仿真核对发现板上 FREQ 脚悬空、BOM 无 R_FREQ，频点不确定，补上这颗。
+            bom.append(_res("100k", "R_FREQ", "开关频率设定：FREQ 到地，100k ≈ 900 kHz（手册 R=180000/f^1.1）"))
 
     # ---- 主控 / 显示 / 传感器 ----
     if "mcu" in fns:

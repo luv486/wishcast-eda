@@ -161,6 +161,18 @@ def judge(report: dict[str, Any] | None,
                     f"（{', '.join(str(r) for r in unwired[:6])}）",
         })
 
+    # ---- 5b. 电路仿真（行为级，MP1584 降压）：不通过=板子参数没做到；没跑成只记 pending ----
+    # 2027-01-02 接入：输出平均电压 ±5%、电感峰值电流 <4.7A、纹波 <5% 三条都过了才 ok=True。
+    # 跑不了（没装 ngspice / 求解失败）不算通过，但也不冒充缺陷——放 pending 说清原因。
+    sp = _dict((art or {}).get("spice"))
+    if sp and not sp.get("skipped"):
+        if sp.get("ok") is False:
+            iss = "；".join(str(x) for x in (sp.get("issues") or [])) or "见 spice_check"
+            blocking.append({"kind": "spice_failed", "text": f"电路仿真未通过：{iss}"})
+        elif sp.get("ok") is None:
+            pending.append({"kind": "spice_unknown",
+                            "text": f"电路仿真未判定（{sp.get('unknown') or '无结果'}）"})
+
     # ---- 6. 需求里做不了的部分（partial）----
     not_covered = [str(t) for t in (cap.get("not_covered") or []) if str(t).strip()]
     if not_covered:

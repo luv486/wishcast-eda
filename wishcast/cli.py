@@ -705,6 +705,9 @@ def main(argv: list[str] | None = None) -> int:
         # 交付结论也进这个文件：eda_project.json 是"重开工程复核"的唯一入口，
         # 只把结论放在 delivery.json 里，回看一份旧产物时要多开一个文件才知道结论。
         rec["delivery"] = dv
+        # 电路仿真核对（2027-01-02）：行为级模型跑出的直流工作点/纹波/电感峰值（仅 MP1584 降压）
+        if isinstance(artifacts.get("spice"), dict):
+            rec["spice_check"] = artifacts.get("spice")
         # 悬空器件：有接线规则没覆盖到的位号。它们的焊盘在 PCB 侧**无网络**——
         # 不是"少接两根线"，而是布局引擎不知道它归谁、只能随机摆，功能等于没有。
         # pin_check 校验的是引脚名对不对、DRC 校验的是间距，两者都看不见这个洞；
@@ -1424,6 +1427,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ! 有 {len(artifacts['unwired_refs'])} 颗器件没有任何网络规则，"
                   f"焊盘在 PCB 上无网络 = 功能缺失（不是「少接两根线」，"
                   f"DRC 与引脚校验都查不出来）：{', '.join(artifacts['unwired_refs'])}")
+        _sp = artifacts.get("spice") if isinstance(artifacts, dict) else None
+        if isinstance(_sp, dict) and not _sp.get("skipped"):
+            _spo = _sp.get("ok")
+            _spi = _sp.get("inputs") or {}
+            _spm = _sp.get("measured") or {}
+            if _spo is True:
+                print(f"  · 电路仿真：通过 —— 输出 {_spm.get('vout_avg_v')}V"
+                      f"（{_spm.get('vout_err_pct'):+}%，目标 {_spi.get('vout_target')}V）"
+                      f" · 纹波 {_spm.get('ripple_mvpp')}mVpp"
+                      f" · 电感峰值 {_spm.get('il_peak_a')}A（开关限流 4.7A）"
+                      f" · 效率 {_spm.get('efficiency_pct')}%"
+                      f" · fsw {_spi.get('fsw_khz')}kHz"
+                      f"（MP1584 峰值电流模式行为模型，{_sp.get('ms')}ms）")
+            elif _spo is False:
+                print("  · 电路仿真：未通过 —— " + "；".join(_sp.get("issues") or []))
+            else:
+                print(f"  · 电路仿真：未判定（{_sp.get('unknown') or '无结果'}）")
         if backend_note:
             # 诊断类提示是多行的（换器件时给三条出路），逐行缩进才看得清
             first, *rest = str(backend_note).splitlines()

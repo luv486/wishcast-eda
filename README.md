@@ -301,6 +301,23 @@ DesignSpec           统一的中间表示（板型/功能/接口/电源/约束�
 | R08 | LDO 压差 ≥ 0.9V 且线性损耗 ≤ 1.0W，否则判失败并建议改开关方案 |
 | R09 | I2C 总线需要 SDA/SCL 两个上拉 |
 | R10 | BOM 成本估算与约束上限比对 |
+| R11 | 反馈分压设定点：用 BOM 的 R_FB1/R_FB2 反算 Vout（MP1584 基准 0.8V、MT3608 0.6V），与目标偏差 ≤ ±2% |
+| R12 | MP1584 的反馈下电阻 R_FB2 ≤ 40kΩ（手册：吸收 FB 脚约 20µA 电流） |
+| R13 | MP1584 必须有 R_FREQ，且 `fsw=(180000/R_kΩ)^(1/1.1)` 在手册 100k–1.5MHz 范围内（FREQ 不能悬空） |
+
+### 电路仿真核对（MP1584 降压）
+
+规则只能核「选型算出来的数」，核不到「电路按这些数工作时输出对不对」。对 MP1584 降压板，
+`wishcast/spice_check.py` 会把 BOM 参数（L1、C_OUT、R_FB1/R_FB2、R_COMP/C_COMP、R_FREQ）灌进
+峰值电流模式行为级网表，用 ngspice 跑 3ms（5ns 步长）取 2.2–3.0ms 稳态窗口，核对：
+输出平均电压 ±5%、电感峰值电流 <4.7A（开关限流）、纹波 <5%，并给出效率与纹波数值。
+
+三态与 DRC 同纪律：`ok=True` 通过；`ok=False` 进 `delivery` 的 blocking（DEFECT）；
+`ok=None`（没装 ngspice / 求解失败 / 缺参数）记 pending 不冒充通过。网表与日志落在
+`out/spice/`，结果写进 `eda_project.json` 的 `spice_check`。
+`WISHCAST_SPICE_CHECK=0` 可关闭；ngspice 可用 `WISHCAST_NGSPICE` 指定或把 `ngspice_con` 加入 PATH。
+当前只覆盖 MP1584 降压拓扑，其它拓扑不生成（不拿假模型凑数）；行为模型不含斜率补偿、软启动、
+轻载跳脉冲与寄生，故只用于直流工作点/纹波量级核对，不预测开关尖峰与 EMI。
 
 ## EDA 后端接入（已打通真机链路）
 

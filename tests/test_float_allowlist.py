@@ -67,9 +67,15 @@ class TestPinStatus(unittest.TestCase):
         self.assertEqual(st["role"], "backup_power")
         self.assertTrue(st["why"])
 
-    def test_freq_allowed(self):
+    def test_freq_forbidden(self):
+        """MP1584 FREQ 不是可悬空脚：手册写明频率由 FREQ 到地电阻设定、没定义悬空值。
+
+        2027-01-02 更正：此前判 allow（理由「悬空走内部默认 1MHz」）查无出处；
+        仿真核对（2026-12-29）显示这块板 FREQ 悬空、BOM 无 R_FREQ，频点不确定。
+        """
         st = _float_pin_status(_ALLOW, _MP, "6", "FREQ")
-        self.assertEqual(st["status"], "allow")
+        self.assertEqual(st["status"], "forbid")
+        self.assertEqual(st["role"], "freq_set")
 
     def test_power_pins_forbidden(self):
         for pin, name in (("24", "VDD_1"), ("8", "VSSA"), ("44", "BOOT0")):
@@ -159,17 +165,18 @@ class TestClassify(unittest.TestCase):
 
     def test_counts_and_priority(self):
         u = self._u([
-            {"ref": "U1", "bomRef": "U1", "pin": "6", "name": "FREQ"},          # allow
+            {"ref": "U1", "bomRef": "U1", "pin": "6", "name": "FREQ"},          # forbid（2027-01-02 改判）
             {"ref": "U3", "bomRef": "U3", "pin": "10", "name": "PA0-WKUP"},     # allow
             {"ref": "U3", "bomRef": "U3", "pin": "1", "name": "VBAT"},          # decide
             {"ref": "U4", "bomRef": "U4", "pin": "2", "name": "ADDR"},          # allow
             {"ref": "X9", "bomRef": "X9", "pin": "1", "name": "VDD"},           # unknown
         ])
         c = _classify_unruled_pins(u, _BOM)
-        self.assertEqual((c["allow"], c["forbid"], c["decide"], c["unknown"]), (3, 0, 1, 1))
-        self.assertEqual(c["verdictHint"], "有待定")
-        # allow 不占明细版面，其余三类都在
-        self.assertEqual(len(c["pins"]), 2)
+        self.assertEqual((c["allow"], c["forbid"], c["decide"], c["unknown"]), (2, 1, 1, 1))
+        # 有 forbid 时 verdictHint 归「有缺陷」
+        self.assertEqual(c["verdictHint"], "有缺陷")
+        # allow 不占明细版面，其余三类都在：FREQ(forbid)、VBAT(decide)、X9(unknown)
+        self.assertEqual(len(c["pins"]), 3)
 
     def test_forbid_dominates_hint(self):
         u = self._u([{"ref": "U1", "bomRef": "U1", "pin": "7", "name": "VIN"},
@@ -259,8 +266,10 @@ class TestRealRunData(unittest.TestCase):
 
     def test_v37_saved_empty_pins(self):
         c = self._load("ds1_v37")
-        # 这块板：1 个 MP1584 FREQ + 19 个 STM32（含 VBAT）→ 必须没有任何 forbid
-        self.assertEqual(c["forbid"], 0, c["pins"])
+        # 这块板：1 个 MP1584 FREQ + 19 个 STM32（含 VBAT）
+        # FREQ 自 2027-01-02 起判 forbid（此前 allow）→ 历史板子按新名单有 1 条缺陷
+        self.assertEqual(c["forbid"], 1, c["pins"])
+        self.assertEqual([r["name"] for r in c["pins"] if r["status"] == "forbid"], ["FREQ"])
         self.assertGreaterEqual(c["decide"], 1)
         vbat = [r for r in c["pins"] if r["name"] == "VBAT"]
         self.assertEqual(len(vbat), 1)
@@ -274,14 +283,16 @@ class TestRealRunData(unittest.TestCase):
         """
         c = self._load("ds1_v38")
         self.assertEqual(c["unknown"], 0, [r for r in c["pins"] if r["status"] == "unknown"])
-        self.assertEqual(c["allow"], 38)
+        # 2027-01-02 起 FREQ 从 allow 改判 forbid：allow 38→37、forbid 3→4
+        self.assertEqual(c["allow"], 37)
         # v38 当时 decide=2（VBAT、R）；R 于 2026-12-17 定案接 GND，按现行名单重放
         # 它落 forbid（悬空即缺陷），decide 只剩 VBAT。数字变了是有意的：改的是名单。
         self.assertEqual(c["decide"], 1)
-        # 这三个缺陷是真的：v38 那版规则表没接 SHT30 的 nRESET / 散热焊盘 / R。
-        self.assertEqual(c["forbid"], 3, c["pins"])
+        # 这四个缺陷是真的：v38 那版规则表没接 SHT30 的 nRESET / 散热焊盘 / R，
+        # 以及 MP1584 的 FREQ 悬空（2027-01-02 按手册改判）。
+        self.assertEqual(c["forbid"], 4, c["pins"])
         names = {r["name"] for r in c["pins"] if r["status"] == "forbid"}
-        self.assertEqual(names, {"nRESET", "EP", "R"})
+        self.assertEqual(names, {"nRESET", "EP", "R", "FREQ"})
         self.assertEqual(c["verdictHint"], "有缺陷")
 
 

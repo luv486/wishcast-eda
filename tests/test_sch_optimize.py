@@ -53,16 +53,17 @@ class LayoutPlanTest(unittest.TestCase):
         # 补偿/反馈/输出在同一附属组里紧邻摆（第二行），不再分 2/3 两组被拉开
         self.assertEqual(grp["R_COMP"], 2)
         self.assertEqual(grp["C_COMP"], 2)
+        self.assertEqual(grp["R_FREQ"], 2)      # 2027-01-02 起 buck 多一颗 FREQ 定频电阻
         self.assertEqual(grp["R_FB1"], 2)
         self.assertEqual(grp["C_OUT"], 2)
         # 主功率级一行按信号流排：C_IN → U1 → C_BST → D1 → L1
         # 降压拓扑 SW→D1(阴极)→L1→VOUT：D1 在 L1 前，VOUT 从干线右端之外的 L1 右脚引出，
         # VOUT 竖线不再与 U1 旋转后朝右的 SW 四脚干线十字交叉（交叉会被罚 300 退化成孤标签）
         self.assertEqual(order[:5], ["C_IN", "U1", "C_BST", "D1", "L1"])
-        # 附属行顺序（2026-12-21 第三版）：R_FB2, C_OUT, R_FB1。R_FB1 的 FB 脚朝右（最右端），
-        # FB 支线从右外侧引出不再穿 SW/VOUT 干线，交叉 4 处 → 1 处（穷举 120 种附属行顺序，
-        # 主功率行保持自然信号流前提下的最少交叉）。
-        self.assertEqual(order[5:], ["R_COMP", "C_COMP", "R_FB2", "C_OUT", "R_FB1"])
+        # 附属行顺序（2026-12-21 第三版 + 2027-01-02 R_FREQ）：R_FREQ 紧随 C_COMP，
+        # 其余保持第三版最少交叉顺序。
+        self.assertEqual(order[5:], ["R_COMP", "C_COMP", "R_FREQ", "R_FB2", "C_OUT", "R_FB1"])
+        self.assertLess(order.index("C_COMP"), order.index("R_FREQ"))
         self.assertLess(order.index("C_COMP"), order.index("R_FB1"))
 
     def test_boost_keeps_inductor_before_diode(self):
@@ -139,9 +140,10 @@ class SheetMetaTest(unittest.TestCase):
         for ln in notes[1:]:
             self.assertEqual(ln["size"], 11)
             self.assertFalse(ln["bold"])
-        # 位号和值必须同行（R_FB2 5.1k 不被折成两行）
-        self.assertTrue(any("R_FB2 5.1k" in ln["text"] for ln in notes),
-                        "R_FB2 与 5.1k 被拆行了：" + repr(notes))
+        # 位号和值必须同行（R_FB2 4.3k 不被折成两行；值由 BOM 取，避免写死阻值）
+        fb2 = next(b["value"] for b in bom if b["ref"] == "R_FB2")
+        self.assertTrue(any(f"R_FB2 {fb2}" in ln["text"] for ln in notes),
+                        f"R_FB2 与 {fb2} 被拆行了：" + repr(notes))
         # 首行与正文都在 56 显示宽以内（续行缩进占 6）
         for i, ln in enumerate(notes):
             if i == 0:

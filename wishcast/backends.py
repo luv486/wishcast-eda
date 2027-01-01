@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .archive_check import apply_archive_verdict, verify_project_archive
+from .spice_check import simulate_mp1584
 from .spec import DesignSpec
 from .design import budget_plan
 
@@ -1806,7 +1807,7 @@ class LcedaBackend:
         refs = {str(b.get("ref") or "").upper() for b in bom}
         parts = " ".join(str(b.get("part") or "") for b in bom).upper()
         return refs <= {"U1", "L1", "D1", "R_FB1", "R_FB2", "C_IN", "C_OUT",
-                        "C_BST", "R_COMP", "C_COMP"} and any(
+                        "C_BST", "R_COMP", "C_COMP", "R_FREQ"} and any(
             t in parts for t in ("MT3608", "MP1584", "AMS1117"))
 
     @staticmethod
@@ -1833,12 +1834,12 @@ class LcedaBackend:
         if bom is not None:
             refs = {str(b.get("ref") or "").upper() for b in bom}
             power_only = refs <= {"U1", "L1", "D1", "R_FB1", "R_FB2", "C_IN", "C_OUT",
-                                  "C_BST", "R_COMP", "C_COMP"}
+                                  "C_BST", "R_COMP", "C_COMP", "R_FREQ"}
             parts = " ".join(str(b.get("part") or "") for b in bom).upper()
             if power_only and any(t in parts for t in ("MT3608", "MP1584", "AMS1117")):
                 if ref in {"C_IN", "U1", "C_BST", "L1", "D1"}:
                     return 1
-                if ref in {"R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"}:
+                if ref in {"R_COMP", "C_COMP", "R_FREQ", "R_FB1", "R_FB2", "C_OUT"}:
                     return 2
             # USB 转串口板（CH340，2026-12-21 第三版）：主信号流排成一行
             # J1 → U1 → J2 → C_VCC。J1 与 U1 同排、垂直居中对齐后，Type-C 的
@@ -1895,7 +1896,7 @@ class LcedaBackend:
         refs_u = [str(b.get("ref") or "").upper() for b in bom]
         parts = " ".join(str(b.get("part") or "") for b in bom).upper()
         power_order = ["C_IN", "U1", "C_BST", "L1", "D1",
-                       "R_COMP", "C_COMP", "R_FB1", "R_FB2", "C_OUT"]
+                       "R_COMP", "C_COMP", "R_FREQ", "R_FB1", "R_FB2", "C_OUT"]
         power_only = (set(refs_u) <= set(power_order) and
                       any(t in parts for t in ("MT3608", "MP1584", "AMS1117")))
         if power_only:
@@ -1908,8 +1909,10 @@ class LcedaBackend:
                 # 在右端朝外，FB 支线从最右侧引出（x=1100），不再穿过 SW/VOUT 两条干线；
                 # 穷举 120 种附属行顺序后，这是主功率行保持自然信号流前提下的最少交叉
                 # （4 处 → 1 处：仅 R_FB2 的 FB 支线穿 SW 干线），三棵总线树不变。
+                # 2027-01-02 第四版：新增 R_FREQ（FREQ 到地定频电阻），排在同属 U1 外围的
+                # C_COMP 之后、靠近附属行中段；主功率行 5 颗不变。
                 power_order = ["C_IN", "U1", "C_BST", "D1", "L1",
-                               "R_COMP", "C_COMP", "R_FB2", "C_OUT", "R_FB1"]
+                               "R_COMP", "C_COMP", "R_FREQ", "R_FB2", "C_OUT", "R_FB1"]
             # 同组内按信号流顺序（BOM 原序常把 C_IN 排在 L1/D1 之后）
             rank = {r: i for i, r in enumerate(power_order)}
             order = sorted(range(len(bom)),
@@ -2121,6 +2124,7 @@ class LcedaBackend:
         CONT_BYP = "CONT_BYP"
         VIN, VOUT = "VIN", "VOUT"
         SW, FB, BST, COMP, COMP_MID = "SW", "FB", "BST", "COMP", "COMP_RC"
+        FREQ = "FREQ"  # MP1584 的 FREQ 定频脚网络（经 R_FREQ 到地）
         TIMING, DISCH, OUT_A, LED_A, PROG = "TIMING", "DISCH", "OUT_A", "LED_A", "PROG"
         CC1, CC2 = "CC_1", "CC_2"
         SDA, SCL, VCC3 = "SDA", "SCL", "3V3"
@@ -2238,6 +2242,9 @@ class LcedaBackend:
                 ("U1", "VIN", VIN), ("U1", "GND", GND), ("U1", "SW", SW),
                 ("U1", "EN", VIN), ("U1", "FB", FB), ("U1", "BST", BST),
                 ("U1", "COMP", COMP),
+                # FREQ 不能悬空：手册要求经 Rfreq 到地设定开关频率（100k → ≈900kHz）。
+                # 2026-12-29 仿真核对发现该脚一直悬空、BOM 无定频电阻，频点无定义。
+                ("U1", "FREQ", FREQ),
                 ("U1", "#9", GND),
                 ("L1", "1", SW), ("L1", "2", VOUT),
                 ("D1", "K", SW), ("D1", "A", GND),
@@ -2246,6 +2253,7 @@ class LcedaBackend:
                 ("C_BST", "1", BST), ("C_BST", "2", SW),
                 ("R_COMP", "1", COMP), ("R_COMP", "2", COMP_MID),
                 ("C_COMP", "1", COMP_MID), ("C_COMP", "2", GND),
+                ("R_FREQ", "1", FREQ), ("R_FREQ", "2", GND),
                 ("C_IN", "1", VIN), ("C_IN", "2", GND),
                 ("C_OUT", "1", VOUT), ("C_OUT", "2", GND),
             ]
@@ -2780,9 +2788,41 @@ class LcedaBackend:
                 pcb_res["archive"] = {"ok": None, "skipped": True,
                                       "unknown": "WISHCAST_PROJECT_ARCHIVE_CHECK=0"}
 
+        # 电路仿真核对（2027-01-02）：MP1584 降压板交 ngspice 跑峰值电流模式行为模型，
+        # 核对直流工作点（输出平均电压 ±5%）、电感峰值电流（<4.7A）与输出纹波量级。
+        # 三态：ok=False 进交付拦截；跑不了（没装 ngspice / 求解失败）只记 unknown；
+        # 其它拓扑没有行为模型，不调用（不拿假模型凑数）。
+        if os.environ.get("WISHCAST_SPICE_CHECK", "1") != "0":
+            _sp_parts = " ".join(str(b.get("part") or "") + " " + str(b.get("value") or "")
+                                 for b in bom).upper()
+            if "MP1584" in _sp_parts:
+                _ts = time.monotonic()
+                _progress("电路仿真核对：ngspice 跑 MP1584 峰值电流模式行为模型（约 20 秒）")
+                _sr = simulate_mp1584(
+                    bom,
+                    getattr(spec.power, "input_voltage_v", None),
+                    getattr(spec.power, "output_voltage_v", None),
+                    getattr(spec.power, "output_current_a", None),
+                    out_dir=out_dir)
+                _sr["ms"] = int((time.monotonic() - _ts) * 1000)
+                result["spice"] = _sr
+                if _sr.get("ok") is True:
+                    _sm = _sr.get("measured") or {}
+                    _progress(f"电路仿真通过：输出 {_sm.get('vout_avg_v')}V"
+                              f"（{_sm.get('vout_err_pct'):+}%）· 纹波 {_sm.get('ripple_mvpp')}mVpp"
+                              f" · 电感峰值 {_sm.get('il_peak_a')}A")
+                elif _sr.get("ok") is False:
+                    _progress("电路仿真未通过：" + "；".join(_sr.get("issues") or []))
+                else:
+                    _progress(f"电路仿真未判定：{_sr.get('unknown') or '无结果'}")
+        else:
+            result["spice"] = {"ok": None, "skipped": True,
+                               "unknown": "WISHCAST_SPICE_CHECK=0"}
+
         return {
             "backend": "lceda",
             "simulated": False,
+            "spice": result.get("spice"),
             "session": sid,
             "project_uuid": result.get("projectUuid"),
             "project_name": proj_name,
