@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import csv
 import glob as _glob
@@ -86,6 +87,7 @@ _REPAIR_ONLY_JS = (_JS_DIR / "repair_only.js").read_text(encoding="utf-8")
 _REVISE_STEP0_JS = (_JS_DIR / "revise_step0.js").read_text(encoding="utf-8")
 _PCB_STAGE_JS = (_JS_DIR / "pcb_stage.js").read_text(encoding="utf-8")
 _NC_JS = (_JS_DIR / "no_connect.js").read_text(encoding="utf-8")
+_PCB_PREVIEW_JS = (_JS_DIR / "pcb_preview.js").read_text(encoding="utf-8")
 
 
 def _render_js(template: str, cfg: dict, *, step0: str = "", repair_scope: str = "pc.items") -> str:
@@ -2746,6 +2748,21 @@ class LcedaBackend:
                         spec=spec)
                 _pcb_v = (result.get("pcb") or {}).get("verdict")
                 _progress(f"PCB 阶段结束（{time.monotonic() - _tp:.0f}s，verdict={_pcb_v}）")
+                # 板图预览：PCB 阶段结束后 PCB 画布还在当前会话里，顺手抓一张真实渲染图
+                # （board_preview.png）给前端"愿望达成"页展示。失败只记原因，不改交付结论。
+                if (isinstance(result.get("pcb"), dict)
+                        and not result["pcb"].get("error")
+                        and os.environ.get("WISHCAST_PCB_PREVIEW", "1") != "0"):
+                    _t_pv = time.monotonic()
+                    _progress("板图预览：适配全板并抓取 PCB 画布渲染（约 15 秒）")
+                    _pv = self._capture_pcb_preview(sid, result["projectUuid"], out_dir)
+                    result["pcb"]["preview"] = _pv
+                    if _pv.get("ok"):
+                        _progress(f"板图预览已抓取：board_preview.png"
+                                  f"（{int(_pv.get('bytes') or 0) // 1024} KB，"
+                                  f"{time.monotonic() - _t_pv:.1f}s）")
+                    else:
+                        _progress(f"板图预览未抓到（不影响交付）：{_pv.get('error')}")
         finally:
             self.close_session(sid)
 
@@ -2943,6 +2960,46 @@ class LcedaBackend:
             "pcb_error": (result.get("pcb") or {}).get("error"),
             "note": "工程、原理图、元件均为 EDA 真实对象；bom.csv 由本工具选型结果生成。",
         }
+
+    def _capture_pcb_preview(self, sid: str, project_uuid: str | None,
+                             out_dir: Path | str, timeout: int = 90) -> dict[str, Any]:
+        """抓取真实 PCB 画布渲染为 out_dir/board_preview.png（失败不抛，只返回原因）。
+
+        必须在 PCB 阶段跑完、会话关闭之前调用。图像由 JS 侧以 base64 回传
+        （工程打开后 EDA 文件系统对外部目录写入受限），Python 解码校验 PNG 头再落盘。
+        """
+        res: dict[str, Any] = {"ok": False, "file": "board_preview.png"}
+        t0 = time.monotonic()
+        try:
+            if not project_uuid:
+                res["error"] = "缺少工程 UUID"
+                return res
+            code = _PCB_PREVIEW_JS.replace("%PROJECT%", json.dumps(str(project_uuid)))
+            raw = self.invoke(sid, code, timeout=timeout)
+            b64 = raw.get("b64") or ""
+            if not b64:
+                res["error"] = str(raw.get("error") or raw.get("imgErr")
+                                   or raw.get("tabErr") or "画布未返回图像")
+                return res
+            try:
+                data = base64.b64decode(b64, validate=True)
+            except Exception as exc:  # noqa: BLE001
+                res["error"] = f"图像数据解码失败：{type(exc).__name__}"
+                return res
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                res["error"] = "返回数据不是 PNG"
+                return res
+            p = Path(out_dir) / "board_preview.png"
+            p.write_bytes(data)
+            res.update({"ok": True, "path": str(p), "bytes": len(data)})
+            if raw.get("size") and int(raw["size"]) != len(data):
+                res["note"] = f"JS 侧 size={raw['size']} 与落盘字节数不一致"
+            return res
+        except Exception as exc:  # noqa: BLE001
+            res["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            return res
+        finally:
+            res["ms"] = int((time.monotonic() - t0) * 1000)
 
     def _mark_no_connect(self, sid: str, result: dict[str, Any],
                          allow_pins: list[dict[str, Any]]) -> dict[str, Any]:

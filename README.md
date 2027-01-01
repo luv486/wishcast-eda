@@ -523,7 +523,7 @@ HUB 芯片选型、没有差分线布线、没有 ESD 保护规则——**对齐
 
 ## 本地前端（单页 Web，`python -m wishcast.web`）
 
-不想敲命令时，浏览器里走同一条链路：**输入 → 预检四分支 → 生成（实时进度）→ 报告**。
+不想敲命令时，浏览器里走同一条链路：**说一句愿望 →（需要时确认）→ 生成（分阶段进度）→ 看板子 → 再改一版**。
 前后端都只用标准库（`wishcast/web.py` + `wishcast/webui/index.html`），零第三方依赖：
 
 ```bash
@@ -531,24 +531,36 @@ python -m wishcast.web                  # 默认 127.0.0.1:8765，自动开浏�
 python -m wishcast.web --port 8790 --no-browser --runs-dir D:/ai_work/tmp/web_runs
 ```
 
-- 预检直接调 `api.preflight`，四个 verdict 各有各的界面：
-  `ready` 只有「开始生成」；`needs_align` 列出缺的参数（label + why），给「按默认值生成 / 改需求」；
-  `partial` 列出超能力项与能做的板型，给「生成能做的部分」；`unsupported` 不给生成按钮，只给能力边界和怎么改需求。
-- 生成走子进程 `python -m wishcast ...`（逐行读 stderr 的进度），页面 0.8 秒轮询一次；后端可选
-  `lceda`（真机）或 `mock`（离线），可取消勾选「生成 PCB」。
-- 报告直接读落盘的 `delivery.json / checks.json / bom_effective.json / eda_project.json`：
-  状态徽章（达成 / 有缺陷 / 未判定 / 模拟达成）、阻断/待确认/未验证/未覆盖清单、证据摘要
-  （引脚复核、工程包自检）、仿真指标卡、规则校验表、BOM 表、产物区（含 mock 的板图预览 SVG）。
-- 产物区里点文件名是**页内弹层查看**（json 自动格式化、csv 变表格、svg/png 直接显示、其余文本原样看），
-  弹层里可「下载」/「打开所在文件夹」；压缩包等二进制文件点一下直接下载；
-  「打开输出文件夹」按钮让资源管理器直接打开 `out/web_runs/<任务号>/`。
+- **一句话直接许愿**：按 Enter 或点「许愿」→ 预检。`ready` 不再让你点第二次（直接开跑）；
+  `needs_align` / `partial` 才出一张轻量确认卡（缺什么 / 超出什么，可选「按默认值做」或「我改一下」）；
+  `unsupported` 不给生成按钮，只给能力边界和几条能直接点的示例。后端与是否画 PCB 收在右上角
+  「高级选项」里，默认真机 + PCB，平时不用碰。
+- **进行中分阶段**：把日志归并成「读懂需求 → 原理图 → PCB → 自检与仿真 → 验收」的步骤条，
+  配一句人话状态和已用时间；原始日志折叠在「原始日志」里。
+- **结果首屏先给结论**：一句话说清这块板是什么（如 12V 输入、3.3V/0.5A 输出的开关降压电源板），
+  配真实板图预览，再加关键数字卡（输出/纹波/效率/电气规则/器件数/板子尺寸）与主操作
+  （下载 `manufacturing/gerber.zip`、打开输出文件夹）。交付清单、证据摘要、仿真明细、
+  电气规则表、BOM、工程信息、全部文件都收在下方「技术报告」折叠区里。
+- **板图预览**：`lceda` 真机在 PCB 阶段结束后、关会话前用 `zoomToAllPrimitives` +
+  `getCurrentRenderedAreaImage` 抓真实 2D 画布存为 `board_preview.png`（约 15 s，失败只记原因、
+  不影响交付；`WISHCAST_PCB_PREVIEW=0` 可关；3D 光追在 headless 下不可用，实测 180 s 超时未采用）。
+  `mock` 后端仍用 `board_preview.svg` 示意图。
+- **改一版（追改）**：结果页底部有「不满意？直接跟我说想怎么改」——输入或点候选 chip
+  （如「输出改成 5V」「电流改成 1A」）。前端把这句话和 `from_job` 发给 `/api/generate`，
+  `web.compose_revision_wish` 把口语合进上一版 `spec.json` 成完整需求（只认数值改写；
+  出现「加个指示灯」这类额外诉求会直接拒并说明）。之后怎么跑由 `web.cli_revise_from` 决定：
+  离线 `mock` 走 CLI `--revise-from` 增量改版（新任务落新目录，只换受影响的器件，结果页展示
+  「只动了哪几颗、其余沿用」）；真机 `lceda` 的增量改版只换原理图元件、不重画 PCB 也不出新制造
+  文件（结果页会变成「改完没有板图、没有 gerber」），所以真机追改**整板重出一版**（约 100 s，
+  板图预览、gerber、仿真都有）。目前只支持 `buck`/`boost` 电源板按电压/电流追改，其它板型请重新许愿。
+- 产物里点文件名仍是**页内弹层查看**（json 自动格式化、csv 变表格、png/svg 直接显示、其余文本原样看），
+  弹层里可「下载」/「打开所在文件夹」；压缩包等二进制文件点一下直接下载。
 - 端点：`GET /`、`GET /api/health`、`POST /api/preflight {wish}`、
-  `POST /api/generate {wish, backend, pcb}` → `{id}`、`GET /api/job/<id>`、
-  `GET /api/job/<id>/artifact?name=…[&download=1]`（只允许产物目录内的文件，穿越一律 404）、
+  `POST /api/generate {wish, backend?, pcb?, out?, from_job?}` → 任务快照（含 `id`、`wish`、`followup`、`from_job`）、
+  `GET /api/job/<id>`、`GET /api/job/<id>/artifact?name=…[&download=1]`（只允许产物目录内的文件，穿越一律 404）、
   `POST /api/job/<id>/open-dir`（在系统文件管理器里打开该次输出目录）。
-- 每次生成的产物落在 `out/web_runs/<任务号>/`（`.gitignore` 已忽略，D 盘）。任务表在内存里，
-  地址栏带 `#job=<任务号>` 可直接回看该次结果（服务重启后也能按任务号读回磁盘产物，只是日志为空）；
-  进程内新跑的任务刷新不丢。
+- 每次生成的产物落在 `out/web_runs/<任务号>/`（`.gitignore` 已忽略，D 盘）。任务表只在内存里，
+  地址栏带 `#job=<任务号>` 可直接回看该次结果（服务重启后也能按任务号读回磁盘产物，日志为空）。
 - 只绑 `127.0.0.1`、无鉴权，别把端口暴露到公网。
 
 ## 一键验收

@@ -87,6 +87,92 @@ class TestCollectResult(unittest.TestCase):
         self.assertEqual(res["files"], [])
         self.assertIsNone(res["state"])
 
+    def test_preview_prefers_real_png_over_mock_svg(self):
+        (self.dir / "board_preview.svg").write_text("<svg/>", encoding="utf-8")
+        res = web._collect_result(self.dir, 0, "")
+        self.assertEqual(res["preview"], "board_preview.svg")
+        (self.dir / "board_preview.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        res = web._collect_result(self.dir, 0, "")
+        self.assertEqual(res["preview"], "board_preview.png")
+
+    def test_revision_report_collected(self):
+        (self.dir / "revision_report.json").write_text(json.dumps({
+            "verdict": "incremental", "changed_refs": ["R_FB1", "R_FB2"],
+            "reused_refs": ["U1", "L1"], "reuse_ratio": 0.5,
+            "diff": {"components": {"changed": [{"ref": "R_FB2", "fields": {"value": {"from": "24k", "to": "8.2k"}}}]}},
+        }, ensure_ascii=False), encoding="utf-8")
+        res = web._collect_result(self.dir, 0, "")
+        rv = res["revision"]
+        self.assertEqual(rv["verdict"], "incremental")
+        self.assertEqual(rv["changed_refs"], ["R_FB1", "R_FB2"])
+        self.assertEqual(rv["reused_refs"], ["U1", "L1"])
+        self.assertEqual(rv["diff"]["components"]["changed"][0]["ref"], "R_FB2")
+
+    def test_revision_plan_fallback(self):
+        (self.dir / "revision_plan.json").write_text(json.dumps({
+            "verdict": "incremental",
+            "subgraph": {"changed_refs": ["R_FB1"], "preserved_refs": ["U1", "C_IN"],
+                         "affected_nets": ["FB"], "reuse_ratio": 0.67},
+        }, ensure_ascii=False), encoding="utf-8")
+        res = web._collect_result(self.dir, 0, "")
+        self.assertEqual(res["revision"]["changed_refs"], ["R_FB1"])
+        self.assertEqual(res["revision"]["affected_nets"], ["FB"])
+        self.assertEqual(res["revision"]["reuse_ratio"], 0.67)
+
+
+class TestComposeRevisionWish(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from wishcast.parser import parse_wish
+        cls.parse = staticmethod(parse_wish)
+        cls.buck = parse_wish("12V输入，3.3V/500mA稳压输出").to_dict()
+        cls.boost = parse_wish("5V输入，12V/1A升压输出").to_dict()
+        cls.timer = parse_wish("锂电池供电的555呼吸灯板").to_dict()
+
+    def _ok(self, base, text, want):
+        got = web.compose_revision_wish(base, text)
+        self.assertEqual(got, want, text)
+        return got
+
+    def test_voltage_current_rewrites(self):
+        self._ok(self.buck, "输出改成5V", "12V输入，5V/0.5A稳压输出")
+        self._ok(self.buck, "输出改成 5V", "12V输入，5V/0.5A稳压输出")
+        self._ok(self.buck, "改成5V", "12V输入，5V/0.5A稳压输出")
+        self._ok(self.buck, "把电流改成 1A", "12V输入，3.3V/1A稳压输出")
+        self._ok(self.buck, "电流加到1A", "12V输入，3.3V/1A稳压输出")
+        self._ok(self.buck, "输出改成5V，电流1A", "12V输入，5V/1A稳压输出")
+        self._ok(self.buck, "输入改成24V", "24V输入，3.3V/0.5A稳压输出")
+        self._ok(self.buck, "12V转5V", "12V输入，5V/0.5A稳压输出")
+        self._ok(self.boost, "输出改成9V", "5V输入，9V/1A升压输出")
+        self._ok(self.buck, "输出改成 5V 也可以", "12V输入，5V/0.5A稳压输出")
+
+    def test_vout_over_vin_becomes_boost_and_parses(self):
+        got = web.compose_revision_wish(self.buck, "输出改成15V")
+        self.assertEqual(got, "12V输入，15V/0.5A升压输出")
+        sp = self.parse(got)
+        self.assertEqual(sp.board_type, "boost")
+        self.assertEqual((sp.power.input_voltage_v, sp.power.output_voltage_v,
+                          sp.power.output_current_a), (12.0, 15.0, 0.5))
+
+    def test_rejects_unrelated_or_ambiguous_requests(self):
+        for text in ("", "   ", "输出", "加个LED指示灯", "输出改成5V，加个指示灯",
+                     "USB供电", "输出改成500mV", "输出", "电流改成1A 2A"):
+            with self.assertRaises(ValueError, msg=text):
+                web.compose_revision_wish(self.buck, text)
+
+    def test_rejects_non_power_board_and_equal_voltage(self):
+        with self.assertRaises(ValueError) as cm:
+            web.compose_revision_wish(self.timer, "输出改成5V")
+        self.assertIn("重新许愿", str(cm.exception))
+        with self.assertRaises(ValueError) as cm:
+            web.compose_revision_wish(self.buck, "输入改成3.3V")
+        self.assertIn("不能一样", str(cm.exception))
+
+    def test_cli_revise_from_only_for_mock(self):
+        # 真机增量改版不重画 PCB/不出制造文件，追改要整板重出；离线模拟仍走增量
+        self.assertEqual(web.cli_revise_from("mock", "D:/out/base"), "D:/out/base")
+        self.assertIsNone(web.cli_revise_from("lceda", "D:/out/base"))
+
 
 class TestHttpApi(unittest.TestCase):
     @classmethod
@@ -117,8 +203,9 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
         txt = raw.decode("utf-8")
-        for key in ("预检", "开始生成", "/api/preflight", "/api/generate",
-                    "file-modal", "/open-dir", "打开输出文件夹"):
+        for key in ("许愿", "说一句话", "/api/preflight", "/api/generate",
+                    "file-modal", "/open-dir", "打开输出文件夹",
+                    "job-steps", "followup", "改一版", "没有拿到结论"):
             self.assertIn(key, txt)
 
     def test_health(self):
@@ -201,6 +288,51 @@ class TestHttpApi(unittest.TestCase):
         self.assertIsNone(res["state"])
         log = "\n".join(done["lines"])
         self.assertIn("拒绝", log)
+
+    # ---- 许愿式追改：在上一版上"输出改成 5V" ----
+
+    def test_mock_followup_revise_flow(self):
+        base = self._json("POST", "/api/generate",
+                          {"wish": "12V输入，3.3V/500mA稳压输出", "backend": "mock", "pcb": False})
+        done1 = self._wait(base["id"])
+        self.assertEqual(done1["exit"], 0, "\n".join(done1["lines"][-10:]))
+
+        snap = self._json("POST", "/api/generate",
+                          {"wish": "输出改成5V", "backend": "mock", "pcb": False,
+                           "from_job": base["id"]})
+        self.assertEqual(snap["wish"], "12V输入，5V/0.5A稳压输出")
+        self.assertEqual(snap["followup"], "输出改成5V")
+        self.assertEqual(snap["from_job"], base["id"])
+        self.assertEqual(snap["base_wish"], "12V输入，3.3V/500mA稳压输出")
+        self.assertNotEqual(snap["out_dir"], done1["out_dir"], "改版必须落在新目录")
+
+        done2 = self._wait(snap["id"])
+        self.assertEqual(done2["exit"], 0, "\n".join(done2["lines"][-15:]))
+        res = done2["result"]
+        rv = res["revision"]
+        self.assertEqual(rv["verdict"], "incremental")
+        self.assertEqual(rv["changed_refs"], ["R_FB1", "R_FB2"])
+        changed = {c["ref"]: c["fields"]["value"] for c in rv["diff"]["components"]["changed"]}
+        self.assertEqual(changed["R_FB1"], {"from": "75k", "to": "43k"})
+        self.assertEqual(changed["R_FB2"], {"from": "24k", "to": "8.2k"})
+        bom = {b["ref"]: b["value"] for b in res["bom"]}
+        self.assertEqual(bom["R_FB1"], "43k")
+        self.assertEqual(bom["R_FB2"], "8.2k")
+        self.assertEqual(len(res["bom"]), 11)
+
+    def test_followup_rejects_bad_text_and_missing_base(self):
+        self._json("POST", "/api/generate",
+                   {"wish": "输出改成5V", "backend": "mock", "from_job": "nope_ut"}, want=404)
+        base = self._json("POST", "/api/generate",
+                          {"wish": "12V输入，3.3V/500mA稳压输出", "backend": "mock", "pcb": False})
+        self._wait(base["id"])
+        j = self._json("POST", "/api/generate",
+                       {"wish": "输出改成5V，加个指示灯", "backend": "mock", "from_job": base["id"]},
+                       want=400)
+        self.assertIn("只听得懂", j["error"])
+        j = self._json("POST", "/api/generate",
+                       {"wish": "输出改成 5V", "backend": "mock", "from_job": "nope_ut"}, want=404)
+        self.assertIn("上一版", j["error"])
 
     # ---- 文件查看器 / 打开输出文件夹 ----
 

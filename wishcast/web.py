@@ -9,7 +9,10 @@
   GET  /                              单页应用（wishcast/webui/index.html）
   GET  /api/health                    {ok, version, runs_dir}
   POST /api/preflight  {wish}         预检 JSON（ready/needs_align/partial/unsupported）
-  POST /api/generate   {wish, backend?="lceda", pcb?=true, out?} -> {job}
+  POST /api/generate   {wish, backend?="lceda", pcb?=true, out?, from_job?} -> {job}
+                                      from_job：在上一版任务上按口语追改（输出改成 5V 等），
+                                      Python 把口语合进上一版参数后重新生成一版；
+                                      离线 mock 走 CLI `--revise-from` 增量改版，真机整板重出
   GET  /api/job/<id>                  进度 / 日志 / 结果（轮询）
   GET  /api/job/<id>/artifact?name=   读取该次产物目录里的文件（防目录穿越；&download=1 强制下载）
   POST /api/job/<id>/open-dir         在系统文件管理器里打开该次产物目录
@@ -88,7 +91,13 @@ def _collect_result(out_dir: Path, code: int, log_text: str) -> dict[str, Any]:
     eda = res.get("eda") if isinstance(res.get("eda"), dict) else {}
     res["spice"] = eda.get("spice_check")
     res["archive_check"] = eda.get("pcb_archive_check")
-    res["preview"] = "board_preview.svg" if (out_dir / "board_preview.svg").is_file() else None
+    # 真实板图优先（lceda 后端的 pcb 阶段抓的 board_preview.png），mock 的示意图兜底
+    if (out_dir / "board_preview.png").is_file():
+        res["preview"] = "board_preview.png"
+    elif (out_dir / "board_preview.svg").is_file():
+        res["preview"] = "board_preview.svg"
+    else:
+        res["preview"] = None
     res["files"] = _list_files(out_dir)
     # 立创编号以 EDA 侧定位结果为准（bom_effective.json 里部分行 lcsc 为 null，
     # 真正按值+封装查到的编号写在 bom_lcsc.json：ref -> lcsc）
@@ -97,7 +106,30 @@ def _collect_result(out_dir: Path, code: int, log_text: str) -> dict[str, Any]:
         if isinstance(row, dict) and row.get("ref") and row.get("lcsc"):
             lcsc_map[str(row["ref"])] = str(row["lcsc"])
     res["lcsc_map"] = lcsc_map
+    # 改版信息（--revise-from 的产物）：前端用它展示"这一版只动了哪几颗、其余不变"
+    rev_rep = _read_json_obj(out_dir / "revision_report.json")
+    rev_plan = _read_json_obj(out_dir / "revision_plan.json")
+    if rev_rep or rev_plan:
+        sub = rev_plan.get("subgraph") if isinstance(rev_plan.get("subgraph"), dict) else {}
+        res["revision"] = {
+            "verdict": rev_rep.get("verdict") or rev_plan.get("verdict"),
+            "changed_refs": rev_rep.get("changed_refs") or sub.get("changed_refs") or [],
+            "reused_refs": rev_rep.get("reused_refs") or sub.get("preserved_refs") or [],
+            "affected_nets": rev_rep.get("affected_nets") or sub.get("affected_nets") or [],
+            "reuse_ratio": rev_rep.get("reuse_ratio") or sub.get("reuse_ratio"),
+            "diff": rev_rep.get("diff"),
+            "note": rev_rep.get("note") or "",
+            "simulated": bool(rev_rep.get("simulated")),
+        }
     return res
+
+
+def _read_json_obj(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _read_json_list(path: Path) -> list[Any]:
@@ -106,6 +138,141 @@ def _read_json_list(path: Path) -> list[Any]:
     except Exception:
         return []
     return data if isinstance(data, list) else []
+
+
+# ---------------------------------------------------------------- 追改：口语 -> 完整需求
+#
+# "许愿式"体验的关键一环是改一版不用重新写整句：用户看着上一版说
+# "输出改成 5V" / "电流加到 1A"，前端把这句话交给这里，和上一版 spec 合成
+# 一句完整需求，再交给 CLI 重出一版（mock 走 `--revise-from` 增量改版；
+# 真机走整板重出，见 cli_revise_from）。
+#
+# 只做确定性的数值抽取，不做语义猜测：抽不出、听出额外要求（加器件/换功能）
+# 就明确报错让用户改说法，绝不悄悄忽略半句话当没听见。
+
+_RE_VOLT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:v(?:olts?)?|伏特|伏)(?![a-z])", re.I)
+_RE_CURR = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:毫安|安培|ma|amps?|安|a)(?![a-z])", re.I)
+_ALLOWED_WORDS = (
+    "改成", "改为", "改到", "调到", "调成", "变成", "输出", "输入", "电流", "电压",
+    "升压", "降压", "稳压", "供电", "毫安", "安培", "可以", "也行", "帮我", "一下",
+    "加到", "升到", "提到", "提高到", "降到", "降为", "减到", "减为", "上调到", "下调到",
+    "增加", "减少", "增大", "减小", "提高", "降低", "上调", "下调", "加",
+    "换", "转", "到", "为", "改", "调", "变", "把", "将", "要", "只", "的", "了",
+    "板", "和", "跟", "与", "及", "个", "吧", "呢", "啊", "嘛", "也", "就", "请",
+    "我", "它", "伏",
+)
+_RE_ALLOWED = re.compile("|".join(map(re.escape, sorted(_ALLOWED_WORDS, key=len, reverse=True))))
+
+
+def _num_str(v: float) -> str:
+    s = f"{float(v):.3f}".rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def compose_revision_wish(base_spec: dict[str, Any], followup: str) -> str:
+    """把追改口语（"输出改成 5V"）合进上一版 spec，返回完整需求句。
+
+    失败抛 ValueError，message 直接给用户看。只支持 buck/boost 电源板的
+    输入/输出电压与输出电流改写；其它板型/额外要求明确拒绝。
+    """
+    text = (followup or "").strip()
+    if not text:
+        raise ValueError("说说想怎么改，比如：输出改成 5V / 电流改成 1A")
+    base_type = str((base_spec or {}).get("board_type") or "")
+    if base_type not in ("buck", "boost"):
+        raise ValueError("这块板还听不懂按参数追改；想换需求请直接在上面重新许愿")
+    pw = (base_spec or {}).get("power") or {}
+    try:
+        vin0 = float(pw["input_voltage_v"])
+        vout0 = float(pw["output_voltage_v"])
+        iout0 = float(pw["output_current_a"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("上一版缺少电压/电流参数，没法在它上面改；请重新许愿") from None
+
+    low = text.lower()
+    spans: list[tuple[int, int]] = []
+    new_vin: float | None = None
+    new_vout: float | None = None
+    new_iout: float | None = None
+
+    volts = list(_RE_VOLT.finditer(low))
+    if len(volts) > 2:
+        raise ValueError("一次只说一个电压吧，比如：输出改成 5V")
+    if len(volts) == 2:
+        vin0_guess, vout0_guess = float(volts[0].group(1)), float(volts[1].group(1))
+        # 明确带"输入/输出"就按标注，否则按“输入在前输出在后”（如 12V转5V）
+        roles = []
+        for m in volts:
+            ctx = low[max(0, m.start() - 5):m.end() + 5]
+            roles.append("in" if ("输入" in ctx or "供电" in ctx) else
+                         ("out" if "输出" in ctx else ""))
+        if roles == ["in", "out"] or roles == ["", ""]:
+            new_vin, new_vout = vin0_guess, vout0_guess
+        elif roles == ["out", "in"]:
+            new_vout, new_vin = vin0_guess, vout0_guess
+        else:
+            raise ValueError("没分清哪个是输入、哪个是输出，加个词试试：输入 12V，输出 5V")
+        spans += [m.span() for m in volts]
+    elif len(volts) == 1:
+        m = volts[0]
+        val = float(m.group(1))
+        ctx = low[max(0, m.start() - 5):m.end() + 5]
+        if "输入" in ctx and "输出" not in ctx:
+            new_vin = val
+        else:
+            new_vout = val
+        spans.append(m.span())
+
+    currs = list(_RE_CURR.finditer(low))
+    if currs:
+        vals = {round(float(m.group(1)) / (1000.0 if m.group(0).strip().lower().endswith(("ma", "毫安")) else 1.0), 6)
+                for m in currs}
+        if len(vals) > 1:
+            raise ValueError("一次只说一个电流吧，比如：电流改成 1A")
+        m = currs[0]
+        if "输入" in low[max(0, m.start() - 5):m.end() + 5]:
+            raise ValueError("现在只能改输出电流，输入电流不归它管")
+        new_iout = vals.pop()
+        spans += [m.span() for m in currs]
+
+    # 剩余文字：只允许连接词，出现别的诉求（加器件、换功能）就明说做不来
+    rest = list(low)
+    for a, b in spans:
+        for i in range(a, b):
+            rest[i] = " "
+    leftover = _RE_ALLOWED.sub("", "".join(rest))
+    leftover = re.sub(r"[\s,，;；.。:：!！?？、/]+", "", leftover)
+    if new_vin is None and new_vout is None and new_iout is None:
+        if leftover:
+            if re.search(r"\d", leftover):
+                raise ValueError("没听出要改的数值：电压用 V、电流用 A，比如：输出改成 5V")
+            raise ValueError(f"现在只听得懂改电压/电流，这句话里没听出要改什么：「{leftover}」")
+        raise ValueError("没听出要改什么，试试：输出改成 5V / 电流改成 1A")
+    if leftover:
+        if re.search(r"\d", leftover):
+            raise ValueError("数字要带单位（V 或 A），比如：输出改成 5V")
+        raise ValueError(f"现在只听得懂改电压/电流，其它改动还做不了：「{leftover}」。"
+                         "可以换种说法只改数值，或者回上面重新许个愿")
+
+    vin = vin0 if new_vin is None else new_vin
+    vout = vout0 if new_vout is None else new_vout
+    iout = iout0 if new_iout is None else new_iout
+    if vin <= 0 or vout <= 0 or iout <= 0:
+        raise ValueError("电压电流都要是正数")
+    if abs(vin - vout) < 1e-9:
+        raise ValueError("输入和输出不能一样；想要隔离电源这类需求当前还做不来")
+    topo = "升压" if vout > vin else "稳压"
+    wish = f"{_num_str(vin)}V输入，{_num_str(vout)}V/{_num_str(iout)}A{topo}输出"
+
+    from .parser import parse_wish
+    sp = parse_wish(wish)
+    p = sp.power
+    got = (p.input_voltage_v, p.output_voltage_v, p.output_current_a)
+    if any(g is None or abs(float(g) - want) > 1e-6
+           for g, want in zip(got, (vin, vout, iout))):
+        raise ValueError("没能把这句话合进原需求，换个说法试试：输出改成 5V")
+    return wish
 
 
 def _job_id() -> str:
@@ -127,13 +294,33 @@ def _snapshot(job: dict[str, Any]) -> dict[str, Any]:
         "lines": list(job["lines"]),
         "error": job.get("error"),
         "result": job.get("result"),
+        "followup": job.get("followup"),
+        "from_job": job.get("from_job"),
+        "base_wish": job.get("base_wish") or "",
     }
     return snap
 
 
+def cli_revise_from(backend: str, base_out_dir: str) -> str | None:
+    """追改时是否给 CLI 传 `--revise-from`（增量改版）。
+
+    真机（lceda）的增量改版只在已有工程上换原理图元件，不重画 PCB、不出新制造
+    文件，页面上就成了"改完了却没有板图和 gerber"；所以真机追改整板重出一版
+    （约 1~2 分钟，板图画出来、gerber 也能下）。离线模拟（mock）仍走增量改版，
+    保留"只动受影响器件、其余沿用"的差异。
+    """
+    return str(base_out_dir) if backend == "mock" else None
+
+
 def start_job(wish: str, *, backend: str = "lceda", pcb: bool = True,
-              out: str | None = None, runs_dir: Path | None = None) -> dict[str, Any]:
-    """起一次生成（子进程 `python -m wishcast`）。返回任务快照。"""
+              out: str | None = None, runs_dir: Path | None = None,
+              revise_from: str | None = None, followup: str | None = None,
+              from_job: str | None = None, base_wish: str = "") -> dict[str, Any]:
+    """起一次生成（子进程 `python -m wishcast`）。返回任务快照。
+
+    revise_from 非空时给 CLI 追加 `--revise-from <上一版产物目录>`（增量改版）；
+    wish 必须是已经合好的完整需求（见 compose_revision_wish）。
+    """
     wish = (wish or "").strip()
     if not wish:
         raise ValueError("需求文本不能为空")
@@ -149,6 +336,8 @@ def start_job(wish: str, *, backend: str = "lceda", pcb: bool = True,
             "--out", str(out_dir), "--backend", backend]
     if not pcb:
         argv.append("--no-pcb")
+    if revise_from:
+        argv += ["--revise-from", str(Path(revise_from).resolve())]
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"
@@ -159,6 +348,7 @@ def start_job(wish: str, *, backend: str = "lceda", pcb: bool = True,
         "out_dir": out_dir, "status": "running", "exit": None,
         "t0": time.time(), "t_end": None, "lines": [], "result": None,
         "error": None, "proc": None,
+        "followup": followup, "from_job": from_job, "base_wish": base_wish or "",
     }
     try:
         proc = subprocess.Popen(
@@ -412,10 +602,37 @@ class _Handler(BaseHTTPRequestHandler):
             backend = str(data.get("backend") or "lceda").strip()
             pcb = bool(data.get("pcb", True))
             out = data.get("out") or None
+            from_job = str(data.get("from_job") or "").strip() or None
+            revise_from = None
+            followup = None
+            base_wish = ""
+            if from_job:
+                base = self._load_job(from_job)
+                if not base:
+                    self._json({"error": "上一版任务不存在，没法在它上面改"}, 404)
+                    return
+                if base.get("status") != "done":
+                    self._json({"error": "上一版还在生成，等它跑完再改"}, 400)
+                    return
+                base_spec = _read_json_obj(Path(base["out_dir"]) / "spec.json")
+                if not base_spec:
+                    self._json({"error": "上一版缺少 spec.json，没法追改；请重新许愿"}, 400)
+                    return
+                try:
+                    wish = compose_revision_wish(base_spec, wish)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                revise_from = cli_revise_from(backend, str(base["out_dir"]))
+                followup = str(data.get("wish") or "").strip()
+                base_wish = str(base_spec.get("raw_text") or base.get("wish") or "")
+                out = None  # 改版一律新建任务目录，绝不覆盖上一版
             try:
                 snap = start_job(wish, backend=backend, pcb=pcb,
                                  out=str(out) if out else None,
-                                 runs_dir=self._runs_dir)
+                                 runs_dir=self._runs_dir,
+                                 revise_from=revise_from, followup=followup,
+                                 from_job=from_job, base_wish=base_wish)
             except ValueError as exc:
                 self._json({"error": str(exc)}, 400)
                 return
