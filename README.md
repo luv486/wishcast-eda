@@ -538,12 +538,17 @@ python -m wishcast.web --port 8790 --no-browser --runs-dir D:/ai_work/tmp/web_ru
   `lceda`（真机）或 `mock`（离线），可取消勾选「生成 PCB」。
 - 报告直接读落盘的 `delivery.json / checks.json / bom_effective.json / eda_project.json`：
   状态徽章（达成 / 有缺陷 / 未判定 / 模拟达成）、阻断/待确认/未验证/未覆盖清单、证据摘要
-  （引脚复核、工程包自检）、仿真指标卡、规则校验表、BOM 表、产物文件下载（含 mock 的板图预览 SVG）。
+  （引脚复核、工程包自检）、仿真指标卡、规则校验表、BOM 表、产物区（含 mock 的板图预览 SVG）。
+- 产物区里点文件名是**页内弹层查看**（json 自动格式化、csv 变表格、svg/png 直接显示、其余文本原样看），
+  弹层里可「下载」/「打开所在文件夹」；压缩包等二进制文件点一下直接下载；
+  「打开输出文件夹」按钮让资源管理器直接打开 `out/web_runs/<任务号>/`。
 - 端点：`GET /`、`GET /api/health`、`POST /api/preflight {wish}`、
   `POST /api/generate {wish, backend, pcb}` → `{id}`、`GET /api/job/<id>`、
-  `GET /api/job/<id>/artifact?name=…`（只允许产物目录内的文件，穿越一律 404）。
-- 每次生成的产物落在 `out/web_runs/<任务号>/`（`.gitignore` 已忽略，D 盘）。任务表只在内存里：
-  重启服务后看不到历史任务的进度/结果，但产物目录还在，可重跑或用 CLI 读。
+  `GET /api/job/<id>/artifact?name=…[&download=1]`（只允许产物目录内的文件，穿越一律 404）、
+  `POST /api/job/<id>/open-dir`（在系统文件管理器里打开该次输出目录）。
+- 每次生成的产物落在 `out/web_runs/<任务号>/`（`.gitignore` 已忽略，D 盘）。任务表在内存里，
+  地址栏带 `#job=<任务号>` 可直接回看该次结果（服务重启后也能按任务号读回磁盘产物，只是日志为空）；
+  进程内新跑的任务刷新不丢。
 - 只绑 `127.0.0.1`、无鉴权，别把端口暴露到公网。
 
 ## 一键验收

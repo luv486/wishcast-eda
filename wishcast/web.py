@@ -11,7 +11,8 @@
   POST /api/preflight  {wish}         预检 JSON（ready/needs_align/partial/unsupported）
   POST /api/generate   {wish, backend?="lceda", pcb?=true, out?} -> {job}
   GET  /api/job/<id>                  进度 / 日志 / 结果（轮询）
-  GET  /api/job/<id>/artifact?name=   读取该次产物目录里的文件（防目录穿越）
+  GET  /api/job/<id>/artifact?name=   读取该次产物目录里的文件（防目录穿越；&download=1 强制下载）
+  POST /api/job/<id>/open-dir         在系统文件管理器里打开该次产物目录
 
 为什么 `generate` 走子进程而不是进程内调 `api.generate`：
 
@@ -27,6 +28,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -36,7 +38,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__
 
@@ -225,6 +227,23 @@ def safe_artifact(out_dir: Path, name: str) -> Path | None:
     return p if p.is_file() else None
 
 
+def open_folder(path: Path) -> tuple[bool, str]:
+    """在系统文件管理器里打开目录。返回 (ok, err)。"""
+    p = Path(path).resolve()
+    if not p.is_dir():
+        return False, f"目录不存在：{p}"
+    try:
+        if os.name == "nt":
+            os.startfile(str(p))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(p)])
+        else:
+            subprocess.Popen(["xdg-open", str(p)])
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, ""
+
+
 # ---------------------------------------------------------------- HTTP
 
 
@@ -246,11 +265,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         return
 
-    def _send(self, status: int, body: bytes, ctype: str) -> None:
+    def _send(self, status: int, body: bytes, ctype: str,
+              headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -281,6 +303,31 @@ class _Handler(BaseHTTPRequestHandler):
     def _runs_dir(self) -> Path:
         return getattr(self.server, "runs_dir", _default_runs_dir())
 
+    def _load_job(self, jid: str) -> dict[str, Any] | None:
+        """内存里的任务优先；服务重启后按任务号回落到 `runs_dir/<任务号>` 的落盘产物。"""
+        job = get_job(jid)
+        if job:
+            return job
+        if not re.fullmatch(r"[A-Za-z0-9_]+", jid or ""):
+            return None
+        base = self._runs_dir.resolve()
+        d = (base / jid).resolve()
+        try:
+            d.relative_to(base)
+        except ValueError:
+            return None
+        if not d.is_dir():
+            return None
+        try:
+            res = _collect_result(d, 0, "")
+        except Exception:  # noqa: BLE001
+            return None
+        now = time.time()
+        return {"id": jid, "wish": "", "backend": "lceda", "pcb": True,
+                "out_dir": str(d), "status": "done", "exit": 0,
+                "t0": now, "t_end": now, "lines": [], "result": res,
+                "error": None}
+
     def do_GET(self) -> None:  # noqa: N802
         u = urlsplit(self.path)
         path = u.path
@@ -302,22 +349,27 @@ class _Handler(BaseHTTPRequestHandler):
             parts = rest.split("/", 1)
             jid = parts[0]
             if len(parts) == 2 and parts[1] == "artifact":
-                job = get_job(jid)
+                job = self._load_job(jid)
                 if not job:
                     self._json({"error": "任务不存在"}, 404)
                     return
-                name = (parse_qs(u.query).get("name") or [""])[0]
+                qs = parse_qs(u.query)
+                name = (qs.get("name") or [""])[0]
                 p = safe_artifact(Path(job["out_dir"]), name)
                 if not p:
                     self._json({"error": "产物不存在或路径不合法"}, 404)
                     return
+                headers = None
+                if (qs.get("download") or [""])[0] in ("1", "true"):
+                    headers = {"Content-Disposition":
+                               f"attachment; filename*=UTF-8''{quote(p.name)}"}
                 try:
-                    self._send(200, p.read_bytes(), _mime_for(p))
+                    self._send(200, p.read_bytes(), _mime_for(p), headers)
                 except OSError as exc:
                     self._json({"error": f"读取产物失败：{exc}"}, 500)
                 return
             if len(parts) == 1:
-                job = get_job(jid)
+                job = self._load_job(jid)
                 if not job:
                     self._json({"error": "任务不存在"}, 404)
                     return
@@ -331,6 +383,18 @@ class _Handler(BaseHTTPRequestHandler):
             data = self._body_json()
         except ValueError as exc:
             self._json({"error": str(exc)}, 400)
+            return
+        if path.startswith("/api/job/") and path.endswith("/open-dir"):
+            jid = path[len("/api/job/"):-len("/open-dir")]
+            job = self._load_job(jid)
+            if not job:
+                self._json({"error": "任务不存在"}, 404)
+                return
+            ok, err = open_folder(Path(job["out_dir"]))
+            if not ok:
+                self._json({"error": f"打开目录失败：{err}"}, 500)
+                return
+            self._json({"ok": True, "out_dir": str(job["out_dir"])})
             return
         if path == "/api/preflight":
             wish = str(data.get("wish") or "").strip()

@@ -127,9 +127,23 @@ tr.fail td.detail{color:var(--bad)}
 .preview{border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px;text-align:center}
 .preview img{max-width:100%;height:auto;display:block;margin:0 auto}
 .files{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-.files a{font:12px/1 var(--mono);color:var(--accent);text-decoration:none;background:var(--accent-bg);
-  border-radius:6px;padding:6px 9px;border:1px solid #d4e0ec}
-.files a:hover{text-decoration:underline}
+.files button{font:12px/1 var(--mono);color:var(--accent);text-decoration:none;background:var(--accent-bg);
+  border-radius:6px;padding:6px 9px;border:1px solid #d4e0ec;cursor:pointer}
+.files button:hover{text-decoration:underline;border-color:#b7c9dc}
+.files button.bin{color:var(--muted);background:#f6f4ee;border-color:var(--line2)}
+/* 文件查看器（页面内弹层，不依赖新标签页） */
+.modal{position:fixed;inset:0;z-index:50;background:rgba(23,24,26,.42);display:flex;align-items:center;justify-content:center;padding:18px}
+.modal-box{background:#fff;border-radius:12px;border:1px solid var(--line);width:min(900px,96vw);max-height:88vh;
+  display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.22);overflow:hidden}
+.modal-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.modal-head .name{font:12.5px/1.4 var(--mono);color:var(--ink);flex:1;min-width:120px;word-break:break-all}
+.modal-head .btn{padding:6px 11px;font-size:12.5px}
+.modal-body{overflow:auto;background:#fbfaf7;flex:1;min-height:120px}
+.modal-body pre{margin:0;padding:12px 14px;font:12.5px/1.65 var(--mono);white-space:pre-wrap;word-break:break-word;color:#1c1e22}
+.modal-body img{display:block;max-width:100%;margin:14px auto;background:#fff}
+.modal-body table{font-size:12.5px;background:#fff}
+.modal-body td,.modal-body th{padding:5px 9px}
+.modal-empty{padding:26px 16px;color:var(--muted);font-size:13.5px;text-align:center}
 .errbox{color:var(--bad);background:var(--bad-bg);border:1px solid var(--bad-line);border-radius:9px;padding:10px 12px;font-size:13.5px;margin-top:10px}
 footer{margin-top:34px;font-size:12.5px;color:var(--faint);text-align:center}
 </style>
@@ -175,6 +189,18 @@ footer{margin-top:34px;font-size:12.5px;color:var(--faint);text-align:center}
   </section>
 
   <section id="result-panel" class="hidden"></section>
+
+  <div id="file-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fm-name">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span class="name" id="fm-name"></span>
+        <button type="button" class="btn" id="fm-download">下载</button>
+        <button type="button" class="btn" id="fm-folder">打开所在文件夹</button>
+        <button type="button" class="btn" id="fm-close">关闭</button>
+      </div>
+      <div class="modal-body" id="fm-body"></div>
+    </div>
+  </div>
 
   <footer>wishcast · 结果以输出目录里的 delivery.json / checks.json / bom_effective.json 为准</footer>
 </div>
@@ -551,16 +577,125 @@ function renderResult(snap){
     if (files.length){
       html += '<h3 style="margin:14px 0 6px;font-size:12px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase">输出文件（' + files.length + '）</h3><div class="files">';
       files.forEach(f => {
-        html += '<a target="_blank" href="/api/job/' + encodeURIComponent(snap.id)
-              + '/artifact?name=' + encodeURIComponent(f) + '">' + esc(f) + '</a>';
+        const bin = isBinary(f);
+        html += '<button type="button" class="' + (bin ? 'bin' : '') + '" data-file="' + esc(f) + '" title="'
+              + (bin ? '二进制文件，点击下载' : '点击在页面里查看') + '" onclick="openFile(this.dataset.file)">' + esc(f) + (bin ? ' ⭳' : '') + '</button>';
       });
-      html += '</div>';
+      html += '</div><p class="hint">点文件名在页面里直接查看（json 会格式化、csv 变表格、图片直接显示）；带 ⭳ 的是二进制文件，点击即下载。</p>'
+            + '<div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+            + '<button type="button" class="btn" id="btn-open-folder" onclick="openFolder(this)">打开输出文件夹</button>'
+            + '<span class="hint" style="margin:0">在资源管理器里直接看全部文件（' + esc(snap.out_dir) + '）</span></div>';
     }
     html += '</section>';
   }
 
   panel.innerHTML = html;
   show(panel);
+}
+
+/* ---------------- 文件查看器 / 打开文件夹 ---------------- */
+
+const BINARY_EXT = new Set(['zip','rar','7z','gz','tgz','xz','xlsx','xls','pdf','bin','exe','docx','pptx']);
+
+function extOf(name){
+  const s = String(name || '').toLowerCase();
+  const i = s.lastIndexOf('.');
+  return i >= 0 ? s.slice(i + 1) : '';
+}
+function isBinary(name){ return BINARY_EXT.has(extOf(name)); }
+
+async function openFolder(btn){
+  const id = curJob && curJob.id;
+  if (!id) return;
+  const old = btn.textContent;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    await postJson('/api/job/' + encodeURIComponent(id) + '/open-dir', {});
+    if (btn.id === 'btn-open-folder'){
+      btn.textContent = '已打开';
+      setTimeout(() => { btn.textContent = old; }, 1400);
+    }
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function parseCsv(text){
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++){
+    const ch = text[i];
+    if (q){
+      if (ch === '"'){ if (text[i + 1] === '"'){ cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"'){ q = true; }
+    else if (ch === ','){ row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r'){
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length){ row.push(cell); rows.push(row); }
+  return rows;
+}
+
+function csvTable(text){
+  const rows = parseCsv(text);
+  if (!rows.length) return '<div class="modal-empty">空文件</div>';
+  let h = '<div class="table-wrap"><table><thead><tr>';
+  rows[0].forEach(c => { h += '<th>' + esc(c) + '</th>'; });
+  h += '</tr></thead><tbody>';
+  rows.slice(1).forEach(r => {
+    h += '<tr>';
+    r.forEach(c => { h += '<td>' + esc(c) + '</td>'; });
+    h += '</tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+async function openFile(name){
+  const id = curJob && curJob.id;
+  if (!id) return;
+  const url = '/api/job/' + encodeURIComponent(id) + '/artifact?name=' + encodeURIComponent(name);
+  if (isBinary(name)){
+    window.location.href = url + '&download=1';
+    return;
+  }
+  const modal = $('#file-modal');
+  $('#fm-name').textContent = name;
+  const body = $('#fm-body');
+  body.innerHTML = '<div class="modal-empty">读取中…</div>';
+  show(modal);
+  $('#fm-download').onclick = () => { window.location.href = url + '&download=1'; };
+  $('#fm-folder').onclick = () => openFolder($('#fm-folder'));
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const ext = extOf(name);
+    if (['svg','png','jpg','jpeg','webp','gif'].includes(ext)){
+      body.innerHTML = '';
+      const img = document.createElement('img');
+      img.alt = name; img.src = url;
+      body.appendChild(img);
+      return;
+    }
+    const text = await r.text();
+    if (ext === 'json'){
+      let pretty = text;
+      try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+      body.innerHTML = '<pre>' + esc(pretty) + '</pre>';
+    } else if (ext === 'csv'){
+      body.innerHTML = csvTable(text);
+    } else {
+      body.innerHTML = '<pre>' + esc(text) + '</pre>';
+    }
+  } catch (e) {
+    body.innerHTML = '<div class="modal-empty" style="color:var(--bad)">读取失败：' + esc(e.message) + '</div>';
+  }
 }
 
 function renderSpice(sp){
@@ -613,6 +748,20 @@ function renderSpice(sp){
 
 /* ---------------- 启动 ---------------- */
 initExamples();
+// 地址栏带 #job=<任务号> 可直接回看该次结果（刷新不丢，服务未重启的前提下）
+(function restoreFromHash(){
+  const m = /(?:^|[#&])job=([A-Za-z0-9_]+)/.exec(location.hash || '');
+  if (!m) return;
+  getJson('/api/job/' + encodeURIComponent(m[1])).then(snap => {
+    curJob = snap;
+    renderJob(snap);
+    show($('#job-panel'));
+    renderResult(snap);
+  }).catch(() => {});
+})();
+$('#fm-close').addEventListener('click', () => hide($('#file-modal')));
+$('#file-modal').addEventListener('click', (e) => { if (e.target === $('#file-modal')) hide($('#file-modal')); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide($('#file-modal')); });
 $('#wish').value = EXAMPLES[0];
 $('#wish').focus();
 </script>

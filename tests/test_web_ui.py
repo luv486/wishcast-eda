@@ -117,7 +117,8 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
         txt = raw.decode("utf-8")
-        for key in ("预检", "开始生成", "/api/preflight", "/api/generate"):
+        for key in ("预检", "开始生成", "/api/preflight", "/api/generate",
+                    "file-modal", "/open-dir", "打开输出文件夹"):
             self.assertIn(key, txt)
 
     def test_health(self):
@@ -200,6 +201,84 @@ class TestHttpApi(unittest.TestCase):
         self.assertIsNone(res["state"])
         log = "\n".join(done["lines"])
         self.assertIn("拒绝", log)
+
+    # ---- 文件查看器 / 打开输出文件夹 ----
+
+    def _fake_job(self, jid: str) -> Path:
+        d = self.runs / jid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "delivery.json").write_text('{"state":"READY"}', encoding="utf-8")
+        job = {"id": jid, "wish": "t", "backend": "mock", "pcb": False,
+               "out_dir": d, "status": "done", "exit": 0,
+               "t0": time.time(), "t_end": time.time(), "lines": [],
+               "result": {}, "error": None, "proc": None}
+        web._JOBS[jid] = job
+        self.addCleanup(lambda: web._JOBS.pop(jid, None))
+        return d
+
+    def test_artifact_download_disposition(self):
+        jid = "ut_dl"
+        self._fake_job(jid)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", f"/api/job/{jid}/artifact?name=delivery.json")
+            r = conn.getresponse()
+            r.read()
+            self.assertEqual(r.status, 200)
+            self.assertIsNone(r.getheader("Content-Disposition"))
+
+            conn.request("GET", f"/api/job/{jid}/artifact?name=delivery.json&download=1")
+            r = conn.getresponse()
+            raw = r.read()
+            self.assertEqual(r.status, 200)
+            cd = r.getheader("Content-Disposition") or ""
+            self.assertIn("attachment", cd)
+            self.assertIn("delivery.json", cd)
+            self.assertIn(b"READY", raw)
+        finally:
+            conn.close()
+
+    def test_open_dir_calls_opener(self):
+        jid = "ut_open"
+        d = self._fake_job(jid)
+        calls: list[Path] = []
+        orig = web.open_folder
+        web.open_folder = lambda p: (calls.append(Path(p)) or True, "")
+        try:
+            j = self._json("POST", f"/api/job/{jid}/open-dir", {})
+            self.assertTrue(j["ok"])
+            self.assertEqual(calls, [d.resolve()])
+
+            web.open_folder = lambda p: (False, "explorer 拒绝")
+            j = self._json("POST", f"/api/job/{jid}/open-dir", {}, want=500)
+            self.assertIn("打开目录失败", j["error"])
+        finally:
+            web.open_folder = orig
+        self._json("POST", "/api/job/nope/open-dir", {}, want=404)
+
+    def test_open_folder_real_missing_dir(self):
+        ok, err = web.open_folder(_WORK / "no_such_dir_ut")
+        self.assertFalse(ok)
+        self.assertIn("目录不存在", err)
+
+    def test_old_run_reopen_from_disk(self):
+        # 服务重启后内存任务没了，按任务号直接读 out/web_runs/<任务号> 的落盘产物
+        jid = "20200101_000000_old1"
+        d = self.runs / jid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "delivery.json").write_text(json.dumps(
+            {"state": "READY", "exit": 0, "headline": "达成 —— 旧任务"}), encoding="utf-8")
+        (d / "spec.json").write_text("{}", encoding="utf-8")
+        j = self._json("GET", f"/api/job/{jid}")
+        self.assertEqual(j["status"], "done")
+        self.assertEqual(j["result"]["state"], "READY")
+        self.assertIn("delivery.json", j["result"]["files"])
+        st, ctype, raw = _req(self.port, "GET", f"/api/job/{jid}/artifact?name=delivery.json")
+        self.assertEqual(st, 200)
+        self.assertIn("READY", raw.decode("utf-8"))
+        # 目录穿越/不存在的任务号一律 404
+        self._json("GET", "/api/job/..%2F..%2Fetc", want=404)
+        self._json("GET", "/api/job/no_such_job_ut", want=404)
 
 
 if __name__ == "__main__":
