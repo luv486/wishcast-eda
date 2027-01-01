@@ -33,6 +33,9 @@ python tests/run_cases.py
 
 # 3) 查看 EDA 客户端/CLI 状态（给人看的结论，--json 才出原始字段）
 python -m wishcast --probe
+
+# 4) 浏览器里试：本地前端（输入 → 预检 → 生成 → 报告），默认 http://127.0.0.1:8765
+python -m wishcast.web
 ```
 
 也可以装成命令（`pyproject.toml` 已配好，零运行时依赖）：
@@ -518,6 +521,31 @@ HUB 芯片选型、没有差分线布线、没有 ESD 保护规则——**对齐
 配套的 `unknown_terms` 是真实实现的：需求里词表外的片段会被如实报出来
 （"做个USB hub" → `['USB', 'hub']`），3 个标准案例零误报。
 
+## 本地前端（单页 Web，`python -m wishcast.web`）
+
+不想敲命令时，浏览器里走同一条链路：**输入 → 预检四分支 → 生成（实时进度）→ 报告**。
+前后端都只用标准库（`wishcast/web.py` + `wishcast/webui/index.html`），零第三方依赖：
+
+```bash
+python -m wishcast.web                  # 默认 127.0.0.1:8765，自动开浏览器
+python -m wishcast.web --port 8790 --no-browser --runs-dir D:/ai_work/tmp/web_runs
+```
+
+- 预检直接调 `api.preflight`，四个 verdict 各有各的界面：
+  `ready` 只有「开始生成」；`needs_align` 列出缺的参数（label + why），给「按默认值生成 / 改需求」；
+  `partial` 列出超能力项与能做的板型，给「生成能做的部分」；`unsupported` 不给生成按钮，只给能力边界和怎么改需求。
+- 生成走子进程 `python -m wishcast ...`（逐行读 stderr 的进度），页面 0.8 秒轮询一次；后端可选
+  `lceda`（真机）或 `mock`（离线），可取消勾选「生成 PCB」。
+- 报告直接读落盘的 `delivery.json / checks.json / bom_effective.json / eda_project.json`：
+  状态徽章（达成 / 有缺陷 / 未判定 / 模拟达成）、阻断/待确认/未验证/未覆盖清单、证据摘要
+  （引脚复核、工程包自检）、仿真指标卡、规则校验表、BOM 表、产物文件下载（含 mock 的板图预览 SVG）。
+- 端点：`GET /`、`GET /api/health`、`POST /api/preflight {wish}`、
+  `POST /api/generate {wish, backend, pcb}` → `{id}`、`GET /api/job/<id>`、
+  `GET /api/job/<id>/artifact?name=…`（只允许产物目录内的文件，穿越一律 404）。
+- 每次生成的产物落在 `out/web_runs/<任务号>/`（`.gitignore` 已忽略，D 盘）。任务表只在内存里：
+  重启服务后看不到历史任务的进度/结果，但产物目录还在，可重跑或用 CLI 读。
+- 只绑 `127.0.0.1`、无鉴权，别把端口暴露到公网。
+
 ## 一键验收
 
 全链路验收原本要手工串 6+ 条命令，换人或换模型极易漏步骤。现在一条命令跑完：
@@ -715,6 +743,8 @@ wishcast/          # 主包：parser/spec/design/lcsc/bomfile/revise/facts/prefl
   revise.py       # 增量改版：需求差分 + 锁定约束 + 非公共网络子图闭包
   facts.py        # 器件事实导出器：按型号/编号取件取几何，输出结构化事实 JSON
   preflight.py    # 需求预检：缺口 / 能力边界 / 对齐提示词（前端弹窗的数据契约）
+  web.py          # 本地前端服务：标准库 HTTP + 子进程流式进度 + 任务轮询（python -m wishcast.web）
+  webui/index.html # 单页前端：输入 → 预检四分支 → 生成 → 报告（零外部依赖）
   accept.py       # 一键验收入口：四层验收，输出自描述报告
 tests/cases/      # 3 个案例定义（JSON，run_cases.py 只扫这里）
 tests/bom_tps54302.json      # 换料示例（TPS54302，不放在 cases/，避免被案例扫描误读）
@@ -725,6 +755,7 @@ tests/test_revise.py         # 增量改版单测（python，不启动 EDA）
 tests/test_lcsc_cap.py       # 高压电容编号与耐压降额单测（python，不启动 EDA）
 tests/test_parser_unknown.py # unknown_terms 单测（python，不启动 EDA）
 tests/test_preflight.py      # 预检契约单测（python，不启动 EDA）
+tests/test_web_ui.py         # 本地前端单测：真实监听端口 + mock 全链路 + 路径穿越（python，不启动 EDA）
 tests/test_cli_preflight_gate.py # 生成前闸门：认不出的需求必须拒绝且不落产物（python，不启动 EDA）
 tests/test_accept_discovery.py  # 一键验收 L0 清单完整性：扫目录+豁免带理由+未归类即红（python，不启动 EDA）
 tests/check_js_syntax.mjs    # EDA 侧 JS 模板语法体检（node，不启动 EDA）

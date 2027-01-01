@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wishcast · 一句话，一块能下单的板</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --bg:#fbfaf7; --ink:#17181a; --muted:#6b6e73; --faint:#8a8578;
+  --card:#fff; --line:#e8e4da; --line2:#ded9cd;
+  --accent:#1f4e79; --accent-bg:#eaf0f6;
+  --ok:#1f7a4d; --ok-bg:#e9f4ee; --ok-line:#b9dcc9;
+  --warn:#8a5a00; --warn-bg:#fbf1dc; --warn-line:#ecd7a4;
+  --bad:#a3261f; --bad-bg:#fbeae8; --bad-line:#efc4c0;
+  --sim:#3d4b5c; --sim-bg:#eef1f4; --sim-line:#cfd6de;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 90px}
+header{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;flex-wrap:wrap;margin-bottom:22px}
+.tag{display:inline-block;font:12px/1 var(--mono);color:var(--accent);background:var(--accent-bg);
+  border-radius:3px;padding:5px 8px;letter-spacing:.04em;margin-bottom:12px}
+h1{font-size:28px;line-height:1.28;margin:0 0 6px;letter-spacing:-.02em;font-weight:600}
+.lede{margin:0;color:var(--muted);font-size:14.5px}
+.opts{display:flex;flex-direction:column;gap:8px;align-items:flex-end;font-size:13.5px;color:var(--muted)}
+.opts label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+select{font:inherit;font-size:13.5px;color:var(--ink);background:var(--card);
+  border:1px solid var(--line2);border-radius:7px;padding:5px 8px}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.hidden{display:none !important}
+textarea#wish{width:100%;resize:vertical;min-height:64px;font:16px/1.6 inherit;color:var(--ink);
+  border:1px solid var(--line2);border-radius:9px;padding:12px 14px;outline:none;background:#fff}
+textarea#wish:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(31,78,121,.12)}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font:12.5px/1 inherit;color:var(--muted);background:#f5f2ea;border:1px solid var(--line);
+  border-radius:999px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.chip:hover{color:var(--accent);border-color:#c9d6e3;background:var(--accent-bg)}
+.btn{font:14px/1 inherit;border:1px solid var(--line2);background:#fff;color:var(--ink);
+  border-radius:8px;padding:9px 16px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#b9b3a3}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#183f63}
+.btn:disabled{opacity:.55;cursor:default}
+.hint{margin:10px 0 0;font-size:12.5px;color:var(--faint)}
+
+/* 预检面板 */
+.pf-head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.badge{display:inline-block;font:12.5px/1 inherit;font-weight:600;border-radius:999px;padding:5px 10px;border:1px solid transparent}
+.badge.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
+.badge.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
+.badge.bad{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-line)}
+.badge.sim{color:var(--sim);background:var(--sim-bg);border-color:var(--sim-line)}
+.pf-sum{flex:1;min-width:220px}
+.pf-sum h2{margin:0 0 2px;font-size:17px;font-weight:600}
+.pf-sum p{margin:0;color:var(--muted);font-size:13.5px}
+.pf-sec{margin-top:14px}
+.pf-sec h3{margin:0 0 6px;font-size:12px;letter-spacing:.08em;color:var(--faint);font-weight:600;text-transform:uppercase}
+ul.plain{margin:0;padding:0;list-style:none}
+ul.plain li{padding:5px 0;border-top:1px dashed var(--line);font-size:13.5px}
+ul.plain li:first-child{border-top:0}
+ul.plain li b{font-weight:600}
+ul.plain li span{color:var(--muted)}
+.tags{display:flex;gap:6px;flex-wrap:wrap}
+.tags span{font-size:12.5px;padding:3px 9px;border-radius:999px;background:#f3f1ea;color:var(--ink);border:1px solid var(--line)}
+.tags span.no{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.tags span.yes{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line)}
+.pf-note{margin-top:12px;font-size:13.5px;color:var(--ink);background:#f8f6f0;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+details{margin-top:12px;font-size:13px}
+details summary{cursor:pointer;color:var(--accent)}
+details pre{white-space:pre-wrap;word-break:break-word;background:#f8f6f0;border:1px solid var(--line);
+  border-radius:8px;padding:10px 12px;font:12.5px/1.6 var(--mono);margin:8px 0 0}
+.pf-actions{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+
+/* 生成过程 */
+.job-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px}
+.spinner{width:15px;height:15px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;
+  animation:spin .9s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.job-path{font:12px/1.5 var(--mono);color:var(--faint);word-break:break-all}
+pre.log{margin:12px 0 0;max-height:280px;overflow:auto;background:#1c1e22;color:#d7dce2;
+  border-radius:9px;padding:12px 14px;font:12.5px/1.65 var(--mono);white-space:pre-wrap;word-break:break-word}
+
+/* 结果 */
+.res-banner{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.res-banner .pf-sum h2{font-size:18px}
+.meta{margin:10px 0 0;display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--faint)}
+.meta code{font:12px/1.5 var(--mono);color:var(--muted);word-break:break-all}
+.dl-list{margin:0;padding:0;list-style:none}
+.dl-list li{padding:6px 0;border-top:1px dashed var(--line);font-size:13.5px}
+.dl-list li:first-child{border-top:0}
+.dl-list li.blocking{color:var(--bad)}
+.dl-list li.pending{color:var(--warn)}
+.dl-list li small{font:11.5px/1 var(--mono);color:var(--faint);margin-right:6px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:13.5px;margin:0}
+.kv dt{color:var(--faint)}
+.kv dd{margin:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:720px){.grid2{grid-template-columns:1fr}}
+.subcard{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fff}
+.subcard h3{margin:0 0 8px;font-size:13px;letter-spacing:.06em;color:var(--faint);font-weight:600;text-transform:uppercase}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:600;color:var(--faint);font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;
+  padding:6px 8px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.mono{font-family:var(--mono);font-size:12px}
+tr.fail td{background:#fdf3f2}
+tr.fail td.detail{color:var(--bad)}
+.pill{display:inline-block;font-size:11.5px;line-height:1;padding:3px 7px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.pill.pass{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
+.pill.fail{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-line)}
+.pill.info{color:var(--sim);background:var(--sim-bg);border-color:var(--sim-line)}
+.pill.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
+.table-wrap{overflow:auto}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:8px}
+.metric{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:#fff}
+.metric .k{font-size:11.5px;color:var(--faint);letter-spacing:.03em}
+.metric .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+.metric .v small{font-size:11.5px;font-weight:400;color:var(--muted);margin-left:2px}
+.preview{border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px;text-align:center}
+.preview img{max-width:100%;height:auto;display:block;margin:0 auto}
+.files{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.files a{font:12px/1 var(--mono);color:var(--accent);text-decoration:none;background:var(--accent-bg);
+  border-radius:6px;padding:6px 9px;border:1px solid #d4e0ec}
+.files a:hover{text-decoration:underline}
+.errbox{color:var(--bad);background:var(--bad-bg);border:1px solid var(--bad-line);border-radius:9px;padding:10px 12px;font-size:13.5px;margin-top:10px}
+footer{margin-top:34px;font-size:12.5px;color:var(--faint);text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="tag">wishcast · 许愿式硬件开发 · 本地前端</div>
+      <h1>一句话，一块能下单的板</h1>
+      <p class="lede">输入需求 → 预检（能不能做、缺什么）→ 生成原理图与 PCB → 看报告。运行时零模型调用，全部在本机完成。</p>
+    </div>
+    <div class="opts">
+      <label>后端
+        <select id="backend">
+          <option value="lceda">嘉立创 EDA 真机（lceda）</option>
+          <option value="mock">离线模拟（mock，不画板）</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="pcb" checked> 生成 PCB（布局 / 布线 / 制造文件）</label>
+    </div>
+  </header>
+
+  <section class="card">
+    <textarea id="wish" rows="2" placeholder="例：12V输入，3.3V/500mA稳压输出"></textarea>
+    <div class="row">
+      <div class="chips" id="examples"></div>
+      <button id="btn-preflight" class="btn primary">预检</button>
+    </div>
+    <p class="hint">Ctrl + Enter 预检。真机后端一次约 2~4 分钟，需要嘉立创 EDA 客户端已登录；mock 后端秒级完成，只验数据链路不画板。</p>
+  </section>
+
+  <section id="pf-panel" class="card hidden"></section>
+
+  <section id="job-panel" class="card hidden">
+    <div class="job-head">
+      <span class="spinner" id="job-spin"></span>
+      <span id="job-status">正在生成…</span>
+      <span id="job-elapsed" style="color:var(--faint);font-size:13px"></span>
+    </div>
+    <p class="job-path" id="job-path"></p>
+    <pre class="log" id="job-log"></pre>
+  </section>
+
+  <section id="result-panel" class="hidden"></section>
+
+  <footer>wishcast · 结果以输出目录里的 delivery.json / checks.json / bom_effective.json 为准</footer>
+</div>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const EXAMPLES = [
+  '12V输入，3.3V/500mA稳压输出',
+  '锂电池供电的555呼吸灯板，Type-C 充电',
+  '12V转3.3V 带蓝牙',
+  '降压板',
+  'USB拓展坞'
+];
+const VERDICT = {
+  ready:       {cls:'ok',   label:'可以做',   sub:'需求规范且能力覆盖，直接生成就行。'},
+  needs_align: {cls:'warn', label:'缺参数',   sub:'能做的板型，但下面这些还没说清；不补会按默认值猜。'},
+  partial:     {cls:'warn', label:'能做一部分', sub:'下面这些超出当前能力，板上不会有它们；生成后缺口会如实写进交付报告。'},
+  unsupported: {cls:'bad',  label:'做不了',   sub:'补齐参数也做不了——换个需求，或者看看下面能做的板型。'}
+};
+const STATE = {
+  READY:      {cls:'ok',   label:'达成',     sub:'检查全过，可以往下走。'},
+  DEFECT:     {cls:'bad',  label:'有缺陷',   sub:'有阻断项，需要改板。'},
+  UNVERIFIED: {cls:'warn', label:'未判定',   sub:'检查器没跑起来，先修环境再看结论。'},
+  SIMULATED:  {cls:'sim',  label:'模拟达成', sub:''}
+};
+
+let pollTimer = null;
+let curJob = null;
+
+function esc(s){
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function num(v, digits){
+  if (v === null || v === undefined || v === '' || Number.isNaN(Number(v))) return null;
+  return Number(v).toFixed(digits === undefined ? 2 : digits);
+}
+function show(el){ el.classList.remove('hidden'); }
+function hide(el){ el.classList.add('hidden'); }
+
+async function postJson(path, body){
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  let data = null;
+  try { data = await r.json(); } catch(e){}
+  if (!r.ok) throw new Error((data && data.error) || ('请求失败：HTTP ' + r.status));
+  return data;
+}
+async function getJson(path){
+  const r = await fetch(path);
+  let data = null;
+  try { data = await r.json(); } catch(e){}
+  if (!r.ok) throw new Error((data && data.error) || ('请求失败：HTTP ' + r.status));
+  return data;
+}
+
+/* ---------------- 输入区 ---------------- */
+
+function initExamples(){
+  const box = $('#examples');
+  EXAMPLES.forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.type = 'button'; b.textContent = t;
+    b.onclick = () => { $('#wish').value = t; $('#wish').focus(); runPreflight(); };
+    box.appendChild(b);
+  });
+}
+
+$('#wish').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runPreflight(); }
+});
+$('#btn-preflight').addEventListener('click', runPreflight);
+
+/* ---------------- 预检 ---------------- */
+
+async function runPreflight(){
+  const wish = $('#wish').value.trim();
+  if (!wish) { $('#wish').focus(); return; }
+  const btn = $('#btn-preflight'); btn.disabled = true; btn.textContent = '预检中…';
+  hide($('#pf-panel')); hide($('#result-panel')); hide($('#job-panel'));
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  try {
+    const pf = await postJson('/api/preflight', {wish});
+    renderPreflight(pf, wish);
+  } catch (e) {
+    renderPreflightError(e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '预检';
+  }
+}
+
+function renderPreflightError(msg){
+  const panel = $('#pf-panel');
+  panel.innerHTML = '<div class="pf-head"><span class="badge bad">预检失败</span>'
+    + '<div class="pf-sum"><p>' + esc(msg) + '</p></div></div>';
+  show(panel);
+}
+
+function summaryLine(pf){
+  const p = pf.parsed || {}, pw = p.power || {}, parts = [];
+  const board = p.board_type && p.board_type !== 'generic' ? p.board_type : null;
+  if (board) parts.push('板型 ' + board);
+  if (pw.input_voltage_v) parts.push('输入 ' + pw.input_voltage_v + 'V');
+  if (pw.output_voltage_v) parts.push('输出 ' + pw.output_voltage_v + 'V');
+  if (pw.output_current_a) parts.push(pw.output_current_a + 'A');
+  if (p.period_ms) parts.push('周期 ' + p.period_ms + 'ms');
+  if (p.confidence !== null && p.confidence !== undefined) parts.push('置信度 ' + num(p.confidence, 2));
+  if ((p.unknown_terms || []).length) parts.push('未识别片段：' + p.unknown_terms.join('、'));
+  return parts.join(' · ');
+}
+
+function renderPreflight(pf, wish){
+  const v = VERDICT[pf.verdict] || {cls:'warn', label:pf.verdict || '?', sub:''};
+  const p = pf.parsed || {};
+  let html = '';
+  html += '<div class="pf-head">'
+        + '<span class="badge ' + v.cls + '">' + esc(v.label) + '</span>'
+        + '<div class="pf-sum"><h2>' + esc(v.label) + '</h2><p>' + esc(v.sub) + '</p></div>'
+        + '</div>';
+  const sum = summaryLine(pf);
+  if (sum) html += '<p class="hint" style="margin-top:10px">' + esc(sum) + '</p>';
+
+  const gaps = pf.gaps || [];
+  if (gaps.length){
+    html += '<div class="pf-sec"><h3>缺什么参数（' + gaps.length + '）</h3><ul class="plain">';
+    gaps.forEach(g => {
+      html += '<li><b>' + esc(g.label || g.field) + '</b> <span>' + esc(g.why || '') + '</span></li>';
+    });
+    html += '</ul></div>';
+  }
+  const uns = pf.unsupported || [];
+  if (uns.length){
+    html += '<div class="pf-sec"><h3>超出能力（' + uns.length + '）</h3><ul class="plain">';
+    uns.forEach(u => {
+      html += '<li><b>' + esc(u.term) + '</b> <span>' + esc(u.reason || '') + '</span></li>';
+    });
+    html += '</ul></div>';
+  }
+  const cap = pf.capability || {};
+  const can = cap.can_do || [], cannot = cap.cannot_do || [];
+  if (can.length || cannot.length){
+    html += '<div class="pf-sec"><h3>能力边界</h3><div class="tags">';
+    can.forEach(c => html += '<span class="yes">能做 · ' + esc(c) + '</span>');
+    cannot.forEach(c => html += '<span class="no">做不了 · ' + esc(c) + '</span>');
+    html += '</div>';
+    if (cap.note) html += '<p class="hint">' + esc(cap.note) + '</p>';
+    html += '</div>';
+  }
+  if (pf.native_hint){
+    html += '<div class="pf-note"><b>怎么改需求：</b>' + esc(pf.native_hint) + '</div>';
+  }
+  if (pf.ai_prompt){
+    html += '<details><summary>给外部大模型的对齐提示词（ai_prompt）</summary><pre>' + esc(pf.ai_prompt) + '</pre></details>';
+  }
+
+  // 动作区
+  let actions = '';
+  if (pf.verdict === 'ready'){
+    actions = '<button class="btn primary" id="btn-go">开始生成</button>';
+  } else if (pf.verdict === 'needs_align'){
+    actions = '<button class="btn primary" id="btn-go">按默认值生成</button>'
+            + '<button class="btn" id="btn-edit">改需求</button>';
+  } else if (pf.verdict === 'partial'){
+    actions = '<button class="btn primary" id="btn-go">生成能做的部分</button>'
+            + '<button class="btn" id="btn-edit">改需求</button>';
+  } else {
+    actions = '<button class="btn" id="btn-edit">改需求</button>';
+  }
+  html += '<div class="pf-actions">' + actions + '</div>';
+
+  const panel = $('#pf-panel');
+  panel.innerHTML = html;
+  show(panel);
+  const go = $('#btn-go');
+  if (go) { go.dataset.label = go.textContent; go.onclick = () => runGenerate(wish, go); }
+  const ed = $('#btn-edit');
+  if (ed) ed.onclick = () => { $('#wish').focus(); $('#wish').select(); };
+}
+
+/* ---------------- 生成 ---------------- */
+
+async function runGenerate(wish, btn){
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  const btnLabel = btn ? (btn.dataset.label || btn.textContent) : '';
+  if (btn) { btn.disabled = true; btn.textContent = '启动中…'; }
+  hide($('#result-panel'));
+  $('#result-panel').innerHTML = '';
+  try {
+    const snap = await postJson('/api/generate', {
+      wish: wish,
+      backend: $('#backend').value,
+      pcb: $('#pcb').checked
+    });
+    curJob = snap;
+    renderJob(snap);
+    show($('#job-panel'));
+    $('#job-log').textContent = '';
+    pollJob(snap.id);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = btnLabel; }
+    const panel = $('#result-panel');
+    panel.innerHTML = '<div class="card"><div class="errbox">启动失败：' + esc(e.message) + '</div></div>';
+    show(panel);
+  }
+}
+
+function pollJob(id){
+  pollTimer = setInterval(async () => {
+    let snap;
+    try { snap = await getJson('/api/job/' + id); } catch (e) { return; }
+    curJob = snap;
+    renderJob(snap);
+    if (snap.status !== 'running'){
+      clearInterval(pollTimer); pollTimer = null;
+      const go = $('#btn-go');
+      if (go) { go.disabled = false; go.textContent = go.dataset.label || '开始生成'; }
+      renderResult(snap);
+    }
+  }, 800);
+}
+
+function renderJob(snap){
+  const running = snap.status === 'running';
+  $('#job-spin').style.display = running ? '' : 'none';
+  const be = snap.backend === 'lceda' ? '嘉立创 EDA 真机' : '离线模拟（mock）';
+  $('#job-status').textContent = running
+    ? ('正在生成（' + be + (snap.pcb ? ' · 含 PCB' : ' · 仅原理图') + '）…')
+    : ('生成结束 · 退出码 ' + snap.exit);
+  $('#job-elapsed').textContent = '已用 ' + num(snap.elapsed_s, 1) + 's';
+  $('#job-path').textContent = '输出目录：' + snap.out_dir;
+  const log = $('#job-log');
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  const lines = snap.lines || [];
+  log.textContent = lines.slice(-300).join('\n');
+  if (atBottom || running) log.scrollTop = log.scrollHeight;
+}
+
+/* ---------------- 结果 ---------------- */
+
+function renderResult(snap){
+  const panel = $('#result-panel');
+  const res = snap.result;
+  const dv = (res && res.delivery) || {};
+  const state = dv.state || (snap.error ? 'UNVERIFIED' : 'UNKNOWN');
+  const st = STATE[state] || {cls:'warn', label:state, sub:''};
+  let html = '';
+
+  // 横幅
+  html += '<section class="card"><div class="res-banner">'
+        + '<span class="badge ' + st.cls + '">' + esc(st.label) + '</span>'
+        + '<div class="pf-sum"><h2>' + esc(dv.headline || (snap.error ? '生成失败' : '没有拿到交付结论')) + '</h2>'
+        + (st.sub ? '<p>' + esc(st.sub) + '</p>' : '')
+        + '</div></div>'
+        + '<div class="meta"><span>状态 <b>' + esc(state) + '</b></span>'
+        + '<span>退出码 <b>' + esc(snap.exit) + '</b></span>'
+        + '<span>用时 <b>' + num(snap.elapsed_s, 1) + 's</b></span>'
+        + '<span>后端 <b>' + (snap.backend === 'lceda' ? 'lceda' : 'mock') + '</b></span></div>'
+        + '<div class="meta"><span>输出目录 <code>' + esc(snap.out_dir) + '</code></span></div>';
+  if (snap.error) html += '<div class="errbox">' + esc(snap.error) + '</div>';
+  if (!res) {
+    html += '</section>';
+    panel.innerHTML = html;
+    show(panel);
+    return;
+  }
+
+  // 交付清单
+  const lists = [
+    ['blocking', '阻断（必须先解决）', 'blocking'],
+    ['pending', '待确认', 'pending'],
+    ['unverified', '没验证到', ''],
+    ['not_covered', '没覆盖', '']
+  ];
+  let dl = '';
+  lists.forEach(([key, title, cls]) => {
+    const arr = dv[key] || [];
+    if (!arr.length) return;
+    dl += '<div class="subcard"><h3>' + title + '（' + arr.length + '）</h3><ul class="dl-list">';
+    arr.forEach(it => {
+      const kind = it && it.kind ? '<small>' + esc(it.kind) + '</small>' : '';
+      const text = it && it.text !== undefined ? it.text : JSON.stringify(it);
+      dl += '<li class="' + cls + '">' + kind + esc(text) + '</li>';
+    });
+    dl += '</ul></div>';
+  });
+  const ev = dv.evidence || {};
+  let evHtml = '';
+  if (Object.keys(ev).length){
+    const er = ev.elec_rules || {};
+    const rows = [];
+    if (er.total !== undefined) rows.push(['电气规则', (er.passed || 0) + ' / ' + er.total + ' 通过（错误 ' + (er.errors || 0) + ' · 警告 ' + (er.warnings || 0) + '）']);
+    if (ev.pcb_verdict !== undefined && ev.pcb_verdict !== null) rows.push(['PCB 结论', String(ev.pcb_verdict)]);
+    if (ev.pcb_quality !== undefined && ev.pcb_quality !== null) rows.push(['PCB 质量', typeof ev.pcb_quality === 'object' ? JSON.stringify(ev.pcb_quality) : String(ev.pcb_quality)]);
+    if (ev.pin_classified !== undefined && ev.pin_classified !== null) rows.push(['引脚分类', typeof ev.pin_classified === 'object' ? JSON.stringify(ev.pin_classified) : String(ev.pin_classified)]);
+    if (ev.unwired_refs !== undefined && ev.unwired_refs !== null) rows.push(['未接线位号', Array.isArray(ev.unwired_refs) ? (ev.unwired_refs.join('、') || '无') : String(ev.unwired_refs)]);
+    const edaX = res.eda || {};
+    const pc = edaX.pin_check;
+    if (pc && pc.total !== undefined) rows.push(['引脚复核', (pc.matched || 0) + ' / ' + pc.total + ' 与设计一致' + ((pc.mismatched || []).length ? '（' + pc.mismatched.length + ' 个不一致）' : '')]);
+    const arc = res.archive_check;
+    if (arc && arc.ok !== undefined) rows.push(['工程包自检', arc.ok ? ('通过（PCB 器件 ' + ((arc.actual || {}).pcb_components ?? '—') + '、丝印 ' + ((arc.actual || {}).pcb_strings ?? '—') + '）') : '未通过']);
+    let kv = '<dl class="kv">';
+    rows.forEach(([k, val]) => { kv += '<dt>' + esc(k) + '</dt><dd>' + esc(val) + '</dd>'; });
+    kv += '</dl>';
+    evHtml = '<div class="subcard" style="margin-top:14px"><h3>证据摘要</h3>' + kv + '</div>';
+  }
+
+  html += '<div style="margin-top:14px" class="grid2">'
+        + (dl || '<div class="subcard"><h3>交付清单</h3><p class="hint" style="margin:0">没有阻断 / 待确认 / 未验证 / 未覆盖项。</p></div>')
+        + evHtml
+        + '</div></section>';
+
+  // 仿真
+  const spiceHtml = renderSpice(res.spice);
+  if (spiceHtml) html += spiceHtml;
+
+  // 校验
+  const checks = (res.checks && res.checks.checks) || [];
+  const csum = (res.checks && res.checks.summary) || {};
+  if (checks.length){
+    html += '<section class="card"><h3 style="margin:0 0 8px;font-size:13px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase">电气规则校验</h3>'
+          + '<p class="hint" style="margin-top:0">共 ' + (csum.total || checks.length) + ' 条 · 通过 ' + (csum.passed ?? '—')
+          + ' · 错误 ' + (csum.errors ?? '—') + ' · 警告 ' + (csum.warnings ?? '—')
+          + (csum.bom_cost_cny !== undefined && csum.bom_cost_cny !== null ? ' · 估算成本 ¥' + csum.bom_cost_cny : '') + '</p>'
+          + '<div class="table-wrap"><table><thead><tr><th>规则</th><th>级别</th><th>结果</th><th>说明</th></tr></thead><tbody>';
+    checks.forEach(c => {
+      const cls = c.passed ? 'pass' : 'fail';
+      const lvl = c.level === 'error' ? 'error' : (c.level === 'warn' ? 'warn' : 'info');
+      html += '<tr class="' + (c.passed ? '' : 'fail') + '">'
+            + '<td class="mono">' + esc(c.rule) + '</td>'
+            + '<td><span class="pill ' + lvl + '">' + esc(c.level) + '</span></td>'
+            + '<td><span class="pill ' + cls + '">' + (c.passed ? '通过' : '未通过') + '</span></td>'
+            + '<td class="detail">' + esc(c.detail || '') + '</td></tr>';
+    });
+    html += '</tbody></table></div></section>';
+  }
+
+  // BOM
+  const bom = Array.isArray(res.bom) ? res.bom : [];
+  if (bom.length){
+    let total = 0;
+    html += '<section class="card"><h3 style="margin:0 0 8px;font-size:13px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase">BOM（' + bom.length + ' 颗）</h3>'
+          + '<div class="table-wrap"><table><thead><tr><th>位号</th><th>型号 / 值</th><th>说明</th><th>封装</th><th>立创编号</th><th class="num">单价</th><th class="num">小计</th></tr></thead><tbody>';
+    bom.forEach(b => {
+      const qty = Number(b.qty || 1), up = Number(b.unit_price || 0), sub = qty * up;
+      total += sub;
+      html += '<tr><td class="mono">' + esc(b.ref) + '</td>'
+            + '<td class="mono">' + esc(b.value) + '</td>'
+            + '<td>' + esc(b.part || b.reason || '') + '</td>'
+            + '<td class="mono">' + esc(b.package || '—') + '</td>'
+            + '<td class="mono">' + esc((res.lcsc_map && res.lcsc_map[b.ref]) || b.lcsc || '—') + '</td>'
+            + '<td class="num">' + (b.unit_price !== undefined && b.unit_price !== null ? '¥' + num(up, 2) : '—') + '</td>'
+            + '<td class="num">' + (b.unit_price !== undefined && b.unit_price !== null ? '¥' + num(sub, 2) : '—') + '</td></tr>';
+    });
+    html += '</tbody></table></div><p class="hint" style="margin-top:8px">BOM 估算 ¥' + num(total, 2) + '（小批量估算，不含 PCB 与 SMT 加工费）</p></section>';
+  }
+
+  // 预览与产物
+  const previewName = res.preview;
+  const eda = res.eda || {};
+  const files = res.files || [];
+  if (previewName || eda.project_uuid || eda.friendly_name || files.length){
+    html += '<section class="card"><h3 style="margin:0 0 8px;font-size:13px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase">产物</h3>';
+    if (eda.friendly_name || eda.project_name || eda.project_uuid){
+      html += '<dl class="kv">';
+      if (eda.friendly_name) html += '<dt>工程名</dt><dd class="mono">' + esc(eda.friendly_name) + '</dd>';
+      if (eda.project_name) html += '<dt>工程</dt><dd class="mono">' + esc(eda.project_name) + '</dd>';
+      if (eda.project_uuid) html += '<dt>工程 UUID</dt><dd class="mono">' + esc(eda.project_uuid) + '</dd>';
+      html += '</dl>';
+    }
+    if (previewName){
+      html += '<div class="preview" style="margin-top:10px"><img src="/api/job/' + encodeURIComponent(snap.id)
+            + '/artifact?name=' + encodeURIComponent(previewName) + '" alt="板子预览"></div>'
+            + '<p class="hint">mock 后端的示意图，不是真实走线。</p>';
+    }
+    if (files.length){
+      html += '<h3 style="margin:14px 0 6px;font-size:12px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase">输出文件（' + files.length + '）</h3><div class="files">';
+      files.forEach(f => {
+        html += '<a target="_blank" href="/api/job/' + encodeURIComponent(snap.id)
+              + '/artifact?name=' + encodeURIComponent(f) + '">' + esc(f) + '</a>';
+      });
+      html += '</div>';
+    }
+    html += '</section>';
+  }
+
+  panel.innerHTML = html;
+  show(panel);
+}
+
+function renderSpice(sp){
+  if (!sp || sp.skipped) return '';
+  const m = sp.measured || {}, inp = sp.inputs || {};
+  let cls = 'warn', title = '未判定', note = sp.unknown || '';
+  if (sp.ok === true){ cls = 'ok'; title = '通过'; note = ''; }
+  else if (sp.ok === false){ cls = 'bad'; title = '未通过'; }
+  let html = '<section class="card"><div class="pf-head">'
+           + '<span class="badge ' + cls + '">电路仿真 · ' + title + '</span>'
+           + '<div class="pf-sum"><h2>MP1584 行为级仿真</h2>'
+           + '<p>' + (note ? esc(note) : '峰值电流模式行为模型 · ngspice 瞬态解（稳态窗口 2.2~3.0ms）') + '</p>'
+           + '</div></div>';
+  if (sp.issues && sp.issues.length){
+    html += '<ul class="plain" style="margin-top:10px">';
+    sp.issues.forEach(it => { html += '<li style="color:var(--bad)">' + esc(it) + '</li>'; });
+    html += '</ul>';
+  }
+  if (m.vout_avg_v !== undefined){
+    const cards = [
+      ['输出平均', num(m.vout_avg_v, 4), 'V', (m.vout_err_pct !== undefined ? (m.vout_err_pct >= 0 ? '+' : '') + num(m.vout_err_pct, 2) + '%' : '')],
+      ['输出纹波', num(m.ripple_mvpp, 3), 'mVpp', (m.ripple_pct !== undefined ? num(m.ripple_pct, 3) + '%' : '')],
+      ['电感峰值', num(m.il_peak_a, 4), 'A', '限流 4.7A'],
+      ['电感平均', num(m.il_avg_a, 4), 'A', ''],
+      ['效率', num(m.efficiency_pct, 2), '%', ''],
+      ['开关频率', num(inp.fsw_khz, 1), 'kHz', '']
+    ];
+    html += '<div class="metrics">';
+    cards.forEach(([k, v, unit, sub]) => {
+      html += '<div class="metric"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v)
+            + '<small>' + esc(unit) + '</small></div>'
+            + (sub ? '<div class="k" style="margin-top:2px">' + esc(sub) + '</div>' : '') + '</div>';
+    });
+    html += '</div>';
+    const extra = [];
+    if (m.comp_v !== undefined && m.comp_v !== null) extra.push(['COMP 平均电压', num(m.comp_v, 4) + ' V']);
+    if (m.fb_v !== undefined && m.fb_v !== null) extra.push(['FB 平均电压', num(m.fb_v, 4) + ' V']);
+    if (inp.divider_setpoint !== undefined) extra.push(['分压设定点', num(inp.divider_setpoint, 4) + ' V']);
+    if (sp.ms !== undefined) extra.push(['仿真耗时', sp.ms + ' ms']);
+    if (extra.length){
+      html += '<dl class="kv" style="margin-top:12px">';
+      extra.forEach(([k, v]) => { html += '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>'; });
+      html += '</dl>';
+    }
+  }
+  if (sp.netlist) html += '<details><summary>网表与日志路径</summary><pre>' + esc(sp.netlist) + (sp.log ? '\n' + esc(sp.log) : '') + '</pre></details>';
+  html += '</section>';
+  return html;
+}
+
+/* ---------------- 启动 ---------------- */
+initExamples();
+$('#wish').value = EXAMPLES[0];
+$('#wish').focus();
+</script>
+</body>
+</html>

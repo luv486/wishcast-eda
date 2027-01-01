@@ -33,6 +33,7 @@ Source = "https://github.com/luv486/wishcast-eda"
 
 [project.scripts]
 wishcast = "wishcast.cli:main"
+wishcast-web = "wishcast.web:main"
 
 [tool.setuptools]
 # 只打包 wishcast。gild 只在仓库源码里用 `python -m gild` 跑
@@ -46,4 +47,4 @@ version = { attr = "wishcast.__version__" }
 # 这些不是"可选资源"：backends.py 在 import 时就把它们读进内存（JS 模板 +
 # 基线表）。漏一个就是 ImportError，不是功能降级 —— 所以显式列出来，
 # 并在发版前用 `pip install --target` 实测一次。
-wishcast = ["*.js", "js/*.js", "baselines/*.json"]
+wishcast = ["*.js", "js/*.js", "baselines/*.json", "webui/*.html"]
